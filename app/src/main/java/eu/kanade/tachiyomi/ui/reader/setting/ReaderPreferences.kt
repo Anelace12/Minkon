@@ -37,6 +37,9 @@ class ReaderPreferences(
     // SY -->
     val pageTransitionsPager: Preference<Boolean> = preferenceStore.getBoolean("pref_enable_transitions_pager_key", true)
 
+    /** Disable swipe gestures that turn pages in the paged reader. */
+    val disableSwipePageTurn: Preference<Boolean> = preferenceStore.getBoolean("pref_disable_swipe_page_turn", false)
+
     /**
      * Komiho: 页漫「覆盖翻页」。开启后换页不再是两页一起平移，而是当前页原地不动、
      * 下一页从一侧滑上来把它盖住（见 `PageFlipController`）。默认关 —— 保持原有滑移行为。

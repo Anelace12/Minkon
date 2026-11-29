@@ -221,6 +221,9 @@ class PagerConfig(
                 .register({ }, { imagePropertyChangedListener?.invoke() })
         }
 
+        readerPreferences.disableSwipePageTurn
+            .register({ viewer.pager.disableSwipePageTurn = it })
+
         readerPreferences.navigateToPan
             .register({ navigateToPan = it })
 

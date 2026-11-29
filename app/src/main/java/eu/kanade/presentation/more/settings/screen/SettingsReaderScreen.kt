@@ -291,6 +291,11 @@ object SettingsReaderScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_read_with_tapping_inverted),
                     enabled = navMode != 5,
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.disableSwipePageTurn,
+                    title = stringResource(MR.strings.pref_disable_swipe_page_turn),
+                    subtitle = stringResource(MR.strings.pref_disable_swipe_page_turn_summary),
+                ),
                 Preference.PreferenceItem.ListPreference(
                     preference = imageScaleTypePref,
                     entries = ReaderPreferences.ImageScaleType

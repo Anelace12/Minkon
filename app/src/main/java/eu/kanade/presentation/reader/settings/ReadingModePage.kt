@@ -104,6 +104,11 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
         onSelectInvertMode = screenModel.preferences.pagerNavInverted::set,
     )
 
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_disable_swipe_page_turn),
+        pref = screenModel.preferences.disableSwipePageTurn,
+    )
+
     val imageScaleType by screenModel.preferences.imageScaleType.collectAsState()
     SettingsChipRow(MR.strings.pref_image_scale_type) {
         ReaderPreferences.ImageScaleType.mapIndexed { index, it ->

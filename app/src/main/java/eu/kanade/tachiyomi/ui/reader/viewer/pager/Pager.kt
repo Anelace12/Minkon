@@ -49,8 +49,12 @@ open class Pager(
      */
     var onTouchDownListener: ((Float) -> Unit)? = null
 
-    /** 本次手势是否走「不跟手翻页」（只在 ACTION_DOWN 判定一次，避免每个事件都读偏好）。 */
-    private var einkSwipeGesture = false
+    var disableSwipePageTurn = false
+
+    // Keep one policy for the full touch sequence so the pager never receives half a drag.
+    private enum class SwipeMode { Drag, TurnOnRelease, Disabled }
+
+    private var swipeMode = SwipeMode.Drag
     private var swipeDownX = 0f
     private var swipeDownY = 0f
     private var swipeMoved = false
@@ -136,7 +140,7 @@ open class Pager(
         if (isGestureDetectorEnabled) {
             gestureDetector.onTouchEvent(ev)
         }
-        if (einkSwipeGesture) {
+        if (swipeMode == SwipeMode.TurnOnRelease) {
             trackSwipe(ev)
         }
         return handled
@@ -149,7 +153,12 @@ open class Pager(
      * 整屏连续重绘，残影会叠起来，所以 E-Ink 关动画时改成「抬手一次性换页」。
      */
     private fun beginSwipeTracking(ev: MotionEvent) {
-        einkSwipeGesture = swipePageListener != null && EinkMotion.isAnimationOff
+        swipeMode = when {
+            disableSwipePageTurn -> SwipeMode.Disabled
+            swipePageListener != null && EinkMotion.isAnimationOff -> SwipeMode.TurnOnRelease
+            else -> SwipeMode.Drag
+        }
+        if (swipeMode != SwipeMode.TurnOnRelease) return
         swipeDownX = ev.x
         swipeDownY = ev.y
         swipeMoved = false
@@ -179,9 +188,7 @@ open class Pager(
                 if (swipeMoved && swipeMaxPointers == 1 && !childDisallowIntercept) {
                     swipePageListener?.invoke(ev.x - swipeDownX, ev.y - swipeDownY)
                 }
-                einkSwipeGesture = false
             }
-            MotionEvent.ACTION_CANCEL -> einkSwipeGesture = false
         }
     }
 
@@ -192,7 +199,7 @@ open class Pager(
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         // Komiho: 「不跟手翻页」期间**永不拦截** —— 页面不再跟手，子视图（SSIV / PhotoView 的
         // 缩放、双击、平移）照旧拿到完整事件序列。
-        if (einkSwipeGesture) return false
+        if (swipeMode != SwipeMode.Drag) return false
         return try {
             super.onInterceptTouchEvent(ev)
         } catch (e: IllegalArgumentException) {
@@ -207,7 +214,7 @@ open class Pager(
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         // Komiho: 「不跟手翻页」期间只消费、不交给 ViewPager —— 否则它会启动拖动与抬手后的
         // Scroller 回位动画（正是墨水屏上要消掉的那两段重绘）。翻页由 [swipePageListener] 结算。
-        if (einkSwipeGesture) return true
+        if (swipeMode != SwipeMode.Drag) return true
         return try {
             super.onTouchEvent(ev)
         } catch (e: NullPointerException) {

@@ -6,6 +6,10 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.2" changeDate="November 29,2026">
+        <changelogtext>Tap a comic in Recent to open it directly. Returning from the reader stays in Recent, including after Start from beginning.</changelogtext>
+        <changelogtext>Disable swipe page turns in Settings → Reading → Paged or Reader → Reading mode → Global default. It is off by default. Taps and keys still turn pages, and you can still pan and zoom images on standard and E Ink screens.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>Configure all six header and footer positions independently. Choose a Minkon folder in Storage for downloads, backups, local comics and saved pictures.</changelogtext>
         <changelogtext>Benchmark both CPU resamplers with the built-in sample or the current reading view.</changelogtext>

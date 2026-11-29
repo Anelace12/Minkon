@@ -905,7 +905,7 @@ private fun KomgaMainScreen(
     // WebDAV 条目 → 切到对应连接来源 + 浏览 tab 定位所在目录（此前 WebDAV 来源下点任何
     // 条目都只会落在当前 WebDAV 浏览页，等于跳根目录）；
     // SMB 条目 → 同 WebDAV，定位目标为共享内相对路径。
-    // Komiho (2026-10-01)：历史 tab 续读 / 仪表盘续读 / 启动续读也复用此路由 —— 进阅读器前
+    // Komiho (2026-10-01)：历史 tab 续读 / 启动续读也复用此路由 —— 进阅读器前
     // 先把浏览位置定到书所在目录，退出阅读器后落在书籍目录而不是根/上次目录。
     // 注意声明位置在启动续读 effect 之前（local fun 不可前向引用）。
     fun openLocationInApp(chapterUrl: String) {
@@ -1581,14 +1581,7 @@ private fun KomgaMainScreen(
                             scrollState = dashboardScroll,
                             refreshTick = revision(MainTab.Sources),
                             onOpenSource = ::openSourceFromDashboard,
-                            onResumeReading = { entry, mangaId, chapterId, page, chapterUrl ->
-                                // Komiho (2026-10-01): 文件型来源先把浏览位置定到书所在目录（退出
-                                // 阅读器后落在书籍目录）；Komga 保持切源落内容首页。
-                                if (entry.kind == SourceKind.Komga) {
-                                    openSourceFromDashboard(entry)
-                                } else {
-                                    openLocationInApp(chapterUrl)
-                                }
+                            onResumeReading = { mangaId, chapterId, page ->
                                 context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId, page))
                             },
                             onOpenLocation = { openLocationInApp(it) },
@@ -11036,8 +11029,7 @@ private fun SourceDashboardPane(
     scrollState: androidx.compose.foundation.ScrollState,
     refreshTick: Int,
     onOpenSource: (SourceEntry) -> Unit,
-    /** 续读：先把来源/浏览位置切过去（退出阅读器后落在书籍目录），再带页码进阅读器。 */
-    onResumeReading: (entry: SourceEntry, mangaId: Long, chapterId: Long, page: Int, chapterUrl: String) -> Unit,
+    onResumeReading: (mangaId: Long, chapterId: Long, page: Int) -> Unit,
     /** 「打开文件位置」：切到对应来源的浏览页并定位到该文件所在目录（仅文件型来源可用）。 */
     onOpenLocation: (String) -> Unit,
 ) {
@@ -11158,8 +11150,8 @@ private fun SourceDashboardPane(
                         DashboardRecentRow(
                             context = context,
                             item = item,
-                            onClick = { onResumeReading(entry, item.mangaId, item.chapterId, item.page, item.chapterUrl) },
-                            onReadFromStart = { onResumeReading(entry, item.mangaId, item.chapterId, 0, item.chapterUrl) },
+                            onClick = { onResumeReading(item.mangaId, item.chapterId, item.page) },
+                            onReadFromStart = { onResumeReading(item.mangaId, item.chapterId, 0) },
                             onDelete = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
