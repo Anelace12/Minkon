@@ -1,0 +1,478 @@
+package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
+
+import android.content.res.Resources
+import android.graphics.drawable.BitmapDrawable
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import mihon.core.common.archive.ArchivePasswordException
+import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updateMargins
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.util.system.dpToPx
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import logcat.LogPriority
+import okio.Buffer
+import okio.BufferedSource
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.core.common.util.lang.withUIContext
+import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+
+/**
+ * Komiho 诊断：条漫路径的绑定 / 增强日志。pager 那侧用的是 `Waifu2xPrefetch` / `Waifu2xHolder`，
+ * 条漫原先一条日志都没有，重复解码只能从 Waifu2xTiming 的 `holder#N` 反推。
+ */
+private const val KOMIHA_WEBTOON_TAG = "Waifu2xWebtoon"
+
+/**
+ * Holder of the webtoon reader for a single page of a chapter.
+ *
+ * @param frame the root view for this holder.
+ * @param viewer the webtoon viewer.
+ * @constructor creates a new webtoon holder.
+ */
+class WebtoonPageHolder(
+    private val frame: ReaderPageImageView,
+    viewer: WebtoonViewer,
+) : WebtoonBaseHolder(frame, viewer) {
+
+    /**
+     * Loading progress bar to indicate the current progress.
+     */
+    private val progressIndicator = createProgressIndicator()
+
+    /**
+     * Progress bar container. Needed to keep a minimum height size of the holder, otherwise the
+     * adapter would create more views to fill the screen, which is not wanted.
+     */
+    private lateinit var progressContainer: ViewGroup
+
+    /**
+     * Error layout to show when the image fails to load.
+     */
+    private var errorLayout: ReaderErrorBinding? = null
+
+    /**
+     * Getter to retrieve the height of the recycler view.
+     */
+    private val parentHeight
+        get() = viewer.recycler.height
+
+    /**
+     * Page of a chapter.
+     */
+    private var page: ReaderPage? = null
+
+    private val scope = MainScope()
+
+    /**
+     * Job for loading the page.
+     */
+    private var loadJob: Job? = null
+
+    /**
+     * Komiho (2026-09-23): 已经渲染出来的页，以及当时的增强指纹。
+     *
+     * [bind] 每次都会重启 [loadPageAndProcessStatus]，而后者用 `collectLatest` 订阅
+     * [ReaderPage.statusFlow] —— StateFlow 会把当前值**重放**给新订阅者，所以一页只要已经是
+     * Ready，**任何一次重新绑定都会立刻再跑一遍 [setImage]**。偏偏增强请求是 memory/disk 双
+     * DISABLED 的（[ReaderPageImageView] 里刻意不留缓存），重跑一次就是一次完整解码 + 增强
+     * （实测单页 2.5~6s，日志里同一页连着算两遍）。
+     *
+     * pager 那边靠 `renderedKey` 系列挡住同页重复渲染，条漫一直没有这道守卫 —— 这里补上。
+     * 指纹取 [ReaderPreferences.enhancementCacheKey]：换模型 / 换倍率 / 改裁边都会变，
+     * 所以「改设置要立刻生效」不受影响；只有设置没变时的重复绑定才会被跳过（画面还在，不需重画）。
+     */
+    private var renderedPage: ReaderPage? = null
+    private var renderedEnhancementMode = -1
+    private var renderedEnhancementKey = ""
+
+    init {
+        refreshLayoutParams()
+
+        frame.onImageLoaded = {
+            onImageDecoded()
+            // MihonSY: with "original resolution" the image is drawn at 1:1 pixels, but the
+            // view still measures its height at fit-width ratio (imageWidth * screenWidth),
+            // which is taller than the 1:1 image and leaves a large black gap below each
+            // strip. Match the item height to the image's real 1:1 height instead.
+            if (viewer.config.originalSize && frame.imageSHeight > 0) {
+                frame.layoutParams?.height = frame.imageSHeight
+                frame.requestLayout()
+            }
+            // MihonSY: page image is Ready — let the auto-webtoon check run immediately
+            // (its own guards make it a cheap no-op once done/decided).
+            page?.let { viewer.activity.onPageLoaded(it) }
+        }
+        frame.onImageLoadError = { error -> setError(error) }
+        frame.onScaleChanged = { viewer.activity.hideMenu() }
+    }
+
+    /**
+     * Binds the given [page] with this view holder, subscribing to its state.
+     */
+    fun bind(page: ReaderPage) {
+        // Komiho 诊断：条漫没有 pager 那套 holder 日志，重复绑定只能靠这一行看出来
+        // （同一 id 出现两次 = 同一个 holder 被重绑；不同 id = holder 被重建）。
+        eu.kanade.tachiyomi.diagnostic.DiagLog.d(
+            KOMIHA_WEBTOON_TAG,
+            "bind page=${page.index} id=${System.identityHashCode(this)}",
+        )
+        if (this.page !== page) this.page?.let(viewer.activity.viewModel::onPageInvalidated)
+        this.page = page
+        loadJob?.cancel()
+        loadJob = scope.launch { loadPageAndProcessStatus() }
+        refreshLayoutParams()
+    }
+
+    private fun refreshLayoutParams() {
+        frame.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            if (!viewer.isContinuous) {
+                bottomMargin = 15.dpToPx
+            }
+
+            val margin = Resources.getSystem().displayMetrics.widthPixels * (viewer.config.sidePadding / 100f)
+            marginEnd = margin.toInt()
+            marginStart = margin.toInt()
+        }
+    }
+
+    /** 图片显示配置 —— 字节流与预渲染位图两条路径共用同一套。 */
+    private fun imageConfig() = ReaderPageImageView.Config(
+        zoomDuration = viewer.config.doubleTapAnimDuration,
+        minimumScaleType = if (viewer.config.originalSize) {
+            SubsamplingScaleImageView.SCALE_TYPE_ORIGINAL_SIZE
+        } else {
+            SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH
+        },
+        cropBorders =
+        (viewer.config.imageCropBorders && viewer.isContinuous) ||
+            (viewer.config.continuousCropBorders && !viewer.isContinuous),
+        // Komiho: 深度裁剪边缘只在裁边开启的那条分支上有意义。
+        cropBordersAggressive = viewer.config.imageCropBordersAggressive && (
+            (viewer.config.imageCropBorders && viewer.isContinuous) ||
+                (viewer.config.continuousCropBorders && !viewer.isContinuous)
+            ),
+    )
+
+    /**
+     * Called when the view is recycled and added to the view pool.
+     */
+    override fun recycle() {
+        page?.let(viewer.activity.viewModel::onPageInvalidated)
+        page = null
+        loadJob?.cancel()
+        loadJob = null
+
+        removeErrorLayout()
+        frame.recycle()
+        progressIndicator.setProgress(0)
+        progressContainer.isVisible = true
+        // Komiho (2026-09-26): frame.recycle() 已把当前图像清空，但这里必须同步清掉
+        // 「已渲染」标记。否则 holder 被回收后重绑到同一页（该页仍 Ready）时，setImage()
+        // 的 renderedPage===currentPage 守卫会命中而直接 return —— 既不重绘清空的图、也不隐藏
+        // 转圈，表现为「转圈卡死，退出重进才恢复」。100+ 小图时回收/重绑极频繁，最易触发。
+        // 清掉后重绑必走完整 setImage 重绘并隐藏转圈；非回收的重绑（适配器通知）不受影响。
+        renderedPage = null
+        renderedEnhancementMode = -1
+        renderedEnhancementKey = ""
+    }
+
+    /**
+     * Loads the page and processes changes to the page's status.
+     *
+     * Returns immediately if there is no page or the page has no PageLoader.
+     * Otherwise, this function does not return. It will continue to process status changes until
+     * the Job is cancelled.
+     */
+    private suspend fun loadPageAndProcessStatus() {
+        val page = page ?: return
+        val loader = page.chapter.pageLoader ?: return
+        supervisorScope {
+            launchIO {
+                loader.loadPage(page)
+            }
+            page.statusFlow.collectLatest { state ->
+                when (state) {
+                    Page.State.Queue -> setQueued()
+                    Page.State.LoadPage -> setLoading()
+                    Page.State.DownloadImage -> {
+                        setDownloading()
+                        page.progressFlow.collectLatest { value ->
+                            progressIndicator.setProgress(value)
+                        }
+                    }
+                    Page.State.Ready -> setImage()
+                    is Page.State.Error -> setError(state.error)
+                }
+            }
+        }
+    }
+
+    /**
+     * Called when the page is queued.
+     */
+    private fun setQueued() {
+        progressContainer.isVisible = true
+        progressIndicator.show()
+        removeErrorLayout()
+    }
+
+    /**
+     * Called when the page is loading.
+     */
+    private fun setLoading() {
+        progressContainer.isVisible = true
+        progressIndicator.show()
+        removeErrorLayout()
+    }
+
+    /**
+     * Called when the page is downloading
+     */
+    private fun setDownloading() {
+        progressContainer.isVisible = true
+        progressIndicator.show()
+        removeErrorLayout()
+    }
+
+    /**
+     * Called when the page is ready.
+     */
+    private suspend fun setImage() {
+        val currentPage = page ?: return
+        val preferences = Injekt.get<ReaderPreferences>()
+        val enhancementMode = preferences.enhancementMode.get()
+        val enhancementKey = preferences.enhancementCacheKey()
+        if (
+            renderedPage === currentPage &&
+            renderedEnhancementMode == enhancementMode &&
+            renderedEnhancementKey == enhancementKey
+        ) {
+            // 同一页 + 同一套「影响像素的设置」已经渲染过（另一条状态重发，或同一 holder 被重绑）
+            // → 直接退出，不再烧一次解码 + 增强。画面还在，跳过不影响显示。
+            eu.kanade.tachiyomi.diagnostic.DiagLog.d(
+                KOMIHA_WEBTOON_TAG,
+                "page=${currentPage.index} skip reason=already-rendered " +
+                    "id=${System.identityHashCode(this)}",
+            )
+            return
+        }
+
+        progressIndicator.setProgress(0)
+
+        // Komiho (2026-11-05): PDF 渲染兜底页直接给位图 —— 与分页模式同一条旁路，
+        // 省掉「栅格化 → 编码成 WebP/JPEG → 再解码」的往返（编码 250–470ms/页 + 解码 ~40ms）。
+        // 返回 null（渲染失败 / 超预算）时继续走下面的字节路径。
+        currentPage.preRenderedBitmap?.let { provider ->
+            val raw = withIOContext { runCatching { provider() }.getOrNull() }
+            if (raw != null && !raw.isRecycled) {
+                // 增强 / E-Ink 直接对渲染位图做，省掉「编码成字节 → 再解码」的往返。
+                val viewport = viewer.recycler
+                val metrics = viewer.activity.resources.displayMetrics
+                val width = viewport.width.takeIf { it > 0 } ?: metrics.widthPixels
+                val height = viewport.height.takeIf { it > 0 } ?: metrics.heightPixels
+                val bitmap = runCatching {
+                    withIOContext {
+                        eu.kanade.tachiyomi.util.PdfRenderPostProcess.process(
+                            raw,
+                            viewWidth = width,
+                            viewHeight = height,
+                            pageIndex = currentPage.index,
+                        )
+                    }
+                }.getOrNull()?.bitmap ?: raw
+                withUIContext {
+                    frame.pageIndex = currentPage.index
+                    frame.pageBackground = null
+                    frame.setImage(BitmapDrawable(frame.resources, bitmap), imageConfig())
+                    removeErrorLayout()
+                }
+                renderedPage = currentPage
+                renderedEnhancementMode = enhancementMode
+                renderedEnhancementKey = enhancementKey
+                eu.kanade.tachiyomi.diagnostic.DiagLog.d(
+                    KOMIHA_WEBTOON_TAG,
+                    "render page=${currentPage.index} source=preRendered " +
+                        "id=${System.identityHashCode(this)}",
+                )
+                return
+            }
+        }
+
+        val streamFn = currentPage.stream ?: return
+
+        try {
+            val (source, isAnimated) = withIOContext {
+                val source = streamFn().use { process(Buffer().readFrom(it)) }
+                val isAnimated = ImageUtil.isAnimatedAndSupported(source)
+                Pair(source, isAnimated)
+            }
+            withUIContext {
+                // Komiho 诊断：条漫页号（条漫不走 PagerPreparedCache，来源只会是 holder）。
+                frame.pageIndex = page?.index ?: -1
+                frame.setImage(
+                    source,
+                    isAnimated,
+                    imageConfig(),
+                    page?.skipEnhance ?: false,
+                )
+                removeErrorLayout()
+            }
+            // 真的把图交出去之后才记账：上面的 catch 分支走不到这里 ⇒ 失败后仍可重来。
+            renderedPage = currentPage
+            renderedEnhancementMode = enhancementMode
+            renderedEnhancementKey = enhancementKey
+            eu.kanade.tachiyomi.diagnostic.DiagLog.d(
+                KOMIHA_WEBTOON_TAG,
+                "render page=${currentPage.index} mode=$enhancementMode " +
+                    "id=${System.identityHashCode(this)}",
+            )
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e)
+            withUIContext {
+                setError(e)
+            }
+        }
+    }
+
+    private fun process(imageSource: BufferedSource): BufferedSource {
+        if (viewer.config.dualPageRotateToFit) {
+            return rotateDualPage(imageSource)
+        }
+
+        if (viewer.config.dualPageSplit) {
+            val isDoublePage = ImageUtil.isWideImage(imageSource)
+            if (isDoublePage) {
+                val upperSide = if (viewer.config.dualPageInvert) ImageUtil.Side.LEFT else ImageUtil.Side.RIGHT
+                return ImageUtil.splitAndMerge(imageSource, upperSide)
+            }
+        }
+
+        return imageSource
+    }
+
+    private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {
+        val isDoublePage = ImageUtil.isWideImage(imageSource)
+        return if (isDoublePage) {
+            val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
+            ImageUtil.rotateImage(imageSource, rotation)
+        } else {
+            imageSource
+        }
+    }
+
+    /**
+     * Called when the page has an error.
+     */
+    private fun setError(error: Throwable?) {
+        page?.let(viewer.activity.viewModel::onPageInvalidated)
+        progressContainer.isVisible = false
+        initErrorLayout(error)
+        // Komiho: 触发「正在打开」窗口的章节首图解码失败 → 收起提示（与条漫页同源）。
+        val pg = page
+        if (pg != null && pg.chapter.chapter.id == viewer.activity.viewModel.openingChapterId) {
+            viewer.activity.viewModel.notifyFirstPageRendered()
+        }
+    }
+
+    /**
+     * Called when the image is decoded and going to be displayed.
+     */
+    private fun onImageDecoded() {
+        progressContainer.isVisible = false
+        removeErrorLayout()
+    }
+
+    /**
+     * Creates a new progress bar.
+     */
+    private fun createProgressIndicator(): ReaderProgressIndicator {
+        progressContainer = FrameLayout(context)
+        frame.addView(progressContainer, MATCH_PARENT, parentHeight)
+
+        val progress = ReaderProgressIndicator(context).apply {
+            updateLayoutParams<FrameLayout.LayoutParams> {
+                updateMargins(top = parentHeight / 4)
+            }
+        }
+        progressContainer.addView(progress)
+        return progress
+    }
+
+    /**
+     * Initializes a button to retry pages.
+     */
+    private fun initErrorLayout(error: Throwable?): ReaderErrorBinding {
+        // SY --> Komiho: 渲染期密码异常（WebDAV 加密包构造期漏网/密码被换）→ 直接弹密码框，
+        // 输对后 submitArchivePassword 会整章重载，错误占位随之消失
+        if (error is ArchivePasswordException) {
+            viewer.activity.viewModel.openArchivePasswordDialog()
+        } else if (error is PdfPasswordException) {
+            viewer.activity.viewModel.openPdfPasswordDialog(wrongPassword = error.wrongPassword)
+        }
+        if (errorLayout == null) {
+            errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), frame, true)
+            errorLayout?.root?.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt())
+            errorLayout?.actionRetry?.setOnClickListener {
+                if (error is ArchivePasswordException) {
+                    viewer.activity.viewModel.openArchivePasswordDialog()
+                } else if (error is PdfPasswordException) {
+                    viewer.activity.viewModel.openPdfPasswordDialog(wrongPassword = error.wrongPassword)
+                } else {
+                    page?.let { it.chapter.pageLoader?.retryPage(it) }
+                }
+            }
+        }
+
+        val imageUrl = page?.imageUrl
+        errorLayout?.actionOpenInWebView?.isVisible = imageUrl != null
+        if (imageUrl != null) {
+            if (imageUrl.startsWith("http", true)) {
+                errorLayout?.actionOpenInWebView?.setOnClickListener {
+                    val sourceId = viewer.activity.viewModel.manga?.source
+
+                    val intent = WebViewActivity.newIntent(context, imageUrl, sourceId)
+                    context.startActivity(intent)
+                }
+            }
+        }
+
+        errorLayout?.errorMessage?.text = with(context) { error?.formattedMessage }
+            ?: context.stringResource(MR.strings.decode_image_error)
+
+        return errorLayout!!
+    }
+
+    /**
+     * Removes the decode error layout from the holder, if found.
+     */
+    private fun removeErrorLayout() {
+        errorLayout?.let {
+            frame.removeView(it.root)
+            errorLayout = null
+        }
+    }
+}

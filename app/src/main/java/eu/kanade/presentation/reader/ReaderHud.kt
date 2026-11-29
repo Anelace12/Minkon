@@ -1,0 +1,190 @@
+package eu.kanade.presentation.reader
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.text.format.DateFormat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import eu.kanade.tachiyomi.ui.reader.setting.HudItem
+import eu.kanade.tachiyomi.ui.reader.setting.HudField
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderHudLayout
+import java.util.Date
+import kotlinx.coroutines.awaitCancellation
+
+@Composable
+internal fun ReaderHud(
+    layout: ReaderHudLayout,
+    series: String,
+    book: String,
+    page: Int,
+    total: Int,
+    fullscreen: Boolean,
+    drawUnderCutout: Boolean,
+    show: Boolean,
+    onBandsChanged: (Int, Int) -> Unit,
+) {
+    val visible = layout.items.filter { it.visible }
+    val density = LocalDensity.current
+    val top = hudBandHeight(layout, 0)
+    val bottom = hudBandHeight(layout, 1)
+    val topPx = with(density) { top.roundToPx() }
+    val bottomPx = with(density) { bottom.roundToPx() }
+    SideEffect { onBandsChanged(if (layout.reserve) topPx else 0, if (layout.reserve) bottomPx else 0) }
+    if (!show || visible.isEmpty()) return
+
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val clock = visible.any { it.field == HudField.CLOCK }
+    val battery = visible.any { it.field == HudField.BATTERY }
+    var time by remember { mutableStateOf("") }
+    var charge by remember { mutableStateOf("—") }
+    LaunchedEffect(lifecycle, context, clock, battery) {
+        if (!clock && !battery) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            fun updateClock() {
+                time = DateFormat.getTimeFormat(context).format(Date())
+            }
+            fun updateBattery(intent: Intent?) {
+                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
+                charge = if (level >= 0 && scale > 0) {
+                    "${(level * 100 / scale).coerceIn(0, 100)}%"
+                } else {
+                    "—"
+                }
+            }
+            val filter = IntentFilter().apply {
+                if (clock) {
+                    addAction(Intent.ACTION_TIME_TICK)
+                    addAction(Intent.ACTION_TIME_CHANGED)
+                    addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                }
+                if (battery) addAction(Intent.ACTION_BATTERY_CHANGED)
+            }
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_BATTERY_CHANGED) updateBattery(intent) else updateClock()
+                }
+            }
+            val sticky = ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            try {
+                if (clock) updateClock()
+                if (battery) updateBattery(sticky)
+                awaitCancellation()
+            } finally {
+                context.unregisterReceiver(receiver)
+            }
+        }
+    }
+    val safe = when {
+        !fullscreen -> WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        !drawUnderCutout -> WindowInsets.displayCutout
+        else -> WindowInsets(0)
+    }
+    val values = mapOf(
+        HudField.CLOCK to time,
+        HudField.BATTERY to charge,
+        HudField.SERIES to series,
+        HudField.BOOK to book,
+        HudField.PAGE to if (page > 0 && total > 0) "$page / $total" else "—",
+        HudField.PERCENT to if (page > 0 && total > 0) "${(page.toLong() * 100 / total).coerceIn(0L, 100L)}%" else "—",
+    )
+    Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
+        if (top > 0.dp) HudBand(layout, 0, values, Modifier.align(Alignment.TopCenter).height(top))
+        if (bottom > 0.dp) HudBand(layout, 1, values, Modifier.align(Alignment.BottomCenter).height(bottom))
+    }
+}
+
+@Composable
+internal fun hudBandHeight(layout: ReaderHudLayout, row: Int): androidx.compose.ui.unit.Dp {
+    val maxSize = layout.items.filter { it.visible && it.slot.ordinal / 3 == row }.maxOfOrNull { it.size } ?: return 0.dp
+    return with(LocalDensity.current) { (maxSize + 5).sp.toDp() } + (2 * layout.band(row).vertical).dp
+}
+
+@Composable
+internal fun HudBand(
+    layout: ReaderHudLayout,
+    row: Int,
+    values: Map<HudField, String>,
+    modifier: Modifier = Modifier,
+) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        val style = layout.band(row)
+        val background = style.background?.let(::hudColor) ?: if (layout.reserve) Color.White else Color.Transparent
+        Row(
+            modifier.background(background).fillMaxWidth().padding(horizontal = style.horizontal.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (column in 0..2) {
+                val items = layout.items.filter { it.visible && it.slot.ordinal == row * 3 + column }
+                val align = listOf(Alignment.CenterStart, Alignment.Center, Alignment.CenterEnd)[column]
+                Box(Modifier.weight(1f), contentAlignment = align) {
+                    HudContents(items, values, automaticBackground = style.background == null)
+                }
+            }
+        }
+    }
+}
+
+internal fun hudColor(rgb: Int) = Color(rgb or 0xFF000000.toInt())
+
+@Composable
+private fun HudContents(items: List<HudItem>, values: Map<HudField, String>, automaticBackground: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (item in items) {
+            val title = item.field == HudField.SERIES || item.field == HudField.BOOK
+            val cell = if (title && items.size > 1) Modifier.weight(1f, fill = false) else Modifier
+            val ink = hudColor(item.color)
+            val surface = if (ink.luminance() > 0.179f) Color.Black else Color.White
+            Text(
+                text = values[item.field].orEmpty(),
+                modifier = if (automaticBackground) cell.background(surface) else cell,
+                color = ink,
+                fontSize = item.size.sp,
+                lineHeight = (item.size + 3).sp,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

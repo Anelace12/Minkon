@@ -1,0 +1,156 @@
+package app.mihonsy.komga.ui
+
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.mihonsy.komga.data.KomgaApiClient
+import app.mihonsy.komga.data.model.SeriesDto
+import eu.kanade.tachiyomi.R
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun EinkSeriesShelf(
+    modifier: Modifier,
+    client: KomgaApiClient,
+    series: List<SeriesDto>,
+    storageKey: String,
+    mode: LibraryDisplayMode,
+    columns: Int,
+    selectedIds: Set<String>,
+    onOpen: (String) -> Unit,
+    onLongClick: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val positions = remember(context) { context.getSharedPreferences("eink_shelf_position", Context.MODE_PRIVATE) }
+    var anchorId by remember(storageKey) { mutableStateOf(positions.getString(storageKey, null)) }
+    var anchorIndex by remember(storageKey) { mutableIntStateOf(positions.getInt("$storageKey:index", 0)) }
+    val index = remember(series, anchorId, anchorIndex) {
+        series.indexOfFirst { it.id == anchorId }.takeIf { it >= 0 } ?: anchorIndex
+    }
+    fun save(index: Int) {
+        val item = series.getOrNull(index) ?: return
+        anchorId = item.id
+        anchorIndex = index
+        positions.edit().putString(storageKey, item.id).putInt("$storageKey:index", index).apply()
+    }
+    val list = mode == LibraryDisplayMode.List
+    val compact = mode == LibraryDisplayMode.CompactGrid
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.padding(horizontal = 8.dp)) {
+        val page = ShelfPage.fit(maxWidth.value, (maxHeight - 48.dp).value, columns, list, compact, fontScale, series.size, index)
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().pointerInput(page, series, storageKey) {
+                    var distance = 0f
+                    val threshold = 40.dp.toPx()
+                    detectHorizontalDragGestures(
+                        onDragStart = { distance = 0f },
+                        onDragEnd = {
+                            when {
+                                distance < -threshold -> save(page.startAfter(1))
+                                distance > threshold -> save(page.startAfter(-1))
+                            }
+                        },
+                    ) { change, amount ->
+                        distance += amount
+                        change.consume()
+                    }
+                },
+            ) {
+                for (row in 0 until page.rows) {
+                    Row(Modifier.fillMaxWidth().weight(1f)) {
+                        for (col in 0 until page.columns) {
+                            val i = page.start + row * page.columns + col
+                            val item = series.getOrNull(i)
+                            if (item == null) {
+                                Spacer(Modifier.weight(1f))
+                            } else key(item.id) {
+                                val selected = item.id in selectedIds
+                                Box(
+                                    Modifier.weight(1f).fillMaxHeight().padding(2.dp)
+                                        .then(if (selected) Modifier.border(3.dp, Color.Black) else Modifier)
+                                        .combinedClickable(
+                                            onClick = { save(i); onOpen(item.id) },
+                                            onLongClick = { onLongClick(item.id) },
+                                        ).padding(4.dp),
+                                ) {
+                                    if (list) {
+                                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                            KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.width(46.dp).fillMaxHeight())
+                                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                                Text(KomgaTitles.series(item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    stringResource(R.string.series_books_summary, item.booksCount, item.booksReadCount, item.booksUnreadCount),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Column(Modifier.fillMaxSize()) {
+                                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                                KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.fillMaxHeight())
+                                            }
+                                            Text(
+                                                KomgaTitles.series(item), maxLines = if (compact) 1 else 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().height(48.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(enabled = page.number > 0, onClick = { save(page.startAfter(-1)) }) {
+                    Text(stringResource(R.string.eink_shelf_previous))
+                }
+                Text("${page.number + 1} / ${page.pages}")
+                TextButton(enabled = page.number + 1 < page.pages, onClick = { save(page.startAfter(1)) }) {
+                    Text(stringResource(R.string.eink_shelf_next))
+                }
+            }
+        }
+    }
+}

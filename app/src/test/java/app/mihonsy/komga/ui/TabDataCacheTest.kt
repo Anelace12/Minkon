@@ -1,0 +1,68 @@
+package app.mihonsy.komga.ui
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import java.io.IOException
+
+class TabDataCacheTest {
+    @Test
+    fun returningTabJoinsTheLoadAfterItsOriginalWaiterLeft() = runTest {
+        val cache = TabDataCache<String, List<String>>(this, 2)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var requests = 0
+        suspend fun fetch(): List<String> {
+            requests++
+            started.complete(Unit)
+            release.await()
+            return emptyList()
+        }
+        val firstVisit = async { cache.load("shelf", 0, ::fetch) }
+        started.await()
+        firstVisit.cancelAndJoin()
+        val returnVisit = async(start = CoroutineStart.UNDISPATCHED) { cache.load("shelf", 0, ::fetch) }
+        assertFalse(returnVisit.isCompleted)
+        release.complete(Unit)
+        assertEquals(emptyList<String>(), returnVisit.await())
+        assertEquals(emptyList<String>(), cache.load("shelf", 0, ::fetch))
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun failedRefreshRetainsSnapshotAndIsRetryable() = runTest {
+        val cache = TabDataCache<String, String>(this, 2)
+        cache.load("library", 1) { "old" }
+        val error = runCatching { cache.load("library", 2) { throw IOException() } }
+        assertTrue(error.exceptionOrNull() is IOException)
+        assertEquals("old", cache.peek("library"))
+        assertEquals("new", cache.load("library", 2) { "new" })
+    }
+
+    @Test
+    fun lateOldRevisionCannotOverwriteNewData() = runTest {
+        val cache = TabDataCache<String, String>(this, 1)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val old = async {
+            cache.load("library", 0) {
+                started.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+                "obsolete"
+            }
+        }
+        started.await()
+        assertEquals("new", cache.load("library", 1) { "new" })
+        release.complete(Unit)
+        old.join()
+        assertEquals("new", cache.peek("library"))
+        cache.load("other", 1) { "another" }
+        assertNull(cache.peek("library"))
+    }
+}

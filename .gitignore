@@ -1,0 +1,42 @@
+# Build files
+.gradle
+.kotlin
+build
+
+# IDE files
+*.iml
+.idea/*
+!.idea/icon.png
+/captures
+
+# Configuration files
+local.properties
+
+# macOS specific files
+.DS_Store
+
+# SY ignores
+google-services.json
+/app/src/main/assets/client_secrets.json
+*.apk
+
+# MihonSY: signing keystore must never be committed (stored in GitHub Secrets)
+/keystore/
+app/.cxx/
+
+# Local AI code-memory notes (never commit; keep as local-only reference)
+*_代码记忆.md
+# Komiho: 本地文档与设计稿不入库
+docs/
+sync_*_design.html
+
+# Local validation material and optional SDKs stay outside the public source tree.
+/dist/
+/.codebuddy/
+/.zcodeignore
+__pycache__/
+*.pyc
+/app/src/main/cpp/include/QNN/
+/app/src/main/jniLibs/**/libQnn*.so
+/app/src/main/assets/w2xex-esrgan/
+/third_party/ncnn-*-android-vulkan/

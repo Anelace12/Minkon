@@ -1,0 +1,453 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Komiho 主介面字串 — 繁體中文。 -->
+<resources>
+
+    <!-- SY: 聚合頁最近顯示（來源管理眼睛彈窗） -->
+    <string name="settings_dashboard_recent">最近顯示記錄數</string>
+    <string name="dashboard_recent_hidden">不顯示</string>
+    <string name="dashboard_recent_done">確定</string>
+
+    <!-- 底部導覽 tab -->
+    <string name="tab_home">主頁</string>
+    <!-- SY: Komiho 來源儀表板 -->
+    <string name="tab_sources">最近</string>
+    <!-- SY --> Komiho Onboarding: 首啟歡迎頁 -->
+    <string name="onboarding_title">歡迎使用 Minkon</string>
+    <string name="onboarding_subtitle">選擇你的漫畫來源，之後隨時可以在設定裡新增更多</string>
+    <string name="onboarding_komga">Komga 伺服器</string>
+    <string name="onboarding_komga_desc">自建媒體庫 · API Key 連線</string>
+    <string name="onboarding_webdav">WebDAV 網路硬碟</string>
+    <string name="onboarding_webdav_desc">NAS / 網路硬碟 · cbz 直讀</string>
+    <string name="onboarding_smb">SMB 共享</string>
+    <string name="onboarding_smb_desc">NAS / 區網共享 · cbz 直讀</string>
+    <string name="onboarding_local">本機資料夾</string>
+    <string name="onboarding_local_desc">裝置內儲存的漫畫檔案</string>
+    <string name="onboarding_ready">已就緒</string>
+    <string name="onboarding_pending">未設定</string>
+    <string name="onboarding_enter">開始使用</string>
+    <string name="dashboard_summary">讀過 %1$d 本</string>
+    <string name="dashboard_komga_hint">點按進入 Komga 首頁</string>
+    <string name="dashboard_no_history">尚未有閱讀記錄</string>
+    <string name="dashboard_enter_source">進入來源</string>
+    <string name="tab_library">庫</string>
+    <string name="tab_lists">列表</string>
+    <string name="tab_downloads">下載</string>
+    <string name="tab_browse">目錄</string>
+    <string name="tab_history">歷史</string>
+    <string name="tab_bookmarks">書籤</string>
+    <string name="tab_settings">設定</string>
+
+    <!-- 來源切換 chip -->
+    <string name="source_komga">Komga</string>
+
+    <!-- 本機瀏覽（P0）：檔案管理器語義，非 Mihon 圖源 -->
+    <string name="local_no_folder">尚未選擇本機漫畫目錄</string>
+    <string name="local_pick_folder">選擇目錄</string>
+    <string name="local_change_folder">變更本機漫畫目錄</string>
+    <string name="local_folder_hint">請選擇存放漫畫的資料夾，該資料夾即作為根目錄。\n之後以檔案管理器方式瀏覽：點資料夾進入，點壓縮檔直接閱讀。</string>
+    <string name="local_read_dir">閱讀此目錄（%1$d 張）</string>
+    <string name="local_empty_dir">空目錄</string>
+    <string name="local_root_label">本地根目錄</string>
+    <string name="local_history_empty">暫無閱讀紀錄</string>
+    <string name="local_bookmarks_empty">暫無書籤</string>
+    <string name="local_history_delete">刪除紀錄</string>
+    <string name="local_history_cancel">取消</string>
+    <string name="local_history_clear">清除歷史</string>
+    <string name="local_history_clear_range">清除時間範圍</string>
+    <string name="local_history_clear_1d">24小時前</string>
+    <string name="local_history_clear_3d">3天前</string>
+    <string name="local_history_clear_1w">1週前</string>
+    <string name="local_history_clear_1m">1月前</string>
+    <string name="local_history_clear_all">全部</string>
+    <string name="local_bookmark_remove">取消書籤</string>
+    <string name="local_open_file_location">開啟檔案位置</string>
+    <string name="local_read_from_first">從頭閱讀</string>
+    <string name="local_open_location_failed">無法開啟檔案管理員\n路徑：%1$s</string>
+
+    <!-- 搜尋 -->
+    <string name="cd_close_search">關閉搜尋</string>
+    <string name="cd_search">搜尋</string>
+    <string name="search_series_hint">搜尋系列…</string>
+    <string name="search_action">搜尋</string>
+    <string name="no_match_results">無符合結果</string>
+    <string name="search_failed">搜尋失敗：%1$s</string>
+    <string name="search_subdir">搜尋下級目錄</string>
+    <string name="searching">搜尋中…</string>
+
+    <!-- 庫選擇 -->
+    <string name="select_library">選擇庫</string>
+    <string name="no_libraries">暫無庫</string>
+    <string name="open_library_drawer">展開庫列表</string>
+    <string name="close_library_drawer">收起庫列表</string>
+    <string name="select_library_hint">請在頂部下拉選擇庫</string>
+    <string name="cancel">取消</string>
+    <string name="delete">刪除</string>
+    <string name="confirm_delete_title">確認刪除</string>
+    <string name="confirm_delete_message">確定要刪除%1$s「%2$s」嗎？此操作不可撤銷。</string>
+    <string name="delete_failed">刪除失敗：%1$s</string>
+    <string name="remove">移除</string>
+    <string name="remove_from_collection">從收藏移除</string>
+    <string name="confirm_remove_title">從收藏移除</string>
+    <string name="confirm_remove_series_message">確定要將「%1$s」從收藏移除嗎？</string>
+    <string name="removed_from_collection">已從收藏移除</string>
+    <string name="confirm_remove_book_title">從閱讀清單移除</string>
+    <string name="confirm_remove_book_message">確定要將「%1$s」從此閱讀清單移除嗎？</string>
+    <string name="removed_from_readlist">已從閱讀清單移除</string>
+
+    <!-- 通用 -->
+    <string name="retry">重試</string>
+    <string name="no_series">暫無系列</string>
+    <string name="load_failed">載入失敗：%1$s</string>
+    <string name="load_failed_short">載入失敗</string>
+    <string name="open_reader_failed">開啟閱讀器失敗：%1$s</string>
+    <string name="section_all">全部 ›</string>
+
+    <!-- 主頁區塊 -->
+    <string name="home_section_continue">繼續閱讀</string>
+    <string name="home_section_added_books">最近新增書籍</string>
+    <string name="home_section_added_series">最近新增系列</string>
+    <string name="home_section_updated_series">最近更新系列</string>
+    <string name="home_section_read_books">最近閱讀書籍</string>
+
+    <!-- 庫 -->
+    <string name="load_series_failed">載入系列失敗：%1$s</string>
+    <string name="no_series_in_library">此庫暫無系列</string>
+    <string name="filter_tag_active">依標籤篩選：%1$s</string>
+    <string name="filter_genre_active">依類型篩選：%1$s</string>
+    <string name="filter_author_active">依作者篩選：%1$s</string>
+    <string name="filter_tags">標籤</string>
+    <string name="filter_genres">類型</string>
+    <string name="filter_authors">作者</string>
+    <string name="filter_clear">清除篩選</string>
+    <string name="detail_genres_label">類型</string>
+    <string name="detail_tags_label">標籤</string>
+    <string name="cd_filter_sort">篩選/排序</string>
+    <string name="read_status_header">閱讀狀態</string>
+    <string name="sort_header">排序</string>
+    <string name="display_mode_header">顯示</string>
+    <string name="cd_display_options">顯示選項</string>
+    <string name="pref_library_columns">每行數量</string>
+    <string name="label_auto">自動</string>
+    <string name="sort_name">名稱</string>
+    <string name="sort_date_added">新增時間</string>
+    <string name="sort_date_updated">更新時間</string>
+    <string name="sort_date_read">閱讀日期</string>
+    <string name="display_compact_grid">網格</string>
+    <string name="display_comfortable_grid">舒適網格</string>
+    <string name="display_list">列表</string>
+    <string name="local_sort_size">大小</string>
+    <string name="local_browse_cover">顯示封面</string>
+    <string name="series_books_summary">%1$d 本 · %2$d 已讀 · %3$d 未讀</string>
+
+    <!-- 閱讀列表 -->
+    <string name="load_readlists_failed">載入閱讀列表失敗：%1$s</string>
+    <string name="no_readlists">暫無閱讀列表</string>
+    <string name="books_count">%1$d 本</string>
+    <string name="section_readlists">閱讀列表</string>
+    <string name="section_collections">收藏</string>
+    <string name="series_in_collection">%1$d 個系列</string>
+
+    <!-- 閱讀狀態篩選 -->
+    <string name="filter_all">全部</string>
+    <string name="filter_unread">未讀</string>
+    <string name="filter_in_progress">閱讀中</string>
+    <string name="filter_read">已讀</string>
+
+    <!-- 系列卡片 -->
+    <string name="unread_count">%1$d 未讀</string>
+
+    <!-- 設定：關於 -->
+    <string name="settings_about">關於</string>
+    <string name="about">關於 Minkon</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="about_changelog">更新日誌</string>
+    <string name="about_source_code">原始碼</string>
+    <string name="about_feedback">問題建議回饋</string>
+    <string name="feedback_dialog_title">選擇回饋管道</string>
+    <string name="feedback_github">GitHub Issue</string>
+    <string name="feedback_github_summary">需 GitHub 帳號 · 便於追蹤進度</string>
+    <string name="feedback_tencent">騰訊問卷</string>
+    <string name="feedback_tencent_summary">免登入 · 一分鐘填完</string>
+    <string name="about_check_update">檢查更新</string>
+    <string name="about_up_to_date">已是最新版本</string>
+    <string name="about_os_too_old">目前系統版本過低，無法接收更新</string>
+    <string name="about_description">支援 Komga、本機、WebDAV、SMB 的漫畫閱讀器</string>
+    <string name="about_copyright_body">Minkon 基於 Komiho、MihonSY 和 Mihon，體驗參考 Koharia。\nKomiho © 2026 Ruzhe\n基於 MihonSY 開發，以 Apache-2.0 授權</string>
+
+    <!-- 設定：書庫（原「主頁設定」） -->
+    <string name="settings_home">Komga</string>
+    <string name="settings_home_summary">主頁、預覽圖與快取</string>
+    <string name="settings_home_page">主頁</string>
+    <string name="settings_home_page_summary">區塊調整與顯示</string>
+    <string name="settings_preview_images">清除預覽圖</string>
+    <string name="settings_preview_images_summary">快取設定</string>
+    <string name="settings_clear_cover_cache">清空預覽圖快取</string>
+    <string name="settings_cover_cache_cleared">預覽圖快取已清空</string>
+    <string name="settings_cache_limit">快取上限</string>
+    <string name="settings_cache_limit_hint">快取為 0 即時重新整理封面（最高 500M，預設 100M）</string>
+    <string name="settings_section_limit">每區塊顯示數量</string>
+    <string name="settings_home_sections">主頁區塊</string>
+    <string name="settings_block_adjust">區塊調整</string>
+    <string name="settings_show_titles">顯示系列標題 / 書籍標題</string>
+    <string name="settings_show_original_names">顯示原始資料夾 / 檔名</string>
+    <string name="settings_cache_title">快取</string>
+    <string name="settings_hidden">隱藏區</string>
+    <string name="settings_show">顯示</string>
+    <string name="home_layout">顯示方式</string>
+    <string name="home_layout_carousel">滑動</string>
+    <string name="home_layout_grid">平鋪</string>
+    <string name="home_display_options">主頁顯示選項</string>
+    <string name="home_columns">每行數目（平鋪模式）</string>
+    <string name="home_columns_auto">自動</string>
+    <string name="home_section_limit_title">每區塊顯示數量</string>
+
+    <!-- 設定：外觀 -->
+    <string name="settings_appearance">外觀</string>
+    <string name="settings_appearance_summary">主題、皮膚與應用語言</string>
+    <string name="settings_amoled">深色 AMOLED 純黑</string>
+    <string name="settings_app_language">應用語言</string>
+    <string name="settings_nav_bar_position">導覽列位置</string>
+    <string name="nav_pos_auto">自動</string>
+    <string name="nav_pos_bottom">底部</string>
+    <string name="nav_pos_left">左側</string>
+    <string name="nav_pos_right">右側</string>
+    <string name="lang_default">自動（跟隨系統）</string>
+    <string name="lang_zh_cn">簡體中文</string>
+    <string name="lang_zh_tw">繁體中文</string>
+    <string name="lang_en">English</string>
+    <string name="settings_group_theme">主題</string>
+    <string name="settings_eink_mode">E-Ink 模式</string>
+    <string name="settings_eink_mode_summary">減少介面動畫，依螢幕類型調整色彩。</string>
+    <string name="settings_eink_disable_animation">關閉全域動畫</string>
+    <string name="settings_eink_disable_animation_summary">墨水屏每次動畫都要全螢幕更新，既留殘影又耗電</string>
+    <string name="settings_eink_render_grayscale">閱讀器灰階渲染</string>
+    <string name="settings_eink_render_grayscale_summary">依面板真實灰階量化漫畫，色階過渡更乾淨</string>
+    <string name="settings_eink_keep_color_pages">彩色頁保持彩色</string>
+    <string name="settings_eink_keep_color_pages_summary">彩色墨水屏上保留彩色；黑白屏不影響</string>
+    <string name="settings_eink_gray_levels">灰階級數</string>
+    <string name="settings_group_display">顯示</string>
+
+    <!-- 設定：閱讀 -->
+    <string name="settings_reading">閱讀</string>
+    <string name="settings_advanced">進階</string>
+    <string name="settings_export_diagnostic_logs">匯出診斷記錄</string>
+    <string name="settings_export_diagnostic_logs_failed">匯出診斷記錄失敗</string>
+    <string name="settings_clear_diagnostic_logs">清除診斷記錄</string>
+    <string name="settings_clear_diagnostic_logs_summary">落盤緩衝會跨工作階段累積（上限 8MB）；清除後下次匯出只含本次工作階段</string>
+    <string name="settings_clear_diagnostic_logs_done">診斷記錄已清除</string>
+    <string name="reader_progress_bubble">進度條縮圖</string>
+    <string name="settings_reader">閱讀設定</string>
+    <string name="settings_reader_summary">翻頁/方向/縮放/增強/導覽…</string>
+    <string name="settings_reconfigure">重新設定連線</string>
+    <string name="connection_cleared">連線已清除</string>
+    <string name="settings_clear_login">清除連線並重新登入</string>
+
+    <!-- 書架元件（ShelfComponents） -->
+    <string name="cd_toggle_grid">切換平鋪</string>
+    <string name="cd_toggle_list">切換列表</string>
+    <string name="selected_count">已選 %1$d 項</string>
+    <string name="select_all">全選</string>
+    <string name="select_inverse">反向選擇</string>
+    <string name="mark_read">標記已讀</string>
+    <string name="mark_unread">標記未讀</string>
+    <string name="download">下載</string>
+    <string name="download_selected">下載已選 %1$d 本</string>
+    <string name="download_started">已開始下載 %1$d 本</string>
+    <string name="select">選擇</string>
+    <string name="add_to_readlist">加入閱讀列表</string>
+    <string name="batch_marked">已批量標記%1$d本</string>
+    <string name="operation_failed">操作失敗：%1$s</string>
+    <string name="added_to_readlist">已加入閱讀列表</string>
+    <string name="add_failed">新增失敗：%1$s</string>
+    <string name="created_and_added">已建立並加入</string>
+    <string name="created_but_add_failed">建立成功但新增失敗：%1$s</string>
+    <string name="create_failed">建立失敗：%1$s</string>
+    <string name="no_books_to_add">沒有可加入的書</string>
+    <string name="add_to_readlist_title">新增到閱讀列表</string>
+    <string name="search_or_create_readlist">搜尋或建立閱讀列表</string>
+    <string name="create">建立</string>
+    <string name="no_match_create_hint">無符合，輸入名稱後點「建立」</string>
+    <string name="book_status_read">已讀</string>
+    <string name="book_status_unread">未讀</string>
+    <string name="book_status_read_pages">已讀 %1$d頁</string>
+    <string name="display_settings_title">顯示設定</string>
+    <string name="display_mode">顯示模式</string>
+    <string name="columns_per_row">每行數量（%1$s）</string>
+    <string name="orientation_landscape">橫向</string>
+    <string name="orientation_portrait">直向</string>
+    <string name="auto">自動</string>
+    <string name="columns_count">%1$d 列</string>
+    <string name="done">完成</string>
+    <string name="add_to_collection">新增到收藏</string>
+    <string name="add_to_collection_title">新增到收藏</string>
+    <string name="search_or_create_collection">搜尋或建立收藏</string>
+    <string name="no_collections">暫無收藏</string>
+    <string name="added_to_collection">已加入收藏</string>
+    <string name="marked_series_read">已標記系列為已讀</string>
+    <string name="marked_series_unread">已標記為未讀</string>
+    <string name="selection_stale_hint">所選項目已不在目前清單</string>
+
+
+    <!-- SY: Komiho 新增來源流程 -->
+    <string name="addsrc_back_cd">返回</string>
+    <string name="addsrc_title">來源管理</string>
+    <string name="addsrc_add">新增</string>
+    <string name="addsrc_added">已新增</string>
+    <string name="addsrc_builtin">內建</string>
+    <string name="addsrc_conn_count">%1$d 個連線</string>
+    <string name="addsrc_select_type">選擇來源類型</string>
+    <string name="addsrc_type_local">本地</string>
+    <string name="addsrc_delete_title">刪除來源</string>
+    <string name="addsrc_delete_msg">確定刪除「%1$s」？歷史與書籤記錄將保留。</string>
+    <string name="addsrc_edit_cd">編輯</string>
+    <string name="addsrc_delete_cd">刪除</string>
+    <string name="addsrc_toggle_visible_cd">在聚合頁顯示</string>
+    <string name="addsrc_name">來源名稱</string>
+    <string name="addsrc_name_hint_webdav">如：我的 WebDAV</string>
+    <string name="addsrc_name_hint_komga">如：我的 Komga</string>
+    <string name="addsrc_server">伺服器</string>
+    <string name="addsrc_port">連接埠</string>
+    <string name="addsrc_port_hint">(預設)</string>
+    <string name="addsrc_path">路徑</string>
+    <string name="addsrc_path_hint">/(根目錄)</string>
+    <string name="addsrc_account">帳戶</string>
+    <string name="addsrc_username_anon">使用者名稱（可空 = 匿名）</string>
+    <string name="addsrc_password_new">密碼（可空 = 匿名）</string>
+    <string name="addsrc_password_edit">密碼（留空 = 不修改）</string>
+    <string name="addsrc_password">密碼</string>
+    <string name="addsrc_show_password_cd">顯示密碼</string>
+    <string name="addsrc_hide_password_cd">隱藏密碼</string>
+    <string name="addsrc_keystore_note">憑證經 Keystore 加密後落盤，不會明文儲存。</string>
+    <string name="addsrc_test">測試連線</string>
+    <string name="addsrc_test_ok">連線正常</string>
+    <string name="addsrc_test_failed">連線失敗</string>
+    <string name="addsrc_name_hint_smb">如：家庭 NAS</string>
+    <string name="addsrc_smb_host_hint">如 192.168.1.10 或 nas.local</string>
+    <string name="addsrc_smb_path_hint">共享名稱/子目錄（留空 = 列出全部共享）</string>
+    <string name="addsrc_smb_domain">網域（可空）</string>
+    <string name="addsrc_auth_type">認證方式（二選一）</string>
+    <string name="addsrc_auth_basic">帳號密碼</string>
+    <string name="addsrc_username_email">使用者名稱 / 電子郵件</string>
+    <string name="addsrc_storage_perm">儲存管理權限</string>
+    <string name="addsrc_perm_granted">已授予所有檔案存取權限</string>
+    <string name="addsrc_perm_denied">未授予管理權限</string>
+    <string name="addsrc_perm_granted_desc">瀏覽根為內部儲存，可全盤切換儲存卷</string>
+    <string name="addsrc_perm_denied_desc">授權後直讀真實檔案系統，瀏覽更快、封面更穩</string>
+    <string name="addsrc_grant">去授權</string>
+    <string name="addsrc_saf_title">不想授權？使用 SAF</string>
+    <string name="addsrc_saf_desc">走系統檔案選擇器，無需特殊權限</string>
+    <string name="addsrc_saf">使用 SAF</string>
+    <string name="addsrc_root">漫畫根目錄</string>
+    <string name="addsrc_root_none">未選擇（點下方按鈕選擇）</string>
+    <string name="addsrc_pick_folder">選擇資料夾</string>
+    <string name="addsrc_local_note">本地為內建來源、始終存在；此頁僅用於管理權限與漫畫根目錄。</string>
+
+    <!-- Komiho: 冷啟動落點（來源管理頁「啟動」區） -->
+    <string name="startup_section">啟動</string>
+    <string name="startup_recent">最近</string>
+    <string name="startup_last_source">最後來源</string>
+    <string name="startup_continue">繼續閱讀</string>
+    <string name="startup_hint">僅在冷啟動時生效；橫豎屏切換、從背景返回不會跳頁。</string>
+
+    <!-- SY: Komiho 主介面來源切換 / 本地瀏覽 / 儲存 / 下載 -->
+    <string name="source_local">本地</string>
+    <string name="source_add">來源管理</string>
+    <string name="source_add_summary">管理本地、WebDAV、Komga 等全部來源</string>
+    <string name="source_switch_cd">切換來源</string>
+    <string name="source_unsupported">該來源暫未支援</string>
+    <string name="source_webdav_missing">該 WebDAV 連線不存在，請從頂欄重新選擇來源</string>
+    <string name="source_smb_missing">該 SMB 連線不存在，請從頂欄重新選擇來源</string>
+    <string name="perm_dialog_title">需要所有檔案存取權限</string>
+    <string name="perm_dialog_body">為更快、穩定地存取本地漫畫，建議授予「所有檔案存取權限」。\n你也可以選擇繼續使用系統目錄選擇器（SAF）來授權本地目錄。</string>
+    <string name="perm_grant">去授權</string>
+    <string name="perm_use_saf">使用 SAF</string>
+    <string name="perm_granted_toast">已授予所有檔案存取權限：瀏覽根為內部儲存，可全盤切換；有 SD 卡時點麵包屑旁的箭頭切換儲存</string>
+    <string name="storage_title">儲存</string>
+    <string name="storage_all_files_access">所有檔案存取權限</string>
+    <string name="storage_perm_granted_desc">已授權：本地瀏覽使用真實路徑（列表/封面/閱讀更快）</string>
+    <string name="storage_perm_denied_desc">未授權：本地瀏覽使用 SAF。授權後可大幅提速</string>
+    <string name="storage_webdav_cache">清除遠端快取</string>
+    <string name="storage_webdav_cache_desc">WebDAV/SMB 的 zip/cbz 按頁快取已讀圖片（回翻/重開零流量）；rar/7z 開啟時整本快取到本地；\n共用上限，超限自動淘汰最舊，降低上限後在下一次寫入時生效。</string>
+    <string name="storage_cache_limit_title">遠端快取上限（MB）</string>
+    <string name="storage_cache_limit_unlimited">不限制（點擊設定）</string>
+    <string name="storage_cache_limit_hint">啟動時優先清理最舊</string>
+    <string name="storage_cache_limit_desc">App 啟動時，若遠端快取總量超過此值，自動從最舊的開始清理。0 = 不限制。</string>
+    <string name="storage_cache_limit_input">上限（MB）</string>
+    <string name="storage_cache_limit_saved">已儲存：%1$d MB（0 = 不限制）</string>
+    <string name="storage_cache_range">200 MB — 4 GB，200 MB 一檔（預設 1 GB）</string>
+    <string name="storage_cache_usage">已使用：</string>
+    <string name="storage_cover_cache">清除封面快取</string>
+    <string name="storage_cover_cache_desc">本地 / SMB / WebDAV 三套封面縮圖；清除後瀏覽時自動重建，不影響閱讀進度。Komga 封面快取獨立管理（書庫 → 預覽圖）。</string>
+    <string name="label_webdav">WebDAV</string>
+    <string name="webdav_cover_concurrency">WebDAV封面拉取併發數</string>
+    <string name="webdav_cover_concurrency_summary">併發太高可能觸發風控，謹慎選擇</string>
+    <string name="storage_cache_cleared">已清除快取（%1$s）</string>
+    <string name="storage_confirm">確認</string>
+    <string name="storage_cancel">取消</string>
+    <string name="storage_clear_confirm">確定清除嗎？此操作不可撤銷。</string>
+    <string name="settings_cache_preview_none">0 M（不快取 / 即時預覽）</string>
+    <string name="settings_cache_preview">%1$d M（目前佔用約 %2$dM）</string>
+    <string name="update_check_failed">更新檢查失敗</string>
+    <string name="storage_switch_cd">切換儲存</string>
+    <string name="internal_storage">內部儲存</string>
+    <string name="sd_card_volume">SD 卡（%1$s）</string>
+    <string name="webdav_manual_label">CBZ/ZIP 路徑或完整 URL</string>
+    <string name="webdav_manual_hint">支援相對 Base URL 的路徑（如 /Comic/Z3.zip）或完整 http(s) URL；\n同目錄其餘壓縮包會一併建成章節（翻完自動續卷）。</string>
+    <string name="webdav_manual_back">返回目錄瀏覽</string>
+    <string name="webdav_manual_input">手動輸入路徑</string>
+    <string name="webdav_parent_dir">上層目錄</string>
+    <string name="webdav_empty_dir">此目錄沒有壓縮包（zip/cbz/rar/7z）</string>
+    <string name="webdav_url_not_http">URL 須以 http:// 或 https:// 開頭</string>
+    <string name="webdav_url_no_filename">URL 缺少檔名</string>
+    <string name="smb_path_no_filename">路徑缺少檔名</string>
+    <string name="addsrc_smb_user">使用者名稱（留空 = guest 訪客）</string>
+    <string name="smb_conn_reset">連線被伺服器中斷：請確認 NAS 已啟用 SMB2/SMB3，且帳號（guest）對該共享有存取權限</string>
+    <string name="smb_connecting">正在連線 NAS…</string>
+    <string name="addsrc_smb_scan">掃描區網</string>
+    <string name="addsrc_smb_scanning">掃描中…</string>
+    <string name="addsrc_smb_scan_empty">未發現區網內的 SMB 主機</string>
+    <string name="webdav_chapter_write_failed">章節寫入失敗</string>
+    <string name="dir_browse_failed">目錄瀏覽失敗</string>
+    <string name="file_not_found">找不到檔案：%1$s</string>
+    <string name="series_dir_not_found">找不到系列目錄：%1$s</string>
+    <string name="chapter_not_written">當前檔案未寫入章節：%1$s</string>
+    <string name="open_failed">開啟失敗：%1$s</string>
+    <string name="chapter_ordinal">第 %1$s 話</string>
+    <string name="bookmarks_count_subtitle">%1$s · %2$d 個書籤</string>
+    <string name="reader_page_num">第 %1$d 頁</string>
+    <string name="loading_opening">正在打開</string>
+    <string name="loading_caching">正在緩存…</string>
+    <string name="unknown_series">未知系列</string>
+    <string name="delete_series_title">刪除整個系列？</string>
+    <string name="delete_series_msg">將刪除「%1$s」全部 %2$d 本已下載內容，且無法復原。</string>
+    <string name="downloads_empty">還沒有下載的書</string>
+    <string name="downloads_empty_hint">在系列頁點「下載整個系列」即可離線保存</string>
+    <string name="download_progress">已下載 %1$d / %2$d</string>
+    <!-- SY: Komiho 閱讀器內分頁書籤與增強角標 -->
+    <string name="reader_bookmarks_title">書籤</string>
+    <string name="reader_bookmark_add_current">在當前頁加書籤（第 %1$d 頁）</string>
+    <string name="reader_bookmark_remove">刪除書籤</string>
+    <string name="reader_bookmark_page">第 %1$d 頁</string>
+    <string name="reader_enhancement_skipped">SKIP</string>
+
+    <string name="eink_screen_type">電子紙螢幕類型</string>
+    <string name="eink_screen_intro">你的電子紙螢幕能顯示顏色嗎？之後可在外觀設定中更改。</string>
+    <string name="eink_screen_mono">黑白電子紙</string>
+    <string name="eink_screen_mono_summary">以灰階顯示封面、漫畫和介面。</string>
+    <string name="eink_screen_color">彩色電子紙</string>
+    <string name="eink_screen_color_summary">保留封面和漫畫原色，使用電子紙的翻頁與螢幕更新設定。</string>
+    <string name="display_mode_intro">選擇適合這台裝置的模式。之後可在設定的「外觀」中切換。</string>
+    <string name="display_standard_description">適合手機和平板。使用彩色主題和介面動畫。</string>
+    <string name="display_eink_description">適合電子紙閱讀器。使用高對比度介面，關閉翻頁動畫，減少螢幕更新。</string>
+    <string name="display_mode_prompt">選擇顯示模式</string>
+    <string name="display_standard">標準模式</string>
+    <string name="display_eink">電子紙模式</string>
+    <string name="eink_ripple_speed">水波紋速度</string>
+    <string name="eink_ripple_slow">慢</string>
+    <string name="eink_ripple_standard">標準</string>
+    <string name="eink_ripple_fast">快</string>
+    <string name="eink_native_ripple">掌閱水波紋翻頁</string>
+    <string name="eink_native_ripple_desc">在支援的掌閱裝置上使用原生翻頁效果</string>
+    <string name="home_section_on_deck">接著讀下一卷</string>
+    <string name="tab_refresh">重新整理</string>
+</resources>

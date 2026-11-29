@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Internet -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- Komiho (2026-09-19 模型插件化): NPU models ship as separate asset-only plugin APKs
+         (applicationId prefix cn.ruzhe.komiho.model.*). Discovering them needs package
+         visibility; <queries> cannot express a package-name prefix and a no-code APK has no
+         component to host an intent-filter, so we declare QUERY_ALL_PACKAGES and filter +
+         signature-verify candidates in NpuModelPluginScanner. Sideload-only distribution. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <!-- Foreground-service permissions kept because WorkManager's
+         SystemForegroundService (dataSync type) is merged into the manifest
+         and requires them on Android 14+. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- Komiho: 真实路径模式（Android 11+）需所有文件访问权限，才能绕过 SAF 直接 File 访问漫画目录。 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <!-- 存储运行时权限组：部分 ROM（ColorOS 等）的「权限管理」只有对声明了存储权限的 app
+         才显示「存储 → 允许管理所有文件」入口；只声明 MANAGE 的话入口不出现（对齐
+         ComicScreen：仅声明 WRITE_EXTERNAL_STORAGE 即可见）。授权判定仍走 MANAGE。 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+
+    <!-- The following were inherited from the MihonSY fork and are not used
+         by a LAN-only Komga client (storage / extension management / boot /
+         query packages / notifications / locale). -->
+
+    <!-- Remove unnecessary permissions from Firebase dependency -->
+    <uses-permission
+        android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE"
+        tools:node="remove" />
+
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID"
+        tools:node="remove" />
+
+    <uses-permission
+        android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
+        tools:node="remove" />
+
+    <uses-permission
+        android:name="android.permission.ACCESS_ADSERVICES_AD_ID"
+        tools:node="remove" />
+
+    <!-- Komiho: 移除第三方 AAR 合并进来的死权限——
+         CAMERA 来自 zxing-android-embedded（仅用其 Intents 常量类，无扫码功能）；
+         SYSTEM_ALERT_WINDOW 来自 Shizuku api（无悬浮窗代码）。
+         注：QUERY_ALL_PACKAGES 曾在此处被 remove，但那是无效写法（tools:node="remove" 只抵消
+         依赖库合并进来的元素，不抵消主 manifest 自己的声明）——NPU 模型包扫描需要它，保留。 -->
+    <uses-permission
+        android:name="android.permission.CAMERA"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.SYSTEM_ALERT_WINDOW"
+        tools:node="remove" />
+
+    <!-- Komiho: 包可见性白名单——
+         WebViewUtil.spoofedPackageName 需要看见 chrome/系统设置/YT-TV。
+         注意：不能加 VIEW+https intent（浏览器可见性）——Google 政策与鸿蒙
+         均视其为「读取已安装应用列表」，会重新触发风险标签。
+         NPU 模型包无任何组件（纯 asset APK），无法用 intent 匹配发现，只能按包名列出。 -->
+    <queries>
+        <package android:name="com.google.android.webview" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.google.android.youtube.tv" />
+        <package android:name="cn.ruzhe.komiho.model.v69" />
+        <package android:name="cn.ruzhe.komiho.model.v73" />
+        <package android:name="cn.ruzhe.komiho.model.v75" />
+        <package android:name="cn.ruzhe.komiho.model.v79" />
+        <package android:name="cn.ruzhe.komiho.model.v81" />
+    </queries>
+
+    <!-- SY: 关闭 predictive back（enableOnBackInvokedCallback=false）—— 系统跨 Activity 预览动画
+         会覆盖主题的 windowAnimationStyle，导致返回二级页时仍走左右平移而非 fade。
+         代码无 OnBackInvokedCallback 依赖，关闭安全。 -->
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
+        android:extractNativeLibs="true"
+        android:hardwareAccelerated="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:largeHeap="true"
+        android:localeConfig="@xml/locales_config"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:preserveLegacyExternalStorage="true"
+        android:requestLegacyExternalStorage="true"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Tachiyomi">
+
+        <!-- Komiho (2026-09-18): Qualcomm cDSP fastrpc 客户端库。
+             ★ 这是 NPU（QNN/HTP）能不能起来的**唯一**关键声明 —— 排查了 6 轮 CI 才定位到：
+             libcdsprpc.so 是 vendor 公共库，Android 12+ 要求 App 在 manifest 里显式声明，
+             才会进 App 链接器命名空间的 uses_libraries。没有这一行，libQnnHtp.so 的
+             fastrpc 层初始化不出来，DSP 侧永远装不上 Skel，表现为
+                 loadRemoteSymbols failed with err 4000
+                 Transport layer setup failed: 14001
+             而库、代码、ADSP_LIBRARY_PATH 全部与上游逐字一致也无效。
+             与上游 mihon_img_upscale 的声明完全一致；required=false ⇒ 非高通机型不受影响。 -->
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false" />
+
+        <!-- Komga client: connection setup (M1). Currently launched manually
+             from the launcher until the main UI is replaced. -->
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaConnectActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Tachiyomi.SplashScreen">
+        </activity>
+
+        <!-- Komiho (2026-10-27): MTK 后端的 CPU 验证自检。**不在任何 UI 里出现**，
+             只用于 adb 触发（原生优化与正式一致，耗时数据才有意义）：
+                 adb shell am start -n cn.ruzhe.komiho/eu.kanade.tachiyomi.util.waifu2x.LiteRtSelfTestActivity
+                 adb logcat -s LiteRtSelfTest
+             exported 才能被 adb 启动；本身不读不写用户数据，只跑一次合成图推理。 -->
+        <activity
+            android:name="eu.kanade.tachiyomi.util.waifu2x.LiteRtSelfTestActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Komiho M3: main tabbed activity (Home/Library/Lists/Settings).
+             Replaces the removed single-screen KomgaHomeActivity.
+             configChanges keeps tab/scroll state across orientation changes. -->
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaMainActivity"
+            android:theme="@style/Theme.Tachiyomi.SplashScreen"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+        </activity>
+
+        <!-- Komiho M3: readlist detail (books inside a reading list) -->
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaReadlistActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+        </activity>
+
+        <!-- Komiho M3: collection detail (series inside a Komga collection) -->
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaCollectionActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+        </activity>
+
+        <!-- Komiho M3: full list for a Home section ("全部" button) -->
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaSectionListActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+        </activity>
+
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaSeriesActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+        </activity>
+
+        <!-- Komga client: app entry point (M3-1). Routes to the main tabbed
+             activity when a connection is configured, otherwise to the
+             onboarding welcome screen (SY: 多源化——不再强制 Komga 设置). -->
+        <activity
+            android:name="app.mihonsy.komga.ui.KomgaLauncherActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Tachiyomi.SplashScreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- SY --> Komiho Onboarding: 首启欢迎页（三来源任选，可跳过） -->
+        <activity
+            android:name="app.mihonsy.komga.ui.OnboardingActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tachiyomi.SplashScreen" />
+
+        <!-- Komiho: 遗留 MainActivity 已从 Manifest 移除（Komiho 无扩展商店/遗留备份
+             deeplink/全局搜索入口，备份走 Komiho 自有设置页）。类暂时保留供通知等
+             PendingIntent 代码编译，后续阶段随 SY 功能一并删除。 -->
+
+        <activity
+            android:name=".crash.CrashActivity"
+            android:exported="false"
+            android:process=":error_handler" />
+
+        <activity
+            android:name=".ui.reader.ReaderActivity"
+            android:exported="false"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="com.samsung.android.support.REMOTE_ACTION" />
+            </intent-filter>
+
+            <meta-data
+                android:name="com.samsung.android.support.REMOTE_ACTION"
+                android:resource="@xml/s_pen_actions" />
+        </activity>
+
+        <activity
+            android:name=".ui.security.UnlockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Tachiyomi" />
+
+        <activity
+            android:name=".ui.webview.WebViewActivity"
+            android:configChanges="uiMode|orientation|screenSize"
+            android:exported="false" />
+
+
+
+
+        <receiver
+            android:name=".data.notification.NotificationReceiver"
+            android:exported="false" />
+
+
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.provider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/provider_paths" />
+        </provider>
+
+
+        <meta-data
+            android:name="android.webkit.WebView.EnableSafeBrowsing"
+            android:value="false" />
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
+        <!-- Disable for manual opt-in -->
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            android:value="false" />
+
+        <!-- Disable advertising ID collection for Firebase -->
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            android:value="false" />
+
+
+    </application>
+
+    <uses-sdk tools:overrideLibrary="rikka.shizuku.api"
+        tools:ignore="ManifestOrder" />
+
+</manifest>

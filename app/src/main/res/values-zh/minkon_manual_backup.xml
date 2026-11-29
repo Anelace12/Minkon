@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_name_collision">已存在同名备份，请重试。</string>
+    <string name="backup_cannot_write">无法创建或写入备份文件。</string>
+    <string name="backup_cannot_publish">无法完成备份，请检查目录权限和剩余空间。</string>
+    <string name="backup_choose_again">导出会话已结束，请重新创建备份。</string>
+    <string name="backup_directory_unavailable">无法读取备份目录，请检查授权或选择其他文件。</string>
+    <string name="backup_folder_title">从 backup/ 恢复</string>
+    <string name="backup_folder_empty">此目录中暂无备份文件。</string>
+    <string name="backup_other_file">从其他文件导入</string>
+    <string name="backup_credentials_choice">不设密码时仅保存来源配置，省略登录凭据。设置备份密码可加密保存凭据，供跨设备恢复。</string>
+    <string name="backup_in_folder">已保存到 backup/%1$s</string>
+</resources>

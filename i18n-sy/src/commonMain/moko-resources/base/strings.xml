@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Actions -->
+    <string name="entry_type_manhwa">Manhwa</string>
+    <string name="entry_type_manhua">Manhua</string>
+    <string name="entry_type_comic">Comic</string>
+    <string name="entry_type_webtoon">Webtoon</string>
+
+    <!-- Preferences -->
+    <!-- Subsections -->
+    <string name="pref_category_fork">Fork Settings</string>
+
+    <!-- EH Settings -->
+
+    <!-- EH Settings Upload Dialogs -->
+
+    <!-- EH Settings Login Activity -->
+    <string name="recheck_login_status">Recheck login status</string>
+    <string name="alternative_login_page">Alternative login page</string>
+    <string name="skip_page_restyling">Skip page restyling</string>
+    <string name="custom_igneous_cookie">Custom igneous cookie</string>
+    <string name="custom_igneous_cookie_message">Some users cannot access ExHentai the normal way, and have to pass in a specific igneous cookie value, this option is for those users.</string>
+
+    <!-- Advanced Settings -->
+
+    <!-- Browse settings -->
+
+    <!-- Security settings -->
+    <string name="aes_128">AES 128</string>
+    <string name="standard_zip_encryption">Standard zip encryption (fast but insecure)</string>
+
+    <!-- Reader Settings -->
+    <string name="page_downloading">Page Downloading</string>
+    <string name="download_threads">Download threads</string>
+    <string name="download_threads_summary">Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: %s</string>
+    <string name="aggressively_load_pages">Aggressively load pages</string>
+    <string name="aggressively_load_pages_summary">Slowly download the entire chapter while reading instead of just loading the pages you are viewing.</string>
+    <string name="skip_queue_on_retry">Skip queue on retry</string>
+    <string name="skip_queue_on_retry_summary">Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button.</string>
+    <string name="reader_preload_amount">Page Preload amount</string>
+    <string name="reader_preload_amount_4_pages">4 Pages</string>
+    <string name="reader_preload_amount_6_pages">6 Pages</string>
+    <string name="reader_preload_amount_8_pages">8 Pages</string>
+    <string name="reader_preload_amount_10_pages">10 Pages</string>
+    <string name="reader_preload_amount_12_pages">12 Pages</string>
+    <string name="reader_preload_amount_14_pages">14 Pages</string>
+    <string name="reader_preload_amount_16_pages">16 Pages</string>
+    <string name="reader_preload_amount_20_pages">20 Pages</string>
+    <string name="reader_preload_amount_summary">The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values</string>
+    <string name="reader_cache_size">Reader cache size</string>
+    <string name="reader_cache_size_summary">The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage</string>
+    <string name="preserve_reading_position">Preserve reading position on read entries</string>
+    <string name="auto_webtoon_mode">Auto Webtoon Mode</string>
+    <string name="auto_webtoon_mode_summary">Use auto webtoon mode for entries that are detected to likely use the long strip format</string>
+    <string name="tap_scroll_page_summary">Tapping will scroll by page instead of screen size when this option is enabled</string>
+    <string name="reader_bottom_buttons">Reader Bottom Buttons</string>
+    <string name="reader_bottom_buttons_summary">Customize what buttons appear at the bottom of the reader</string>
+    <string name="pref_smooth_scroll">Smooth Auto Scroll</string>
+
+    <!-- Komiho: second page-transition animation for webtoon tap scroll (ComicScreen feel:
+         cubic ease-out + duration derived from scroll distance). Mutually exclusive with pref_page_transitions. -->
+    <!-- Komiho: webtoon-only name for the linear v1 animation (shared key shows "Animate page transitions") -->
+    <string name="pref_page_transitions_linear">Constant-speed animation</string>
+    <string name="pref_page_transitions_v2">Ease-out animation</string>
+    <string name="pref_page_transitions_v2_summary">Ease-out scroll, duration based on distance. Turns off "Constant-speed animation".</string>
+
+    <!-- Komiho: v2 speed = base duration per screen in ms (lower is faster) -->
+    <string name="pref_page_transitions_v2_speed">Ease-out animation speed</string>
+    <string name="pref_page_transitions_v2_speed_summary">Base ms per screen (lower is faster) · current: %s</string>
+
+    <!-- Reader -->
+    <!-- Reader Actions -->
+    <string name="eh_autoscroll">Autoscroll</string>
+    <string name="eh_retry_all">Retry all</string>
+    <string name="eh_boost_page">Boost page</string>
+    <string name="eh_autoscroll_help">Autoscroll help</string>
+    <string name="eh_autoscroll_help_message">Automatically scroll to the next page in the specified interval. Interval is specified in seconds.</string>
+    <string name="eh_autoscroll_freq_invalid">Invalid frequency</string>
+    <string name="eh_retry_all_help">Retry all help</string>
+    <string name="eh_retry_all_help_message">Re-add all failed pages to the download queue.</string>
+    <string name="eh_boost_page_help">Boost page help</string>
+    <string name="eh_boost_page_help_message">Normally the downloader can only download a specific amount of pages at the same time. This means you can be waiting for a page to download but the downloader will not start downloading the page until it has a free download slot. Pressing \'Boost page\' will force the downloader to begin downloading the current page, regardless of whether or not there is an available slot.</string>
+    <string name="eh_boost_page_invalid">This page cannot be boosted (invalid page)!</string>
+    <string name="eh_boost_page_errored">Page failed to load, press the retry button instead!</string>
+    <string name="eh_boost_page_downloading">This page is already downloading!</string>
+    <string name="eh_boost_page_downloaded">This page has already been downloaded!</string>
+    <string name="eh_boost_boosted">Boosted current page!</string>
+    <string name="eh_boost_invalid_loader">This page cannot be boosted (invalid page loader)!</string>
+    <string name="pref_crop_borders_pager">Crop borders Pager</string>
+    <string name="pref_crop_borders_continuous_vertical">Crop borders Continuous Vertical</string>
+    <string name="pref_crop_borders_webtoon">Crop borders Webtoon</string>
+    <string name="action_set_first_page_cover">Set first page as cover</string>
+    <string name="action_set_second_page_cover">Set second page as cover</string>
+    <string name="action_save_first_page">Save first page</string>
+    <string name="action_save_second_page">Save second page</string>
+    <string name="action_share_first_page">Share first page</string>
+    <string name="action_share_second_page">Share second page</string>
+    <string name="action_save_combined_page">Save combined page</string>
+    <string name="action_share_combined_page">Share combined page</string>
+    <string name="action_copy_first_page">Copy first page</string>
+    <string name="action_copy_second_page">Copy second page</string>
+    <string name="action_copy_combined_page">Copy combined page</string>
+
+    <!-- Reader Sharing -->
+    <string name="share_pages_info">%1$s: %2$s, pages %3$s</string>
+
+    <!-- Auto Webtoon Mode -->
+    <string name="eh_auto_webtoon_snack">Reading webtoon style</string>
+
+    <!-- Double page spread -->
+    <string name="page_layout">Page layout</string>
+    <string name="shift_double_pages">Shift one page over</string>
+    <string name="double_pages">Double pages</string>
+    <string name="single_page">Single page</string>
+    <string name="automatic_orientation">Automatic (based on orientation)</string>
+    <string name="automatic_can_still_switch">While using automatic page layout, you can still switch between layouts while reading without overriding this setting</string>
+    <string name="invert_double_pages">Invert double pages</string>
+
+    <!-- Center margin -->
+    <string name="center_margin">Center Margin</string>
+    <string name="center_margin_none">None</string>
+    <string name="center_margin_double_page">Add to double Page</string>
+    <string name="center_margin_wide_page">Add to wide Page</string>
+    <string name="center_margin_double_and_wide_page">Add to both</string>
+    <string name="pref_center_margin">Center margin type</string>
+    <string name="pref_center_margin_summary">Insert spacer to accommodate deadspace on foldable devices.</string>
+
+    <!-- Archive reader mode -->
+    <string name="archive_mode_load_from_file">Load from file</string>
+    <string name="archive_mode_load_into_memory">Load into memory</string>
+    <string name="archive_mode_cache_to_disk">Copy to disk</string>
+    <string name="pref_archive_reader_mode">Archive reader mode</string>
+    <string name="pref_archive_reader_mode_summary">The way in which images inside archives, such as CBZ or CBR, are being loaded</string>
+
+    <!-- Entry Page -->
+    <!-- Entry Info -->
+
+    <!-- Entry Info Edit -->
+
+    <!-- Browse -->
+    <!-- Sources Tab -->
+
+    <!-- Saved Searches -->
+
+    <!-- Sort by tags -->
+
+    <!-- Bulk recommendation search -->
+
+    <!-- Library Sheet -->
+    <string name="ungrouped">Ungrouped</string>
+
+    <!-- More Info Menu -->
+
+    <!-- Extra gallery info -->
+
+    <!-- Merged entry -->
+
+    <!-- MangaDex -->
+
+    <!-- Scanlator filters -->
+
+    <!-- MangaDex relations-->
+
+    <string name="clean_orphaned_downloads">Clean orphaned</string>
+    <string name="clean_read_downloads">Clean read</string>
+    <string name="clean_read_entries_not_in_library">Clean entries not in library</string>
+    <string name="md_follows_unfollowed">Unfollowed</string>
+    <string name="log_extra">Extra</string>
+    <string name="reset_tags">Reset Tags</string>
+    <string name="reset_info">Reset Info</string>
+    <string name="use_intelligent_search">Search title + keywords of title</string>
+    <string name="data_to_include_in_migration">Data to include in migration</string>
+    <string name="include_extra_search_parameter">Include extra search parameter when searching</string>
+    <string name="use_most_chapters">Use source with the most chapters (slower)</string>
+    <string name="use_first_source">Use first source with alternative</string>
+    <string name="skip_this_step_next_time">Skip this step next time</string>
+    <string name="hide_not_found_entries">Hide not found entries</string>
+    <string name="only_show_updated_entries">Only show entries with new chapters</string>
+    <string name="search_parameter">Search parameter (e.g. language:english)</string>
+    <string name="rec_search">Find common recommendations</string>
+    <string name="rec_hide_library_entries">Hide results already in your library</string>
+    <string name="rec_services_to_search">Recommendation services to search</string>
+    <string name="rec_group_source">Source recommendations</string>
+    <string name="rec_group_tracker">Tracker recommendations</string>
+    <string name="more_info">More info</string>
+    <string name="fetch_chapter_updates">Fetch chapter updates</string>
+    <string name="allow_deduplication">Allow deduplication:</string>
+    <string name="deduplication_mode">Dedupe mode:</string>
+    <string name="deduplication_entry_info">Info entry:</string>
+    <string name="entry_type_manga">Manga</string>
+    <string name="changelog_version">Version %1$s</string>
+    <string name="custom_entry_info">Custom entry info</string>
+    <string name="aes_256">AES 256</string>
+    <string name="tap_scroll_page">Tap scroll by page</string>
+    <string name="tracking_status">Tracking status</string>
+</resources>

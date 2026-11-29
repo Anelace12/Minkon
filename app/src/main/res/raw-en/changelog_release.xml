@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  English changelog — picked up automatically when the app / system language is English
+  (resource qualifier raw-en, resolved through KomgaBaseActivity#withAppLanguage).
+  The simplified-Chinese default lives in res/raw/changelog_release.xml.
+  Keep both files in sync when adding a release.
+-->
+<changelog bulletedList="true">
+    <changelogversion versionName="0.2.0" changeDate="November 29,2026">
+        <changelogtext>Configure all six header and footer positions independently. Choose a Minkon folder in Storage for downloads, backups, local comics and saved pictures.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.8" changeDate="November 29,2026">
+        <changelogtext>Open Header and footer at the top of Reading settings. Select an item to place it, or open Band style to preview and adjust spacing.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.6" changeDate="November 29,2026">
+        <changelogtext>Library search now respects the selected library. Switching sources clears old results; search occupies the shelf area.</changelogtext>
+        <changelogtext>In a two-page spread, Retry reloads the page that actually failed.</changelogtext>
+        <changelogtext>Series with more than 200 books now show the complete volume list and keep it visible during refresh.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.5" changeDate="November 29,2026">
+        <changelogtext>Recent, Home and Library keep loaded content and browsing position when switching tabs. Tap the active tab to refresh. Progress updates on return from the reader.</changelogtext>
+        <changelogtext>The launch mark now sits on a solid background. Startup restores private snapshots. Use Refresh in the toolbar or leave the active catalogue tab open for a ten-minute freshness check.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.4" changeDate="November 29,2026">
+        <changelogtext>Recent keeps the volume and subtitle when Komga supplies a tagged scan filename as a book title.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.3" changeDate="November 29,2026">
+        <changelogtext>Recent now uses Komga series and book titles according to your library naming preference.</changelogtext>
+        <changelogtext>Choose slow, standard, or fast native iReader page ripples. Standard is the default.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.2" changeDate="November 29,2026">
+        <changelogtext>New monochrome manga-book launcher icon.</changelogtext>
+        <changelogtext>Choose a monochrome or color E Ink panel during setup or in Appearance.</changelogtext>
+        <changelogtext>On monochrome panels the reader uses neutral filters, backgrounds, and header and footer colors. The other display profiles keep their color settings.</changelogtext>
+        <changelogtext>Monochrome readers open without a reading-mode toast by default. With animations disabled, animated pages show their first frame. Auto-turn pauses while the menu is open.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.1" changeDate="November 29,2026">
+        <changelogtext>Choose Standard or E Ink on the redesigned welcome screen.</changelogtext>
+        <changelogtext>Library grids and lists outline selected items only.</changelogtext>
+        <changelogtext>Tap the center of the reader and choose Header &amp; footer. Select a position in the preview to edit its contents, font size, and text color. Set spacing and a background for each band.</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.8.0" changeDate="November 22, 2026">
+        <changelogtext>[b]Komiho 1.8.0[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Reader filters: image brightness, image contrast and gamma</changelogtext>
+        <changelogtext>[b]Improved[/b] Local ZIP/CBZ/EPUB now open via the central directory index for faster loading</changelogtext>
+        <changelogtext>[b]Improved[/b] Reworked the progress bar thumbnail loading pipeline</changelogtext>
+        <changelogtext>[b]Improved[/b] Local file browser no longer jumps back to the first row after deleting, renaming or moving files</changelogtext>
+        <changelogtext>[b]Fixed[/b] Out-of-memory error when turning pages of very large SMB/archive images</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.7.0" changeDate="November 7, 2026">
+        <changelogtext>[b]Komiho 1.7.0[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Local file browser now supports long-press file management</changelogtext>
+        <changelogtext>[b]New[/b] File browser (local / SMB / WebDAV) now shows reading progress</changelogtext>
+        <changelogtext>[b]New[/b] File browser (local / SMB / WebDAV) adds a compact grid display mode</changelogtext>
+        <changelogtext>[b]New[/b] Image enhancement — NPU power mode: Performance is faster but runs hotter, Balanced runs cooler at moderate speed — pick whichever suits you</changelogtext>
+        <changelogtext>[b]New[/b] Settings → Komga: choose whether to show the file name or the title</changelogtext>
+        <changelogtext>[b]New[/b] Settings → Storage: cache size limit</changelogtext>
+        <changelogtext>[b]Improved[/b] The PDF reading module was rewritten, fixing slow opening, stuttery reading and blurry output</changelogtext>
+        <changelogtext>[b]Fixed[/b] Opening EPUB files could crash back to the file browser on certain Android versions</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.6.0" changeDate="October 28, 2026">
+        <changelogtext>[b]Komiho 1.6.0[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Paged-mode page animation: choose between Slide / Cover / Page-curl</changelogtext>
+        <changelogtext>[b]New[/b] Paged-mode double-tap zoom toggle; turning it off removes the double-tap delay so taps respond immediately, zoom with a two-finger pinch instead</changelogtext>
+        <changelogtext>[b]New[/b] (experimental) Image enhancement — MediaTek NPU upscaling (MTK model package)</changelogtext>
+        <changelogtext>[b]Improved[/b] E-Ink skin is now a solid-color design</changelogtext>
+        <changelogtext>[b]Improved[/b] Double-page split logic</changelogtext>
+        <changelogtext>[b]Fixed[/b] Komga reading progress occasionally resetting when a book was opened from the chapter list</changelogtext>
+        <changelogtext>[b]Fixed[/b] AVIF covers not showing on some OEM ROMs missing the underlying codec</changelogtext>
+        <changelogtext>[b]Fixed[/b] Image enhancement being dropped when turning pages quickly in paged mode</changelogtext>
+        <changelogtext>[b]Fixed[/b] SMB browsing starting directory being duplicated when opened from history</changelogtext>
+        <changelogtext>[b]MediaTek NPU upscaling — notes[/b] The developer has no MediaTek device; this feature is experimental. The model is compiled on first use; after that it is reused and there is no further wait. The official support list is too vague: in theory any SoC from MT6878 onward works, but whether compilation actually succeeds depends on the NeuroPilot and NPU driver shipped in the vendor firmware</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.5.0" changeDate="October 14, 2026">
+        <changelogtext>[b]Komiho 1.5.0[/b]</changelogtext>
+        <changelogtext>[b]New[/b] E-Ink mode (Settings → Appearance): the reader switches to a dedicated E-Ink grayscale mode. Tested on a limited set of devices — feedback and suggestions are welcome</changelogtext>
+        <changelogtext>[b]New[/b] MOBI/AZW3/AZW support</changelogtext>
+        <changelogtext>[b]New[/b] Reading background "Parchment / Kraft"</changelogtext>
+        <changelogtext>[b]New[/b] Deep crop: crops by the connected-component content bounding box, cutting through black frames, watermarks and page numbers</changelogtext>
+        <changelogtext>[b]New[/b] Settings → About → Feedback &amp; suggestions (GitHub issue / Tencent Survey)</changelogtext>
+        <changelogtext>[b]Improved[/b] WebDAV covers now also work for folders (WebDAV → show covers)</changelogtext>
+        <changelogtext>[b]Improved[/b] Super-resolution scheduling: a page preempted by rapid taps in paged mode is re-run after the paging pause</changelogtext>
+        <changelogtext>[b]Fixed[/b] Double-page pairing got out of sync after rotating the screen</changelogtext>
+        <changelogtext>[b]Fixed[/b] Bottom navigation icons were squeezed by the system navigation bar</changelogtext>
+        <changelogtext>[b]Fixed[/b] Missing simplified/traditional Chinese translations in the reader menu and some settings</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.4.1" changeDate="October 4, 2026">
+        <changelogtext>[b]Komiho 1.4.1[/b]</changelogtext>
+        <changelogtext>[b]Fixed[/b] Reading history could not record the page number</changelogtext>
+        <changelogtext>[b]New[/b] WebDAV sync</changelogtext>
+        <changelogtext>[b]New[/b] Image enhancement — moiré reduction</changelogtext>
+        <changelogtext>[b]New[/b] Settings → Advanced → progress bar thumbnails</changelogtext>
+        <changelogtext>[b]New[/b] Settings → Advanced → export diagnostic log</changelogtext>
+        <changelogtext>[b]New[/b] Settings → Advanced → show WebDAV covers</changelogtext>
+        <changelogtext>[b]New[/b] NPU models Real-CUGAN Pro/SE (requires updating the model package)</changelogtext>
+        <changelogtext>[b]Improved[/b] AI enhancement scheduling, Vulkan inference, and progress bar dragging performance</changelogtext>
+        <changelogtext>[b]Improved[/b] Auto webtoon mode detection</changelogtext>
+        <changelogtext>[b]Fixed[/b] PDF cover / page count display</changelogtext>
+        <changelogtext>[b]Fixed[/b] DRM-protected EPUBs now clearly report that they can't be read</changelogtext>
+        <changelogtext>[b]Fixed[/b] Permission-only encrypted PDFs no longer ask for a password</changelogtext>
+        <changelogtext>[b]Fixed[/b] Certificate-based DRM PDFs now show a clear message instead of looping on "wrong password"</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.3.1" changeDate="September 26, 2026">
+        <changelogtext>[b]Komiho 1.3.1[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Image enhancement — "Force AI on large images" toggle: images with enough resolution but poor scan quality also get AI detail restoration</changelogtext>
+        <changelogtext>[b]New[/b] Remote cache progress animation</changelogtext>
+        <changelogtext>[b]Improved[/b] Enhancement badge now shows the output resolution</changelogtext>
+        <changelogtext>[b]Improved[/b] "Opening" hint shown while decoding to avoid a black screen with no feedback</changelogtext>
+        <changelogtext>[b]Fixed[/b] WebToon mode could intermittently get stuck on the loading spinner</changelogtext>
+        <changelogtext>[b]Fixed[/b] Image-type EPUB falls back to the file browser after opening</changelogtext>
+        <changelogtext>[b]Fixed[/b] Settings → Storage "remote cache" stats missed the PDF cache</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.3.0" changeDate="September 25, 2026">
+        <changelogtext>[b]Komiho 1.3.0[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Local / WebDAV / SMB PDF reading</changelogtext>
+        <changelogtext>[b]New[/b] File browser search</changelogtext>
+        <changelogtext>[b]New[/b] Image enhancement — denoise</changelogtext>
+        <changelogtext>[b]Improved[/b] File browser now sorts by number / letter / pinyin initial</changelogtext>
+        <changelogtext>[b]Fixed[/b] Nubia / Red Magic failing to load NPU models</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.2.0" changeDate="September 19, 2026">
+        <changelogtext>[b]Komiho 1.2.0[/b]</changelogtext>
+        <changelogtext>[b]New[/b] AI image upscaling (GPU / NPU): base code ported from mihon_img_upscale</changelogtext>
+        <changelogtext>[b]New[/b] Source management gains a "Startup" section to pick the default cold-start behavior</changelogtext>
+        <changelogtext>[b]New[/b] Same-path folder auto-load; loose-image folder continues to the next volume after finishing one</changelogtext>
+        <changelogtext>[b]Improved[/b] Reader performance improved, several bugs fixed</changelogtext>
+        <changelogtext>[b]Improved[/b] Reader paged and WebToon mode cache values are now adjustable</changelogtext>
+        <changelogtext>[b]Improved[/b] Image enhancement applies in real time</changelogtext>
+        <changelogtext>[b]Improved[/b] Komga UI reworked — downloads now work</changelogtext>
+        <changelogtext>[b]Improved[/b] Enhancement badge shows engine and timing accurately per page</changelogtext>
+        <changelogtext>[b]Fixed[/b] Full i18n (zh / zh-TW / en); all screens display correctly after switching language</changelogtext>
+        <changelogtext>[b]Fixed[/b] Cold start always landed on the welcome page</changelogtext>
+        <changelogtext>[b]Fixed[/b] SMB / CIFS browsing could intermittently fail when the OS reclaimed the idle connection</changelogtext>
+        <changelogtext>[b]Fixed[/b] Komga recents cover used the series cover instead of the book cover</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.1.0" changeDate="September 12, 2026">
+        <changelogtext>[b]Komiho 1.1.0 (8)[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Local file browsing</changelogtext>
+        <changelogtext>[b]New[/b] WebDAV share browsing</changelogtext>
+        <changelogtext>[b]New[/b] SMB/CIFS share browsing</changelogtext>
+        <changelogtext>[b]New[/b] Local bookmarks and history</changelogtext>
+        <changelogtext>[b]New[/b] Source management — one place to manage every source</changelogtext>
+        <changelogtext>[b]New[/b] Recents, now the default start page</changelogtext>
+        <changelogtext>[b]Improved[/b] Komga UI redone — much nicer to use now</changelogtext>
+        <changelogtext>[b]Improved[/b] Manga reader performance improvements</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.0.6" changeDate="August 26, 2026">
+        <changelogtext>[b]Komiho 1.0.6 (7)[/b]</changelogtext>
+        <changelogtext>[b]New[/b] Multiple Komga servers: add several, switch the active one from Settings, edit or delete each entry</changelogtext>
+        <changelogtext>[b]New[/b] Settings → About page: version, check for updates (repo ruzhe85/Komiho), GitHub source link</changelogtext>
+        <changelogtext>[b]Improved[/b] Search and filter: filter by tag or author; search spans all libraries on Home and the current library inside one; results reuse the library display mode</changelogtext>
+        <changelogtext>[b]Fixed[/b] Tapping "Reconfigure connection" no longer jumps back to Home; "Clear connection" clears only connection data and no longer wipes display / theme / language preferences</changelogtext>
+        <changelogtext>[b]Fixed[/b] Reader and detail pages no longer wrongly show "Open in WebView / Open in browser / Share" (Komga uses an internal scheme and is now excluded); the same option is hidden in Settings → bottom buttons</changelogtext>
+        <changelogtext>[b]Note[/b] Legacy single-connection configs are migrated automatically on first launch — nothing is lost</changelogtext>
+    </changelogversion>
+</changelog>

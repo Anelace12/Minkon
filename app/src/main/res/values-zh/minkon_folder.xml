@@ -1,0 +1,12 @@
+<resources>
+    <string name="minkon_folder_title">Minkon 主文件夹</string>
+    <string name="minkon_folder_choose">选择主文件夹</string>
+    <string name="minkon_folder_children">download/ 离线下载 · backup/ 备份 · local/ 本地漫画 · pictures/ 保存的图片</string>
+    <string name="minkon_folder_error">未能设置主文件夹，请选择可读写的位置。%1$s</string>
+    <string name="minkon_folder_unavailable">主文件夹不可读写，请在「设置 → 存储」重新授权。</string>
+    <string name="minkon_folder_other">选择其他目录</string>
+    <string name="minkon_folder_use_local">使用 local/</string>
+    <string name="minkon_local_folder">本地漫画读取目录</string>
+    <string name="minkon_local_folder_choice">使用主文件夹中的 local/，或选择已有的漫画目录。</string>
+    <string name="minkon_picker_missing">此设备未提供系统文件夹选择器</string>
+</resources>

@@ -1,0 +1,32 @@
+Minkon third-party notices
+
+Minkon is derived from Komiho by ruzhe85 and contributors, starting with commit 8943788b73ecca24f8933f804bcd60346a3ada43.
+https://github.com/ruzhe85/Komiho/tree/8943788b73ecca24f8933f804bcd60346a3ada43
+Komiho inherits reader code from MihonSY, TachiyomiSY, Mihon and Tachiyomi.
+Original Tachiyomi work by Javier Tomás and contributors. Mihon Open Source Project and other contributors retain copyright in their contributions.
+The project and its Apache-licensed components are accompanied by Apache-2.0.txt.
+
+libmobi v0.12 by Bartek Fabiszewski and contributors is packaged as a shared library. See libmobi-LGPL-3.0.txt and GPL-3.0.txt.
+Corresponding library source and Android build files are in app/src/main/cpp/mobi/ and app/src/main/cpp/CMakeLists.txt in the Minkon release source.
+https://github.com/BallanceHZ/Minkon/releases
+https://github.com/bfabiszewski/libmobi/tree/v0.12
+
+image-decoder is distributed under the Mozilla Public License 2.0. Its corresponding source at the version selected by this build is available here:
+https://github.com/ruzhe85/image-decoder/tree/0b61f3e
+See image-decoder-MPL-2.0.txt.
+
+PdfiumAndroid and the PDFium native engine have separate upstream notices in pdfiumandroid-LICENSE.txt.
+https://github.com/johngray1965/PdfiumAndroidKt/tree/2.0.3
+
+The libarchive Android wrapper and the native archive library have separate licenses. See Apache-2.0.txt and libarchive-LICENSE.txt.
+https://github.com/zhanghai/libarchive-android/tree/v1.1.6
+
+SQLCipher for Android 4.16.0 and SQLCipher 4.16.0 retain their upstream notices in sqlcipher-android-LICENSE.txt and sqlcipher-LICENSE.txt.
+https://github.com/sqlcipher/sqlcipher-android/tree/v4.16.0
+https://github.com/sqlcipher/sqlcipher/tree/v4.16.0
+
+PhotoView and DirectionalViewPager are Apache-2.0 libraries.
+https://github.com/Baseflow/PhotoView
+https://github.com/tachiyomiorg/DirectionalViewPager
+
+See THIRD_PARTY.md in the Minkon release source for project references and the generated dependency inventory.

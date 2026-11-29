@@ -1,0 +1,40 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fitsSystemWindows="true" android:fillViewport="true" android:background="#FFFFFF">
+    <LinearLayout android:id="@+id/content" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal" android:paddingStart="24dp" android:paddingEnd="24dp"
+        android:paddingTop="32dp" android:paddingBottom="24dp">
+        <!-- Align the ink with the title: the 48-unit glyph has an eight-unit leading margin. -->
+        <ImageView android:layout_width="44dp" android:layout_height="44dp"
+            android:layout_marginStart="-7dp"
+            android:src="@drawable/ic_settings_entry" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:text="@string/title" android:textStyle="bold"
+            android:textSize="30sp" android:textColor="#101010" android:accessibilityHeading="true"/>
+        <TextView android:id="@+id/device" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:textSize="16sp" android:textColor="#444444"/>
+        <View android:layout_width="match_parent" android:layout_height="2dp" android:background="#151515" android:layout_marginTop="28dp"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:gravity="center_vertical">
+            <TextView style="@style/StatusLabel" android:text="@string/developer_status"/>
+            <TextView android:id="@+id/dev_state" style="@style/StatusValue"/>
+        </LinearLayout>
+        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#B0B0B0"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:gravity="center_vertical">
+            <TextView style="@style/StatusLabel" android:text="@string/usb_status"/>
+            <TextView android:id="@+id/usb_state" style="@style/StatusValue"/>
+        </LinearLayout>
+        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#B0B0B0"/>
+        <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="20dp" android:textSize="16sp" android:textColor="#333333"/>
+        <Button android:id="@+id/primary" style="@style/EntryAction" android:background="@drawable/action_primary"
+            android:textColor="#FFFFFF" android:textStyle="bold" android:drawableEnd="@null"
+            android:layout_marginTop="20dp"/>
+        <Button android:id="@+id/secondary" style="@style/EntryAction" android:layout_marginTop="8dp"/>
+        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#B0B0B0"/>
+        <Button android:id="@+id/system" style="@style/EntryAction" android:text="@string/system_page"/>
+        <TextView android:id="@+id/message" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:visibility="gone" android:accessibilityLiveRegion="polite" android:layout_marginTop="8dp"
+            android:textColor="#151515" android:textSize="16sp"/>
+    </LinearLayout>
+</ScrollView>

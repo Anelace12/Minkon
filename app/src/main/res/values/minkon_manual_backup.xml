@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_name_collision">A backup with this name already exists. Try again.</string>
+    <string name="backup_cannot_write">Cannot create or write the backup file.</string>
+    <string name="backup_cannot_publish">Could not finish saving the backup. Check folder access and available space.</string>
+    <string name="backup_choose_again">The export session ended. Create the backup again.</string>
+    <string name="backup_directory_unavailable">Cannot read the backup folder. Check access or choose another file.</string>
+    <string name="backup_folder_title">Restore from backup/</string>
+    <string name="backup_folder_empty">There are no backup files in this folder.</string>
+    <string name="backup_other_file">Choose another file</string>
+    <string name="backup_credentials_choice">Leave the password blank to save source settings without sign-in details. Set a password to include credentials in an encrypted backup for another device.</string>
+    <string name="backup_in_folder">Saved to backup/%1$s</string>
+</resources>

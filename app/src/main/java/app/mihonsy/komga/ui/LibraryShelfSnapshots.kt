@@ -1,0 +1,98 @@
+package app.mihonsy.komga.ui
+
+import java.net.URLEncoder
+import app.mihonsy.komga.data.KomgaApiClient
+import app.mihonsy.komga.data.model.LibraryDto
+import app.mihonsy.komga.data.model.SeriesDto
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+
+internal data class LibraryShelfQuery(
+    val scope: String,
+    val libraryId: String?,
+    val filterType: String?,
+    val filterValue: String?,
+    val sortPreference: String,
+    val apiSort: String?,
+    val readFilter: ReadFilter,
+) {
+    fun key(id: String? = libraryId): String = listOf(
+        scope, id.orEmpty(), filterType.orEmpty(), filterValue.orEmpty(), sortPreference, readFilter.name,
+    ).joinToString("/") { value ->
+        // Match Android Uri.encode so already-saved shelf anchors continue to resolve.
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("%21", "!").replace("%27", "'")
+            .replace("%28", "(").replace("%29", ")").replace("%7E", "~")
+    }
+
+    suspend fun restore(cache: TabDataCache<String, List<SeriesDto>>, disk: TabSnapshotDisk): List<SeriesDto>? {
+        val key = key()
+        cache.peek(key)?.let { return it }
+        val saved = disk.read(scope, "series-v1/$key", seriesSerializer) ?: return null
+        cache.seed(key, saved)
+        return cache.peek(key)
+    }
+
+    suspend fun load(
+        cache: TabDataCache<String, List<SeriesDto>>,
+        disk: TabSnapshotDisk,
+        client: KomgaApiClient,
+        revision: Int,
+    ): List<SeriesDto> {
+        val key = key()
+        return cache.load(key, revision) {
+            withContext(Dispatchers.IO) {
+                val all = mutableListOf<SeriesDto>()
+                var page = 0
+                do {
+                    val response = client.getSeries(
+                        libraryId = libraryId,
+                        readStatus = readFilter.komgaValue,
+                        tag = filterValue?.takeIf { filterType == "tag" }?.let(::listOf),
+                        genre = filterValue?.takeIf { filterType == "genre" }?.let(::listOf),
+                        author = filterValue?.takeIf { filterType == "author" }?.let(::listOf),
+                        sort = apiSort,
+                        page = page,
+                        size = 200,
+                    )
+                    page++
+                    response.content.mapTo(all) { it.forShelfSnapshot() }
+                } while (response.content.isNotEmpty() && (page < response.totalPages || all.size < response.totalElements))
+                // Compare on the worker thread, and retain the previous list identity on a no-op check.
+                val previous = cache.peek(key)
+                if (previous != null && previous == all) return@withContext previous
+                disk.write(scope, "series-v1/$key", seriesSerializer, all)
+                all
+            }
+        }
+    }
+}
+
+private val seriesSerializer = ListSerializer(SeriesDto.serializer())
+private val directorySerializer = ListSerializer(LibraryDto.serializer())
+private const val DIRECTORY_KEY = "library-directory-v1"
+
+internal suspend fun restoreLibraryDirectory(
+    cache: TabDataCache<String, List<LibraryDto>>,
+    disk: TabSnapshotDisk,
+    scope: String,
+): List<LibraryDto>? {
+    cache.peek(scope)?.let { return it }
+    val saved = disk.read(scope, DIRECTORY_KEY, directorySerializer) ?: return null
+    cache.seed(scope, saved)
+    return cache.peek(scope)
+}
+
+internal suspend fun loadLibraryDirectory(
+    cache: TabDataCache<String, List<LibraryDto>>,
+    disk: TabSnapshotDisk,
+    client: KomgaApiClient,
+    revision: Int,
+): List<LibraryDto> {
+    val scope = client.readerScope
+    return cache.load(scope, revision) {
+        val result = client.getLibraries().map { LibraryDto(id = it.id, name = it.name) }
+        disk.write(scope, DIRECTORY_KEY, directorySerializer, result)
+        result
+    }
+}

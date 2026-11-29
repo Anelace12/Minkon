@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <title>Minkon · 探头</title>
+  <g fill="#101010" transform="translate(54 54) scale(.91) translate(-37 -38)">
+    <!-- The eye openings also work when Android tints the foreground. -->
+    <path fill-rule="evenodd" d="
+      M14 38.6 Q12.1 32.7 15.7 24.5 L15.6 12
+      Q15.6 8.6 18.3 10.2 L29.4 17.2 Q37 14.4 44.6 17.2
+      L55.7 10.2 Q58.4 8.6 58.4 12 L58.3 24.5
+      Q61.9 32.4 60 38.1 Q47.5 38 37 43.6 Q26 38.5 14 38.6 Z
+      M23.6 29.9 a3.6 3.9 0 1 0 7.2 0 a3.6 3.9 0 1 0 -7.2 0 Z
+      M43.2 29.9 a3.6 3.9 0 1 0 7.2 0 a3.6 3.9 0 1 0 -7.2 0 Z"/>
+    <path d="
+      M7 43.4 Q7 42.2 8.2 42.2 Q22.5 42 34.6 48.2
+      V65 Q22.8 59.1 8.7 58.7 Q7 58.7 7 57.1 Z
+      M39.4 48.2 Q51.5 40.9 65.8 40.9 Q67 40.9 67 42.1
+      V56 Q67 57.6 65.4 57.7 Q51.5 58.5 39.4 65 Z"/>
+  </g>
+</svg>

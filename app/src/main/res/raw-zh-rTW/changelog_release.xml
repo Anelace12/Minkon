@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  繁體中文更新日誌 —— App / 系統語言為 zh-TW 時自動命中（資源限定目錄 raw-zh-rTW）。
+  預設（簡中）在 res/raw/changelog_release.xml，英文在 res/raw-en/changelog_release.xml。
+  新增版本時三份都要同步。
+-->
+<changelog bulletedList="true">
+    <changelogversion versionName="0.2.0" changeDate="November 29,2026">
+        <changelogtext>頁首與頁尾的六個位置可同時設定。前往設定 → 儲存選擇 Minkon 主資料夾，集中保存下載、備份、本機漫畫和圖片。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.8" changeDate="November 29,2026">
+        <changelogtext>從「設定 → 閱讀」首項編輯頁首與頁尾。選取顯示項目後可直接指定位置，在欄位樣式中預覽並調整留白。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.6" changeDate="November 29,2026">
+        <changelogtext>庫內搜尋只顯示所選書庫的結果。切換來源後清除舊結果，搜尋時隱藏下方書架。</changelogtext>
+        <changelogtext>雙頁閱讀時，重試會重新載入實際失敗的那一頁。</changelogtext>
+        <changelogtext>系列目錄可列出超過 200 冊的漫畫，從閱讀器返回重新整理時保留現有目錄。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.5" changeDate="November 29,2026">
+        <changelogtext>切換最近、主頁與書庫時保留已載入的內容和瀏覽位置。再次點選目前分頁可重新整理，閱讀返回後會更新進度。</changelogtext>
+        <changelogtext>啟動圖示採純色背景，冷啟動會先恢復最近與書庫的本機快照。頂欄可手動重新整理，前景每 10 分鐘檢查目前分頁。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.4" changeDate="November 29,2026">
+        <changelogtext>最近閱讀會從掃描版單冊標題中擷取卷號與副標題，省去重複的系列、作者與發佈標籤。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.3" changeDate="November 29,2026">
+        <changelogtext>「最近」中的 Komga 漫畫依書庫設定顯示系列名稱與單冊標題。</changelogtext>
+        <changelogtext>掌閱水波紋翻頁新增慢、標準、快三檔，預設為標準。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.2" changeDate="November 29,2026">
+        <changelogtext>Minkon 換上黑白漫畫書圖示。</changelogtext>
+        <changelogtext>初次選擇電子紙模式時可指定黑白或彩色面板，也可在外觀設定切換。</changelogtext>
+        <changelogtext>黑白電子紙的頁首、頁尾與閱讀濾鏡改用灰階選項。標準和彩色電子紙模式保留原色彩設定。</changelogtext>
+        <changelogtext>黑白面板預設關閉開書時的閱讀模式提示；停用動畫時動圖停在第一幀，開啟閱讀選單時暫停自動翻頁。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="0.1.1" changeDate="November 29,2026">
+        <changelogtext>初次啟動可在 Mihon 風格的引導頁選擇標準或電子紙模式。</changelogtext>
+        <changelogtext>書庫列表與格狀檢視僅在選取書目時顯示外框。</changelogtext>
+        <changelogtext>閱讀時輕點畫面中央，再點頂部的頁首頁尾設定。選取預覽位置即可調整內容、字級與文字顏色，頁首和頁尾可分別設定留白與底色。</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.8.0" changeDate="November 22, 2026">
+        <changelogtext>[b]Komiho 1.8.0[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 閱讀器濾鏡：影像亮度、影像對比度與伽馬</changelogtext>
+        <changelogtext>[b]優化[/b] 本機 ZIP/CBZ/EPUB 改用中央目錄索引開啟，提升開啟速度</changelogtext>
+        <changelogtext>[b]優化[/b] 重做進度條縮圖取圖流程</changelogtext>
+        <changelogtext>[b]優化[/b] 本機檔案瀏覽器刪除/重新命名/移動檔案後，列表不再跳回第一行</changelogtext>
+        <changelogtext>[b]修復[/b] SMB/歸檔超大圖翻頁 OOM</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.7.0" changeDate="November 7, 2026">
+        <changelogtext>[b]Komiho 1.7.0[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 檔案瀏覽器（本機）現在支援長按檔案管理</changelogtext>
+        <changelogtext>[b]新增[/b] 檔案瀏覽器（本機/SMB/Webdav）現在支援顯示閱讀進度</changelogtext>
+        <changelogtext>[b]新增[/b] 檔案瀏覽器（本機/SMB/Webdav）新增顯示模式緊湊網格</changelogtext>
+        <changelogtext>[b]新增[/b] 圖像增強-NPU-功耗模式，效能發熱高速度快，平衡發熱低速度中等，按需選擇</changelogtext>
+        <changelogtext>[b]新增[/b] 設定-Komga 現在可以選擇顯示檔名還是標題</changelogtext>
+        <changelogtext>[b]新增[/b] 設定-儲存 新增快取上限設定</changelogtext>
+        <changelogtext>[b]優化[/b] 重做PDF閱讀模組，解決PDF開啟緩慢、閱讀卡頓、輸出不清等問題</changelogtext>
+        <changelogtext>[b]修復[/b] 特定安卓版本開啟Epub會閃退回檔案瀏覽器的問題</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.6.0" changeDate="October 28, 2026">
+        <changelogtext>[b]Komiho 1.6.0[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 頁漫模式翻頁動畫，現在可選「平移 / 覆蓋 / 翻書」</changelogtext>
+        <changelogtext>[b]新增[/b] 頁漫模式雙擊縮放開關，關閉後提升點擊跟手度，縮放使用雙指捏合</changelogtext>
+        <changelogtext>[b]新增[/b] （實驗性）圖像增強-聯發科NPU超分（需安裝MTK模型包）</changelogtext>
+        <changelogtext>[b]優化[/b] E-Ink皮膚，現在改成純色設計</changelogtext>
+        <changelogtext>[b]優化[/b] 雙頁拆分邏輯</changelogtext>
+        <changelogtext>[b]修復[/b] Komga從章節列表開始閱讀偶發進度重置</changelogtext>
+        <changelogtext>[b]修復[/b] 部分OEM系統底層缺失無法顯示avif封面圖的問題</changelogtext>
+        <changelogtext>[b]修復[/b] 頁漫模式快速翻頁導致圖像增強失效的問題</changelogtext>
+        <changelogtext>[b]修復[/b] SMB 瀏覽從歷史跳轉時起始目錄被重複拼接</changelogtext>
+        <changelogtext>[b]MTK NPU超分特別說明[/b] 開發者沒有MTK設備，該功能僅實驗性；首次使用需要編譯，完成後直接使用無須再次等待；因官方支援列表太籠統，理論上MT6878之後機型均支援，但實際能否編譯成功，取決於廠商韌體裡打包的NeuroPilot和NPU驅動；失敗後會回落到Vulkan模式，角標顯示GPU</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.5.0" changeDate="October 14, 2026">
+        <changelogtext>[b]Komiho 1.5.0[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] E-Ink 模式，入口：設定-外觀；啟動後閱讀器切換 EINK 專用灰階模式，測試裝置有限，歡迎回饋建議</changelogtext>
+        <changelogtext>[b]新增[/b] MOBI/AZW3/AZW 支援</changelogtext>
+        <changelogtext>[b]新增[/b] 閱讀背景「羊皮紙 / 牛皮紙」</changelogtext>
+        <changelogtext>[b]新增[/b] 深度裁剪邊緣：依連通域內容包圍盒裁切，可穿過黑框線、浮水印與頁碼</changelogtext>
+        <changelogtext>[b]新增[/b] 關於頁「問題建議回饋」（GitHub issue / 騰訊問卷）</changelogtext>
+        <changelogtext>[b]優化[/b] WebDAV 封面現在對資料夾也生效（WebDAV-顯示-顯示封面）</changelogtext>
+        <changelogtext>[b]優化[/b] 超分排程：分頁模式快速點擊搶占停頓後自動補算</changelogtext>
+        <changelogtext>[b]修復[/b] 雙頁模式旋轉螢幕後跨頁配對錯位</changelogtext>
+        <changelogtext>[b]修復[/b] 底部導覽列圖示被系統導覽鍵擠壓</changelogtext>
+        <changelogtext>[b]修復[/b] 閱讀選單與設定項缺少的簡繁翻譯</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.4.1" changeDate="October 4, 2026">
+        <changelogtext>[b]Komiho 1.4.1[/b]</changelogtext>
+        <changelogtext>[b]修復[/b] 歷史無法寫入頁數</changelogtext>
+        <changelogtext>[b]新增[/b] WebDAV 同步</changelogtext>
+        <changelogtext>[b]新增[/b] 影像增強-降低摩爾紋</changelogtext>
+        <changelogtext>[b]新增[/b] 設定-進階-進度條縮圖</changelogtext>
+        <changelogtext>[b]新增[/b] 設定-進階-匯出診斷日誌</changelogtext>
+        <changelogtext>[b]新增[/b] 設定-進階-WebDAV 顯示封面</changelogtext>
+        <changelogtext>[b]新增[/b] NPU 模型 Real-CUGAN Pro/SE（需更新安裝模型包）</changelogtext>
+        <changelogtext>[b]優化[/b] AI 增強排程、Vulkan 推論與進度條拖曳效能</changelogtext>
+        <changelogtext>[b]優化[/b] 自動進入條漫模式判斷機制</changelogtext>
+        <changelogtext>[b]修復[/b] PDF 封面／總頁數顯示</changelogtext>
+        <changelogtext>[b]修復[/b] 受DRM保護的EPUB現在明確提示無法閱讀</changelogtext>
+        <changelogtext>[b]修復[/b] 僅做權限加密的PDF不再要求密碼</changelogtext>
+        <changelogtext>[b]修復[/b] 憑證型DRM的PDF給出明確提示，不再陷入「密碼錯誤」循環</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.3.1" changeDate="September 26, 2026">
+        <changelogtext>[b]Komiho 1.3.1[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 影像增強「大圖強制 AI 增強」開關：解析度足夠但掃描品質差的圖也能靠 AI 補細節</changelogtext>
+        <changelogtext>[b]新增[/b] 遠端快取進度動畫</changelogtext>
+        <changelogtext>[b]優化[/b] 增強狀態角標顯示輸出解析度</changelogtext>
+        <changelogtext>[b]優化[/b] 打開書籍解碼期間顯示「正在打開」提示，避免黑屏無反饋</changelogtext>
+        <changelogtext>[b]修復[/b] 條漫模式偶發載入卡轉圈</changelogtext>
+        <changelogtext>[b]修復[/b] 圖片型 EPUB 打開後回退檔案瀏覽器</changelogtext>
+        <changelogtext>[b]修復[/b] 設定-儲存「遠端快取」統計漏算 PDF 快取</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.3.0" changeDate="September 25, 2026">
+        <changelogtext>[b]Komiho 1.3.0[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 本地/WebDAV/SMB PDF 閱讀</changelogtext>
+        <changelogtext>[b]新增[/b] 檔案瀏覽器搜尋功能</changelogtext>
+        <changelogtext>[b]新增[/b] 影像增強-降噪</changelogtext>
+        <changelogtext>[b]優化[/b] 檔案瀏覽器現在按數字/字母/拼音首字母排序</changelogtext>
+        <changelogtext>[b]修復[/b] 努比亞/紅魔無法載入 NPU 模型</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.2.0" changeDate="September 19, 2026">
+        <changelogtext>[b]Komiho 1.2.0[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 影像增強 AI 超分（GPU / NPU）：基礎程式碼移植自 mihon_img_upscale</changelogtext>
+        <changelogtext>[b]新增[/b] 來源管理新增啟動區，選擇冷啟動預設行為</changelogtext>
+        <changelogtext>[b]新增[/b] 同路徑資料夾自動載入，散圖目錄讀完自動續下一卷</changelogtext>
+        <changelogtext>[b]優化[/b] 閱讀器效能提升，修復若干 BUG</changelogtext>
+        <changelogtext>[b]優化[/b] 閱讀器頁面模式與條漫模式快取數值可調</changelogtext>
+        <changelogtext>[b]優化[/b] 影像增強切換即時生效</changelogtext>
+        <changelogtext>[b]優化[/b] Komga UI 重做，下載可用了</changelogtext>
+        <changelogtext>[b]優化[/b] 增強狀態角標按頁準確顯示引擎與耗時</changelogtext>
+        <changelogtext>[b]修復[/b] i18n 全面本地化（簡 / 繁 / 英），切換語言後所有介面正確顯示</changelogtext>
+        <changelogtext>[b]修復[/b] 冷啟動每次都進歡迎頁</changelogtext>
+        <changelogtext>[b]修復[/b] SMB / CIFS 共享瀏覽偶發因系統回收閒置連線而讀取失敗</changelogtext>
+        <changelogtext>[b]修復[/b] Komga 最近閱讀封面誤用系列封面</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.1.0" changeDate="September 12, 2026">
+        <changelogtext>[b]Komiho 1.1.0 (8)[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 本機檔案瀏覽</changelogtext>
+        <changelogtext>[b]新增[/b] WEBDAV 共享瀏覽</changelogtext>
+        <changelogtext>[b]新增[/b] SMB/CIFS 共享瀏覽</changelogtext>
+        <changelogtext>[b]新增[/b] 本機書籤與歷史</changelogtext>
+        <changelogtext>[b]新增[/b] 來源管理，多來源統一管理入口</changelogtext>
+        <changelogtext>[b]新增[/b] 最近，作為初始啟動頁</changelogtext>
+        <changelogtext>[b]優化[/b] Komga UI 重做，現在更適合使用了</changelogtext>
+        <changelogtext>[b]優化[/b] 漫畫閱讀器效能最佳化</changelogtext>
+    </changelogversion>
+    <changelogversion versionName="1.0.6" changeDate="August 26, 2026">
+        <changelogtext>[b]Komiho 1.0.6 (7)[/b]</changelogtext>
+        <changelogtext>[b]新增[/b] 多 Komga 伺服器：可新增多個伺服器，設定內一鍵切換啟用，每筆可編輯／刪除</changelogtext>
+        <changelogtext>[b]新增[/b] 設定－關於 頁：顯示版本號、檢查更新（目標倉庫 ruzhe85/Komiho）、GitHub 原始碼連結</changelogtext>
+        <changelogtext>[b]優化[/b] 搜尋篩選：依標籤／作者過濾，首頁搜尋範圍為所有書庫、書庫內為目前書庫；搜尋結果沿用書庫顯示模式</changelogtext>
+        <changelogtext>[b]修復[/b] 「重新設定連線」點擊誤重回首頁；「清除連線」僅清除連線資料，不再誤清顯示／主題／語言偏好</changelogtext>
+        <changelogtext>[b]修復[/b] 閱讀器／詳情頁誤顯示「在 WebView 開啟／在瀏覽器開啟／分享」（Komga 為內部 scheme，已對 Komga 隱藏），設定－底部按鈕同步隱藏</changelogtext>
+        <changelogtext>[b]說明[/b] 舊版單連線設定首次啟動自動移轉，原設定不會遺失</changelogtext>
+    </changelogversion>
+</changelog>

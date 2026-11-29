@@ -1,0 +1,4 @@
+<resources>
+    <string name="eink_shelf_previous">上一屏</string>
+    <string name="eink_shelf_next">下一屏</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">系统设置入口</string>
+    <string name="title">开发者设置</string>
+    <string name="developer_status">开发者模式</string>
+    <string name="usb_status">USB 调试</string>
+    <string name="enabled">已开启</string>
+    <string name="disabled">未开启</string>
+    <string name="unknown">状态未知</string>
+    <string name="developer_page">打开开发者选项</string>
+    <string name="device_page">关于设备</string>
+    <string name="system_page">系统设置</string>
+    <string name="build_hint">在「关于设备」中连续点按「版本号（Build 号）」7 次。</string>
+    <string name="usb_hint">进入「开发者选项」开启 USB 调试，再在设备上确认电脑的授权请求。</string>
+    <string name="missing_page">当前固件未开放「%1$s」，可以从「系统设置」继续查找。</string>
+    <string name="missing_settings">当前固件未提供可从此处打开的系统设置页。</string>
+</resources>
