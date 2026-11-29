@@ -137,7 +137,8 @@ internal fun ReaderHud(
 @Composable
 internal fun hudBandHeight(layout: ReaderHudLayout, row: Int): androidx.compose.ui.unit.Dp {
     val maxSize = layout.items.filter { it.visible && it.slot.ordinal / 3 == row }.maxOfOrNull { it.size } ?: return 0.dp
-    return with(LocalDensity.current) { (maxSize + 5).sp.toDp() } + (2 * layout.band(row).vertical).dp
+    val band = layout.band(row)
+    return with(LocalDensity.current) { (maxSize + 5).sp.toDp() } + (band.top + band.bottom).dp
 }
 
 @Composable
@@ -151,7 +152,12 @@ internal fun HudBand(
         val style = layout.band(row)
         val background = style.background?.let(::hudColor) ?: if (layout.reserve) Color.White else Color.Transparent
         Row(
-            modifier.background(background).fillMaxWidth().padding(horizontal = style.horizontal.dp),
+            modifier.background(background).fillMaxWidth().padding(
+                start = style.left.dp,
+                top = style.top.dp,
+                end = style.right.dp,
+                bottom = style.bottom.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (column in 0..2) {

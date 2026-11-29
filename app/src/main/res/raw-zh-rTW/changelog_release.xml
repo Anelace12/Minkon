@@ -9,7 +9,7 @@
         <changelogtext>在「最近」點漫畫可直接開啟閱讀，返回後仍停留在「最近」；「從頭閱讀」也會返回這裡。</changelogtext>
         <changelogtext>「設定 → 閱讀 → 單頁式」和閱讀器內「閱讀模式 → 全域預設」新增「停用滑動翻頁」。預設關閉；開啟後仍可點擊或按鍵翻頁，也可平移、縮放圖片，普通螢幕與電子紙螢幕均適用。</changelogtext>
         <changelogtext>切換閱讀器設定分頁時保持對話框高度，減少電子紙螢幕上的跳動。</changelogtext>
-        <changelogtext>編輯頁首與頁尾時，可直接從目前位置移除已顯示項目；之後可用「＋ 項目」重新加入，其他位置的同名項目不受影響。</changelogtext>
+        <changelogtext>頁首與頁尾可分別調整上、下、左、右邊距，原有邊距設定會保留。編輯「內容與位置」時，選一個位置再點「空白」即可清空該格；其他位置不受影響，需要時可用「＋ 項目」恢復。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>頁首與頁尾的六個位置可同時設定。前往設定 → 儲存選擇 Minkon 主資料夾，集中保存下載、備份、本機漫畫和圖片。</changelogtext>

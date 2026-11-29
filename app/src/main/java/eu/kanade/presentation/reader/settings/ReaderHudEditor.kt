@@ -204,24 +204,33 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                             }
                             HudPreview(layout)
                             SectionTitle(stringResource(R.string.reader_hud_slot_contents, stringResource(slots.getValue(slot))))
-                            for (group in fields.keys.chunked(3)) {
+                            val slotIsBlank = layout.items.none { it.slot == slot && it.visible }
+                            Column(Modifier.selectableGroup()) {
                                 Row(Modifier.fillMaxWidth()) {
-                                    for (choice in group) {
-                                        val present = layout.item(slot, choice)?.visible == true
-                                        val name = stringResource(fields.getValue(choice))
-                                        HudChoice(if (present) name else "＋ $name", choice == field && present, Modifier.weight(1f), name) {
-                                            field = choice
-                                            if (!present) pref.set(pref.get().add(choice, slot))
+                                    HudChoice(
+                                        stringResource(R.string.reader_hud_blank), slotIsBlank,
+                                        Modifier.weight(1f),
+                                    ) { pref.set(pref.get().clear(slot)) }
+                                }
+                                for (group in fields.keys.chunked(3)) {
+                                    Row(Modifier.fillMaxWidth()) {
+                                        for (choice in group) {
+                                            val present = layout.item(slot, choice)?.visible == true
+                                            val name = stringResource(fields.getValue(choice))
+                                            HudChoice(
+                                                if (present) name else "＋ $name", choice == field && present,
+                                                Modifier.weight(1f),
+                                                if (present) name else stringResource(R.string.reader_hud_add_field, name),
+                                            ) {
+                                                field = choice
+                                                if (!present) pref.set(pref.get().add(choice, slot))
+                                            }
                                         }
                                     }
                                 }
                             }
                             val currentItem = item
                             if (currentItem != null) {
-                                val fieldName = stringResource(fields.getValue(field))
-                                TextButton(onClick = { pref.set(layout.remove(field, slot)) }) {
-                                    Text(stringResource(R.string.reader_hud_remove_field, fieldName))
-                                }
                                 val siblings = layout.items.filter { it.visible && it.slot == slot }
                                 if (siblings.size > 1) {
                                     val index = siblings.indexOf(currentItem)
@@ -264,14 +273,17 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                                 }
                             }
                             val band = layout.band(styleRow)
-                            HudNumber(R.string.reader_hud_horizontal, band.horizontal, 0..HudBandStyle.MAX_PADDING, "dp", { pref.get().band(styleRow).horizontal }) { value ->
-                                val current = pref.get()
-                                pref.set(current.withBand(styleRow, current.band(styleRow).copy(horizontal = value)))
+                            @Composable
+                            fun margin(label: Int, read: (HudBandStyle) -> Int, update: HudBandStyle.(Int) -> HudBandStyle) {
+                                HudNumber(label, read(band), 0..HudBandStyle.MAX_PADDING, "dp", { read(pref.get().band(styleRow)) }, showSlider = true) { value ->
+                                    val current = pref.get()
+                                    pref.set(current.withBand(styleRow, current.band(styleRow).update(value)))
+                                }
                             }
-                            HudNumber(R.string.reader_hud_vertical, band.vertical, 0..HudBandStyle.MAX_PADDING, "dp", { pref.get().band(styleRow).vertical }) { value ->
-                                val current = pref.get()
-                                pref.set(current.withBand(styleRow, current.band(styleRow).copy(vertical = value)))
-                            }
+                            margin(R.string.reader_hud_top_padding, { it.top }) { copy(top = it) }
+                            margin(R.string.reader_hud_bottom_padding, { it.bottom }) { copy(bottom = it) }
+                            margin(R.string.reader_hud_left_padding, { it.left }) { copy(left = it) }
+                            margin(R.string.reader_hud_right_padding, { it.right }) { copy(right = it) }
                             HudColorPicker(
                                 if (mono) R.string.reader_gray_background else R.string.reader_hud_background,
                                 band.background, allowAuto = true, monochrome = mono,
@@ -337,21 +349,36 @@ private fun HudMenu(title: String, modifier: Modifier = Modifier, choices: @Comp
 }
 
 @Composable
-private fun HudNumber(label: Int, value: Int, range: IntRange, unit: String, latest: () -> Int, change: (Int) -> Unit) {
+private fun HudNumber(label: Int, value: Int, range: IntRange, unit: String, latest: () -> Int, showSlider: Boolean = false, change: (Int) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(label)
+    var sliderValue by remember { mutableStateOf<Float?>(null) }
+    val displayed = sliderValue?.roundToInt() ?: value
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val stack = maxWidth < 336.dp || density.fontScale > 1.25f
+        val stack = maxWidth < (if (showSlider) 420.dp else 336.dp) || density.fontScale > 1.25f
         Column {
             if (stack) Text(title)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                 if (!stack) Text(title, Modifier.weight(1f))
                 for (offset in -1..1) {
+                    if (showSlider && offset == 0) {
+                        Slider(
+                            value = sliderValue ?: value.toFloat(),
+                            onValueChange = { sliderValue = it },
+                            onValueChangeFinished = {
+                                sliderValue?.roundToInt()?.let(change)
+                                sliderValue = null
+                            },
+                            valueRange = range.first.toFloat()..range.last.toFloat(),
+                            steps = range.last - range.first - 1,
+                            modifier = Modifier.weight(1.5f).semantics { contentDescription = title },
+                        )
+                    }
                     val description = when (offset) {
                         -1 -> stringResource(R.string.reader_hud_decrease, title)
                         1 -> stringResource(R.string.reader_hud_increase, title)
-                        else -> "$title · $value $unit"
+                        else -> "$title · $displayed $unit"
                     }
                     TextButton(
                         enabled = offset == 0 || value + offset in range,
@@ -362,7 +389,7 @@ private fun HudNumber(label: Int, value: Int, range: IntRange, unit: String, lat
                         Text(when (offset) {
                             -1 -> "−"
                             1 -> "+"
-                            else -> "$value $unit"
+                            else -> "$displayed $unit"
                         })
                     }
                 }

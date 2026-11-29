@@ -13,11 +13,13 @@ internal data class HudItem(
 )
 
 internal data class HudBandStyle(
-    val vertical: Int = 3,
-    val horizontal: Int = 8,
+    val top: Int = 3,
+    val bottom: Int = 3,
+    val left: Int = 8,
+    val right: Int = 8,
     val background: Int? = null,
 ) {
-    fun encode() = "$vertical,$horizontal,${background?.let(::hudHex) ?: "auto"}"
+    fun encode() = "$top,$left,${background?.let(::hudHex) ?: "auto"},$bottom,$right"
 
     companion object {
         const val MAX_PADDING = 32
@@ -25,11 +27,20 @@ internal data class HudBandStyle(
         fun decode(raw: String?): HudBandStyle {
             val parts = raw?.split(',').orEmpty()
             val defaults = HudBandStyle()
-            return HudBandStyle(
-                parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, MAX_PADDING) ?: defaults.vertical,
-                parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, MAX_PADDING) ?: defaults.horizontal,
-                parts.getOrNull(2)?.let(::parseHudColor),
-            )
+            fun padding(index: Int, fallback: Int) = parts.getOrNull(index)?.toIntOrNull()?.coerceIn(0, MAX_PADDING) ?: fallback
+            return if (parts.size >= 5) {
+                HudBandStyle(
+                    padding(0, defaults.top),
+                    padding(3, defaults.bottom),
+                    padding(1, defaults.left),
+                    padding(4, defaults.right),
+                    parts[2].let(::parseHudColor),
+                )
+            } else {
+                val vertical = padding(0, defaults.top)
+                val horizontal = padding(1, defaults.left)
+                HudBandStyle(vertical, vertical, horizontal, horizontal, parts.getOrNull(2)?.let(::parseHudColor))
+            }
         }
     }
 }
@@ -78,6 +89,10 @@ internal data class ReaderHudLayout(
 
     fun remove(field: HudField, slot: HudSlot): ReaderHudLayout =
         copy(items = items.filterNot { it.field == field && it.slot == slot })
+
+    /** Hide every item in one position while preserving its appearance for later re-adding. */
+    fun clear(slot: HudSlot): ReaderHudLayout =
+        copy(items = items.map { if (it.slot == slot) it.copy(visible = false) else it })
 
     fun band(row: Int) = if (row == 0) header else footer
 

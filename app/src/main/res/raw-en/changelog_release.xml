@@ -10,7 +10,7 @@
         <changelogtext>Tap a comic in Recent to open it directly. Returning from the reader stays in Recent, including after Start from beginning.</changelogtext>
         <changelogtext>Disable swipe page turns in Settings → Reading → Paged or Reader → Reading mode → Global default. It is off by default. Taps and keys still turn pages, and you can still pan and zoom images on standard and E Ink screens.</changelogtext>
         <changelogtext>The reader settings dialog keeps its height when switching tabs, reducing jumps on E Ink screens.</changelogtext>
-        <changelogtext>In the header and footer editor, remove a shown item from its current slot directly. Add it again with + Item; copies in other slots stay visible.</changelogtext>
+        <changelogtext>Set top, bottom, left and right header and footer margins separately. Existing margin settings carry over. In Items &amp; position, select a slot and tap Blank to clear it. Other slots stay as they are, and + Item restores items when needed.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>Configure all six header and footer positions independently. Choose a Minkon folder in Storage for downloads, backups, local comics and saved pictures.</changelogtext>

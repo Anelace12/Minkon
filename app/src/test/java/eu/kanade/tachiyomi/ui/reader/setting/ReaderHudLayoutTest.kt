@@ -56,8 +56,8 @@ class ReaderHudLayoutTest {
         val initial = ReaderHudLayout.defaults(true)
         val clock = initial.items.first { it.field == HudField.CLOCK }
         val configured = initial.update(clock.copy(color = 0xB74815, size = 36))
-            .withBand(0, HudBandStyle(vertical = 9, horizontal = 17, background = 0x000000))
-            .withBand(1, HudBandStyle(vertical = 2, horizontal = 0, background = 0xACDEFF))
+            .withBand(0, HudBandStyle(top = 9, bottom = 9, left = 17, right = 17, background = 0x000000))
+            .withBand(1, HudBandStyle(top = 2, bottom = 2, left = 0, right = 0, background = 0xACDEFF))
             .add(HudField.CLOCK, HudSlot.BOTTOM_RIGHT)
         val restored = ReaderHudLayout.decode(configured.encode(), ReaderHudLayout.defaults(false))
         assertEquals(configured, restored)
@@ -73,8 +73,8 @@ class ReaderHudLayoutTest {
     fun malformedNewStyleDoesNotDiscardFieldPlacementOrVisibility() {
         val encoded = "reserve;70,-9,bad;0,22,000000|CLOCK,TOP_LEFT,false,16,bad"
         val layout = ReaderHudLayout.decode(encoded, ReaderHudLayout.defaults(true))
-        assertEquals(HudBandStyle(32, 0), layout.header)
-        assertEquals(HudBandStyle(0, 22, 0), layout.footer)
+        assertEquals(HudBandStyle(32, 32, 0, 0), layout.header)
+        assertEquals(HudBandStyle(0, 0, 22, 22, 0), layout.footer)
         assertEquals(HudItem(HudField.CLOCK, HudSlot.TOP_LEFT, false, 16, 0), layout.items.first())
     }
 
@@ -83,7 +83,7 @@ class ReaderHudLayoutTest {
         val original = ReaderHudLayout.defaults(true)
         val page = original.items.single { it.field == HudField.PAGE }
         val color = original.update(page.copy(color = 0xDC2222, size = 19))
-            .withBand(0, HudBandStyle(9, 5, 0x0080FF))
+            .withBand(0, HudBandStyle(9, 9, 5, 5, 0x0080FF))
         val mono = ReaderHudLayout.decode(color.encode(), original).monochrome()
         val neutral = mono.items.single { it.field == HudField.PAGE }
         assertEquals(19, neutral.size)
@@ -130,7 +130,7 @@ class ReaderHudLayoutTest {
         val ordered = top.move(top.item(HudSlot.TOP_LEFT, HudField.PAGE)!!, -1)
         val configured = ordered.update(clock.copy(visible = false, size = 28, color = 0xCC6633))
             .remove(HudField.BOOK, HudSlot.TOP_RIGHT)
-            .withBand(0, HudBandStyle(7, 11, 0xABCDEF))
+            .withBand(0, HudBandStyle(7, 7, 11, 11, 0xABCDEF))
         val restored = ReaderHudLayout.decode(configured.encode(), base)
         assertEquals(configured, restored)
         assertEquals(HudItem(HudField.CLOCK, HudSlot.BOTTOM_LEFT, true), restored.item(HudSlot.BOTTOM_LEFT, HudField.CLOCK))
@@ -152,5 +152,21 @@ class ReaderHudLayoutTest {
         val legacyHidden = ReaderHudLayout.decode("overlay|PAGE,TOP_CENTER,false,19", base)
         val shown = legacyHidden.add(HudField.PAGE, HudSlot.TOP_CENTER)
         assertEquals(HudItem(HudField.PAGE, HudSlot.TOP_CENTER, true, 19), shown.item(HudSlot.TOP_CENTER, HudField.PAGE))
+    }
+
+    @Test
+    fun blankClearsOnlySelectedSlotAndRestoresItemAppearanceWhenAddedAgain() {
+        val base = ReaderHudLayout.defaults(false)
+        val slot = HudSlot.TOP_CENTER
+        val styled = base.add(HudField.PAGE, slot).add(HudField.CLOCK, slot)
+            .update(HudItem(HudField.PAGE, slot, true, 21, 0xABCDEF))
+            .update(HudItem(HudField.CLOCK, slot, true, 18, 0x123456))
+        val blank = ReaderHudLayout.decode(styled.clear(slot).encode(), base)
+        assertTrue(blank.items.none { it.slot == slot && it.visible })
+        assertEquals(HudItem(HudField.PAGE, HudSlot.BOTTOM_CENTER, true), blank.item(HudSlot.BOTTOM_CENTER, HudField.PAGE))
+        assertEquals(HudItem(HudField.CLOCK, HudSlot.BOTTOM_LEFT, true), blank.item(HudSlot.BOTTOM_LEFT, HudField.CLOCK))
+        assertEquals(styled.items.filter { it.slot == slot }.map { it.field }, blank.items.filter { it.slot == slot }.map { it.field })
+        assertEquals(HudItem(HudField.PAGE, slot, true, 21, 0xABCDEF), blank.add(HudField.PAGE, slot).item(slot, HudField.PAGE))
+        assertEquals(HudItem(HudField.CLOCK, slot, true, 18, 0x123456), blank.add(HudField.CLOCK, slot).item(slot, HudField.CLOCK))
     }
 }
