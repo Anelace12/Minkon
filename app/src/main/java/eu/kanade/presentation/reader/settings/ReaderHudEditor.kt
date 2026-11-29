@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.HorizontalDivider
@@ -151,7 +149,9 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                     var appearance by rememberSaveable { mutableStateOf(false) }
                     var slot by rememberSaveable { mutableStateOf(HudSlot.BOTTOM_CENTER) }
                     var field by rememberSaveable { mutableStateOf(HudField.PAGE) }
-                    val item = layout.item(slot, field)
+                    // Old layouts may contain hidden items. Treat them as empty slots in the editor;
+                    // selecting their chip restores them with their saved appearance.
+                    val item = layout.item(slot, field)?.takeIf { it.visible }
                     var styleRow by rememberSaveable { mutableStateOf(slot.ordinal / 3) }
                     var reset by rememberSaveable { mutableStateOf(false) }
                     PrimaryTabRow(selectedTabIndex = if (appearance) 1 else 0) {
@@ -222,18 +222,8 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                                 TextButton(onClick = { pref.set(layout.remove(field, slot)) }) {
                                     Text(stringResource(R.string.reader_hud_remove_field, fieldName))
                                 }
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                                        value = currentItem.visible, role = Role.Switch,
-                                        onValueChange = { pref.set(layout.update(currentItem.copy(visible = it))) },
-                                    ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(stringResource(R.string.reader_hud_show_field, fieldName), Modifier.weight(1f))
-                                    Switch(checked = currentItem.visible, onCheckedChange = null)
-                                }
                                 val siblings = layout.items.filter { it.visible && it.slot == slot }
-                                if (currentItem.visible && siblings.size > 1) {
+                                if (siblings.size > 1) {
                                     val index = siblings.indexOf(currentItem)
                                     val order = siblings.map { stringResource(fields.getValue(it.field)) }.joinToString(" · ")
                                     Text(stringResource(R.string.reader_hud_order, order))

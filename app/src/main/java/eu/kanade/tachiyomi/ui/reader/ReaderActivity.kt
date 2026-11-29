@@ -563,9 +563,11 @@ class ReaderActivity : BaseActivity() {
                     }
                 }
                 ReaderSettingsDialog(
-                    onDismissRequest = onDismissRequest,
-                    onShowMenus = { setMenuVisibility(true) },
-                    onHideMenus = { setMenuVisibility(false) },
+                    onDismissRequest = {
+                        onDismissRequest()
+                        setMenuVisibility(true)
+                    },
+                    onMenuVisibilityChange = viewModel::showMenus,
                     screenModel = settingsScreenModel,
                     capture = {
                         check(viewModel.state.value.currentPage > 0) { getString(R.string.bench_capture_failed) }

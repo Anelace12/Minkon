@@ -44,6 +44,7 @@ fun TabbedDialog(
     modifier: Modifier = Modifier,
     tabOverflowMenuContent: (@Composable ColumnScope.(() -> Unit) -> Unit)? = null,
     pagerState: PagerState = rememberPagerState { tabTitles.size },
+    animateTabChanges: Boolean = true,
     content: @Composable (Int) -> Unit,
 ) {
     AdaptiveSheet(
@@ -63,7 +64,12 @@ fun TabbedDialog(
                     tabTitles.fastForEachIndexed { index, tab ->
                         Tab(
                             selected = pagerState.currentPage == index,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                            onClick = {
+                                scope.launch {
+                                    if (animateTabChanges) pagerState.animateScrollToPage(index)
+                                    else pagerState.scrollToPage(index)
+                                }
+                            },
                             text = { TabText(text = tab) },
                             unselectedContentColor = MaterialTheme.colorScheme.onSurface,
                         )
@@ -75,7 +81,7 @@ fun TabbedDialog(
             HorizontalDivider()
 
             HorizontalPager(
-                modifier = Modifier.animateContentSize(),
+                modifier = if (animateTabChanges) Modifier.animateContentSize() else Modifier,
                 state = pagerState,
                 verticalAlignment = Alignment.Top,
                 pageContent = { page -> content(page) },

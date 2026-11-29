@@ -139,4 +139,18 @@ class ReaderHudLayoutTest {
         assertEquals(listOf(HudField.SERIES, HudField.PAGE, HudField.CLOCK), restored.items.filter { it.slot == HudSlot.TOP_LEFT }.map { it.field })
         assertEquals(HudBandStyle(), restored.footer)
     }
+
+    @Test
+    fun removingOnePositionKeepsOtherCopyAndLegacyHiddenItemCanBeAddedAgain() {
+        val base = ReaderHudLayout.defaults(false)
+        val withTwoPages = base.add(HudField.PAGE, HudSlot.TOP_CENTER)
+        val removed = withTwoPages.remove(HudField.PAGE, HudSlot.TOP_CENTER)
+        val restored = ReaderHudLayout.decode(removed.encode(), base)
+        assertEquals(null, restored.item(HudSlot.TOP_CENTER, HudField.PAGE))
+        assertEquals(HudItem(HudField.PAGE, HudSlot.BOTTOM_CENTER, true), restored.item(HudSlot.BOTTOM_CENTER, HudField.PAGE))
+
+        val legacyHidden = ReaderHudLayout.decode("overlay|PAGE,TOP_CENTER,false,19", base)
+        val shown = legacyHidden.add(HudField.PAGE, HudSlot.TOP_CENTER)
+        assertEquals(HudItem(HudField.PAGE, HudSlot.TOP_CENTER, true, 19), shown.item(HudSlot.TOP_CENTER, HudField.PAGE))
+    }
 }

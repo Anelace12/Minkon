@@ -69,7 +69,6 @@
     <string name="reader_gray_background">栏背景灰度</string>
     <string name="reader_hud_items_tab">内容与位置</string>
     <string name="reader_hud_style_tab">栏样式</string>
-    <string name="reader_hud_show_field">显示%1$s</string>
     <string name="reader_hud_page_layout">漫画与信息栏</string>
     <string name="reader_hud_order">同位置顺序：%1$s</string>
     <string name="reader_hud_preview">阅读预览</string>

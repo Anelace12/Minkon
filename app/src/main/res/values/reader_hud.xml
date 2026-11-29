@@ -69,7 +69,6 @@
     <string name="reader_gray_background">Band shade</string>
     <string name="reader_hud_items_tab">Items &amp; position</string>
     <string name="reader_hud_style_tab">Band style</string>
-    <string name="reader_hud_show_field">Show %1$s</string>
     <string name="reader_hud_page_layout">Page layout</string>
     <string name="reader_hud_order">Order in this position: %1$s</string>
     <string name="reader_hud_preview">Reading preview</string>
