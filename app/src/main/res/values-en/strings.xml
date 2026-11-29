@@ -174,7 +174,9 @@
     <string name="about_up_to_date">You are on the latest version</string>
     <string name="about_os_too_old">Your Android version is too old for updates</string>
     <string name="about_description">Comic reader for Komga, local files, WebDAV and SMB</string>
-    <string name="about_copyright_body">Minkon builds on Komiho, MihonSY and Mihon, with design references from Koharia.\nKomiho © 2026 Ruzhe\nBased on MihonSY · Apache-2.0</string>
+    <string name="about_maintainer">Maintained by BallanceHZ</string>
+    <string name="about_upstream_credits">Upstream projects and licenses</string>
+    <string name="about_copyright_body">Upstream project Komiho © 2026 Ruzhe. Minkon builds on Komiho and the reader code from MihonSY, TachiyomiSY and Mihon. Koharia informed the library design.\n\nThe application code is licensed under Apache License 2.0. Third-party components retain their respective licenses.</string>
 
     <!-- Settings: library (was "home settings") -->
     <string name="settings_home">Komga</string>

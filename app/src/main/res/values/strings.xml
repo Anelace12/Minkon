@@ -185,7 +185,9 @@
     <string name="about_up_to_date">已是最新版本</string>
     <string name="about_os_too_old">当前系统版本过低，无法接收更新</string>
     <string name="about_description">支持 Komga、本地、WebDAV、SMB 的漫画阅读器</string>
-    <string name="about_copyright_body">Minkon 基于 Komiho、MihonSY 和 Mihon，体验参考 Koharia。\nKomiho © 2026 Ruzhe\n基于 MihonSY 开发，以 Apache-2.0 授权</string>
+    <string name="about_maintainer">项目维护 · BallanceHZ</string>
+    <string name="about_upstream_credits">上游项目与开源许可</string>
+    <string name="about_copyright_body">上游项目 Komiho © 2026 Ruzhe。Minkon 基于 Komiho 开发，阅读器代码沿自 MihonSY、TachiyomiSY 和 Mihon，书架体验参考 Koharia。\n\n应用代码采用 Apache License 2.0。第三方组件保留各自的许可证。</string>
 
     <!-- 设置：Komga（原“主页设置”，更名并扩预览图/缓存） -->
     <string name="settings_home">Komga</string>

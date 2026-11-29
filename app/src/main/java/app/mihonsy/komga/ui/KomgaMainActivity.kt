@@ -5575,6 +5575,7 @@ private fun KomgaAbout(
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var showChangelog by remember { mutableStateOf(false) }
+    var showCredits by rememberSaveable { mutableStateOf(false) }
 
     // SY --> Komiho: 用真实 APP 启动图标。不能用 painterResource(R.mipmap.ic_launcher)——
     // API 26+ 会解析到 mipmap-anydpi-v26 的自适应图标 XML（AdaptiveIconDrawable），
@@ -5624,6 +5625,10 @@ private fun KomgaAbout(
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = composeStringResource(R.string.about_maintainer),
+                style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -5713,13 +5718,20 @@ private fun KomgaAbout(
             },
         )
 
-        Spacer(Modifier.height(24.dp))
-        Text(
-            text = composeStringResource(R.string.about_copyright_body),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
+        AboutActionRow(
+            title = composeStringResource(R.string.about_upstream_credits),
+            onClick = { showCredits = true },
+        )
+    }
+
+    if (showCredits) {
+        AlertDialog(
+            onDismissRequest = { showCredits = false },
+            title = { Text(composeStringResource(R.string.about_upstream_credits)) },
+            text = { Text(composeStringResource(R.string.about_copyright_body)) },
+            confirmButton = {
+                TextButton(onClick = { showCredits = false }) { Text(stringResource(MR.strings.action_ok)) }
+            },
         )
     }
 

@@ -5,6 +5,9 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.1" changeDate="November 29,2026">
+        <changelogtext>關於頁面顯示 Minkon 專案維護者，上游署名可在「上游專案與開源授權」中查看。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>頁首與頁尾的六個位置可同時設定。前往設定 → 儲存選擇 Minkon 主資料夾，集中保存下載、備份、本機漫畫和圖片。</changelogtext>
         <changelogtext>超解析度測試可用內建範例或目前閱讀畫面比較兩種 CPU 演算法。</changelogtext>
