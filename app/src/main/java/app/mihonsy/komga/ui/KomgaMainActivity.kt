@@ -283,6 +283,7 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.more.settings.screen.SettingsReaderScreen
 import eu.kanade.tachiyomi.R
 import eu.kanade.presentation.more.settings.screen.about.WhatsNewDialog
+import eu.kanade.presentation.more.settings.screen.about.readChangelog
 import eu.kanade.presentation.more.settings.widget.AppThemeModePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.AppThemePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.PreferenceGroupHeader
@@ -1872,7 +1873,11 @@ private fun KomgaMainScreen(
         val seen = prefs.lastSeenVersionCode
         if (seen != BuildConfig.VERSION_CODE) {
             prefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
-            if (seen != 0) showChangelogDialog = true
+            if (seen != 0) {
+                showChangelogDialog = readChangelog(context).changelogs.any {
+                    it.versionName == BuildConfig.VERSION_NAME.substringBefore('-') && it.text.isNotEmpty()
+                }
+            }
         }
     }
     if (showChangelogDialog) {

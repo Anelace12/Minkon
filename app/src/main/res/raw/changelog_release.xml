@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
-    <changelogversion versionName="0.2.1" changeDate="November 29,2026">
-        <changelogtext>关于页显示 Minkon 项目维护者，上游署名可在「上游项目与开源许可」中查看。</changelogtext>
-    </changelogversion>
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>页眉、页脚的六个位置可以同时设置。设置 → 存储可选择 Minkon 主文件夹，集中保存下载、备份、本地漫画和图片。</changelogtext>
         <changelogtext>超分开销测试可用内置范例或当前阅读画面对比两种 CPU 算法。</changelogtext>

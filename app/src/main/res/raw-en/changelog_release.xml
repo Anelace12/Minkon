@@ -6,9 +6,6 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
-    <changelogversion versionName="0.2.1" changeDate="November 29,2026">
-        <changelogtext>About shows the Minkon maintainer. Open Upstream projects and licenses for the original project credits.</changelogtext>
-    </changelogversion>
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>Configure all six header and footer positions independently. Choose a Minkon folder in Storage for downloads, backups, local comics and saved pictures.</changelogtext>
         <changelogtext>Benchmark both CPU resamplers with the built-in sample or the current reading view.</changelogtext>

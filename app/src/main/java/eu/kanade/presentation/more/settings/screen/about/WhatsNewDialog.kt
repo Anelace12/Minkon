@@ -1,5 +1,6 @@
 package eu.kanade.presentation.more.settings.screen.about
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,13 @@ import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 
+internal suspend fun readChangelog(context: Context): Changelog = withIOContext {
+    val resource = if (isPreviewBuildType) R.raw.changelog_debug else R.raw.changelog_release
+    context.resources.openRawResource(resource).bufferedReader().use { reader ->
+        XML.decodeFromReader<Changelog>(AndroidXmlReader(reader))
+    }
+}
+
 @Composable
 fun WhatsNewDialog(onDismissRequest: () -> Unit) {
     AlertDialog(
@@ -51,15 +59,7 @@ fun WhatsNewDialog(onDismissRequest: () -> Unit) {
             Column {
                 val context = LocalContext.current
                 val changelog by produceState<List<DisplayChangelog>?>(initialValue = null) {
-                    value = withIOContext {
-                        XML.decodeFromReader<Changelog>(
-                            AndroidXmlReader(
-                                context.resources.openRawResource(
-                                    if (isPreviewBuildType) R.raw.changelog_debug else R.raw.changelog_release,
-                                ).bufferedReader(),
-                            ),
-                        ).toDisplayChangelog()
-                    }
+                    value = readChangelog(context).toDisplayChangelog()
                 }
                 if (changelog != null) {
                     LazyColumn(
