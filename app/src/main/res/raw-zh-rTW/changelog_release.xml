@@ -7,6 +7,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>頁首與頁尾的六個位置可同時設定。前往設定 → 儲存選擇 Minkon 主資料夾，集中保存下載、備份、本機漫畫和圖片。</changelogtext>
+        <changelogtext>超解析度測試可用內建範例或目前閱讀畫面比較兩種 CPU 演算法。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.1.8" changeDate="November 29,2026">
         <changelogtext>從「設定 → 閱讀」首項編輯頁首與頁尾。選取顯示項目後可直接指定位置，在欄位樣式中預覽並調整留白。</changelogtext>

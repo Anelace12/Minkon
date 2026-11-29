@@ -27,7 +27,8 @@ app/.cxx/
 # Local AI code-memory notes (never commit; keep as local-only reference)
 *_代码记忆.md
 # Komiho: 本地文档与设计稿不入库
-docs/
+docs/*
+!docs/0.2.0-regression.md
 sync_*_design.html
 
 # Local validation material and optional SDKs stay outside the public source tree.

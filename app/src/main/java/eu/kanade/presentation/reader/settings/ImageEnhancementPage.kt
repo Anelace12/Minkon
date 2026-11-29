@@ -15,6 +15,7 @@ import tachiyomi.presentation.core.i18n.stringResource
  * so no extra [MR.strings.pref_image_enhancement_group] heading is drawn here.
  */
 @Composable
-internal fun ColumnScope.ImageEnhancementPage(screenModel: ReaderSettingsScreenModel) {
+internal fun ColumnScope.ImageEnhancementPage(screenModel: ReaderSettingsScreenModel, capture: suspend () -> android.graphics.Bitmap) {
+    UpscaleBenchmarkEntry(preferences = screenModel.preferences, viewport = capture)
     ImageEnhancementSection(preferences = screenModel.preferences)
 }

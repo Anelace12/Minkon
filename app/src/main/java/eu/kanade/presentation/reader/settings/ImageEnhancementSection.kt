@@ -103,7 +103,7 @@ fun ImageEnhancementSection(
 /**
  * 写增强档位。落在 CPU 档位时顺带记住它 —— 一级列表在「CPU 未选中」的行上要显示这个值。
  */
-private fun setEnhancementMode(preferences: ReaderPreferences, mode: Int) {
+internal fun setEnhancementMode(preferences: ReaderPreferences, mode: Int) {
     preferences.enhancementMode.set(mode)
     if (mode in 2..3) preferences.enhancementLastCpuMode.set(mode)
 }

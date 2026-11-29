@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.R
 import androidx.compose.foundation.layout.Column
 import eu.kanade.presentation.reader.settings.MonochromeReaderFilter
 import eu.kanade.presentation.reader.settings.monochromeEinkActive
+import eu.kanade.presentation.reader.settings.UpscaleBenchmarkEntry
 import eu.kanade.presentation.reader.settings.ReaderHudEditorButton
 import eu.kanade.presentation.reader.settings.ImageEnhancementSection
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderBottomButton
@@ -44,6 +45,10 @@ object SettingsReaderScreen : SearchableSettings {
             Preference.PreferenceItem.CustomPreference(
                 title = androidStringResource(R.string.reader_hud_title),
                 content = { ReaderHudEditorButton(readerPref, einkMode) },
+            ),
+            Preference.PreferenceItem.CustomPreference(
+                title = androidStringResource(R.string.bench_title),
+                content = { UpscaleBenchmarkEntry(readerPref) },
             ),
             Preference.PreferenceItem.ListPreference(
                 preference = readerPref.defaultReadingMode,

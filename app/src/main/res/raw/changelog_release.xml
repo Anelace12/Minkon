@@ -2,6 +2,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.2.0" changeDate="November 29,2026">
         <changelogtext>页眉、页脚的六个位置可以同时设置。设置 → 存储可选择 Minkon 主文件夹，集中保存下载、备份、本地漫画和图片。</changelogtext>
+        <changelogtext>超分开销测试可用内置范例或当前阅读画面对比两种 CPU 算法。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.1.8" changeDate="November 29,2026">
         <changelogtext>在「设置 → 阅读」首项编辑页眉与页脚。选择显示项目后可直接指定位置，在「栏样式」中预览和调整留白。</changelogtext>

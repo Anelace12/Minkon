@@ -93,6 +93,11 @@ object MihonSyEnhancer {
     private external fun nativeLanczosProcess(bitmap: Bitmap, scale: Float): Bitmap
     private external fun nativeResample(bitmap: Bitmap, scale: Float, kernel: Int): Bitmap
 
+    /** Direct CPU kernel access for the benchmark, without consulting or mutating reading preferences. */
+    internal fun benchmarkResample(bitmap: Bitmap, scale: Float, catmullRom: Boolean): Bitmap =
+        if (catmullRom) nativeResample(bitmap, scale, 1) else nativeLanczosProcess(bitmap, scale)
+
+
     /**
      * Komiho: AI 2x 回缩到显式目标尺寸（native kernel id 5 高斯，σ = 0.5×[strength]，
      * 支撑窗 3σ —— 缩比 r 下实际积分窗 ≈ 3σ/r 源像素，覆盖网点晶格周期才能积成均匀灰；

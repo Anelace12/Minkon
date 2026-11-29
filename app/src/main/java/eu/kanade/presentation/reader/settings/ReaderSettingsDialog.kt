@@ -24,6 +24,7 @@ fun ReaderSettingsDialog(
     onShowMenus: () -> Unit,
     onHideMenus: () -> Unit,
     screenModel: ReaderSettingsScreenModel,
+    capture: suspend () -> android.graphics.Bitmap,
 ) {
     val tabTitles = listOf(
         stringResource(MR.strings.pref_category_reading_mode),
@@ -62,7 +63,7 @@ fun ReaderSettingsDialog(
             ) {
                 when (page) {
                     0 -> ReadingModePage(screenModel)
-                    1 -> ImageEnhancementPage(screenModel)
+                    1 -> ImageEnhancementPage(screenModel, capture)
                     2 -> GeneralPage(screenModel)
                     3 -> ColorFilterPage(screenModel)
                 }

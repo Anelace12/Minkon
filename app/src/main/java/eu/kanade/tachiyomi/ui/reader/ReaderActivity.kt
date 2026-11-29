@@ -539,6 +539,12 @@ class ReaderActivity : BaseActivity() {
                     onShowMenus = { setMenuVisibility(true) },
                     onHideMenus = { setMenuVisibility(false) },
                     screenModel = settingsScreenModel,
+                    capture = {
+                        check(viewModel.state.value.currentPage > 0) { getString(R.string.bench_capture_failed) }
+                        eu.kanade.tachiyomi.ui.reader.benchmark.captureReaderViewport(
+                            window, binding.viewerContainer, binding.composeOverlay, binding.navigationOverlay,
+                        )
+                    },
                 )
             }
 
