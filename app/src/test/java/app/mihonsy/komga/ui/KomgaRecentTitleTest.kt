@@ -63,8 +63,8 @@ class KomgaRecentTitleTest {
         val offlineBook = KomgaNameCache.localBook(cached)
         assertEquals("龙珠 · Vol.26", KomgaTitles.recent(dragonBall, volume, true))
         assertEquals("龙珠 · Vol.26", KomgaTitles.recent(offlineSeries, offlineBook, true))
-        assertEquals("db-folder · $filename", KomgaTitles.recent(dragonBall, volume, false))
-        assertEquals("db-folder · $filename", KomgaTitles.recent(offlineSeries, offlineBook, false))
+        assertEquals("db-folder · $filename.cbz", KomgaTitles.recent(dragonBall, volume, false))
+        assertEquals("db-folder · $filename.cbz", KomgaTitles.recent(offlineSeries, offlineBook, false))
 
         val edited = volume.copy(metadata = volume.metadata.copy(title = "战士的决心"))
         assertEquals("龙珠 · 26 · 战士的决心", KomgaTitles.recent(dragonBall, edited, true))
