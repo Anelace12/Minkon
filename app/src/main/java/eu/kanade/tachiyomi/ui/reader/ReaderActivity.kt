@@ -174,12 +174,14 @@ class ReaderActivity : BaseActivity() {
             chapterId: Long?,
             /* SY --> */
             page: Int? = null, /* SY <-- */
+            returnToCaller: Boolean = false,
         ): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
                 putExtra("chapter", chapterId)
                 // SY -->
                 putExtra("page", page)
+                putExtra(EXTRA_RETURN_TO_CALLER, returnToCaller)
                 // SY <--
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
@@ -187,6 +189,7 @@ class ReaderActivity : BaseActivity() {
 
         /** Komiho: 退出阅读器时回到的 Komga 系列 id（仅 Komga 来源传入）。 */
         const val EXTRA_KOMGA_SERIES_ID = "komgaSeriesId"
+        private const val EXTRA_RETURN_TO_CALLER = "returnToCaller"
 
         /**
          * Komiho (2026-10-14): 双页配对「快照 / 恢复」的诊断 tag（导出的诊断日志里按它 grep）。
@@ -896,20 +899,8 @@ class ReaderActivity : BaseActivity() {
      */
     override fun finish() {
         viewModel.onActivityFinish()
-        // Komiho: Komga 章节退出后回所读系列详情页（CLEAR_TOP 复用栈里已有的系列页，避免堆叠）。
-        // seriesId 优先用 intent 传入的；没传（聚合页续读、历史、首页继续阅读等入口都不传）
-        // 就按当前 manga.url（komga://series/{id}）反解——所有入口统一回系列页，
-        // 不至于换个入口进来就「后退不回系列」。
-        val seriesId = intent.getStringExtra(EXTRA_KOMGA_SERIES_ID)?.takeIf { it.isNotBlank() }
-            ?: viewModel.manga?.url
-                ?.takeIf { it.startsWith(KomgaSource.SERIES_URL_PREFIX) }
-                ?.removePrefix(KomgaSource.SERIES_URL_PREFIX)?.substringAfterLast('/')
-        seriesId?.takeIf { it.isNotBlank() }?.let { id ->
-            startActivity(
-                Intent(this, KomgaSeriesActivity::class.java)
-                    .putExtra("seriesId", id)
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
+        if (!intent.getBooleanExtra(EXTRA_RETURN_TO_CALLER, false)) {
+            openKomgaSeriesOnExit()
         }
         super.finish()
         val (popEnter, popExit) = EinkMotion.transitionRes(
@@ -921,6 +912,20 @@ class ReaderActivity : BaseActivity() {
         } else {
             @Suppress("DEPRECATION")
             overridePendingTransition(popEnter, popExit)
+        }
+    }
+
+    private fun openKomgaSeriesOnExit() {
+        val seriesId = intent.getStringExtra(EXTRA_KOMGA_SERIES_ID)?.takeIf { it.isNotBlank() }
+            ?: viewModel.manga?.url
+                ?.takeIf { it.startsWith(KomgaSource.SERIES_URL_PREFIX) }
+                ?.removePrefix(KomgaSource.SERIES_URL_PREFIX)?.substringAfterLast('/')
+        seriesId?.takeIf { it.isNotBlank() }?.let { id ->
+            startActivity(
+                Intent(this, KomgaSeriesActivity::class.java)
+                    .putExtra("seriesId", id)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
         }
     }
 

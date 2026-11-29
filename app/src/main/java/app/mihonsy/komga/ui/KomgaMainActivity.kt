@@ -1582,7 +1582,9 @@ private fun KomgaMainScreen(
                             refreshTick = revision(MainTab.Sources),
                             onOpenSource = ::openSourceFromDashboard,
                             onResumeReading = { mangaId, chapterId, page ->
-                                context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId, page))
+                                context.startActivity(
+                                    ReaderActivity.newIntent(context, mangaId, chapterId, page, returnToCaller = true),
+                                )
                             },
                             onOpenLocation = { openLocationInApp(it) },
                         )
