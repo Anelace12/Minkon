@@ -6,6 +6,10 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.3" changeDate="November 30,2026">
+        <changelogtext>On cold startup, Minkon restores saved content for the starting tab: Recent, Home or Library. Other shelves and server requests can load after the first screen appears.</changelogtext>
+        <changelogtext>Reader titles, the chapter list and reading settings now use consistent names under the selected naming preference, reducing repeated series names, volume numbers and scan tags.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.2" changeDate="November 29,2026">
         <changelogtext>Tap a comic in Recent to open it directly. Returning from the reader stays in Recent, including after Start from beginning.</changelogtext>
         <changelogtext>Disable swipe page turns in Settings → Reading → Paged or Reader → Reading mode → Global default. It is off by default. Taps and keys still turn pages, and you can still pan and zoom images on standard and E Ink screens.</changelogtext>

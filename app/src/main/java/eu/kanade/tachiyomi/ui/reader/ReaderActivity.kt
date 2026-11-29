@@ -485,22 +485,7 @@ class ReaderActivity : BaseActivity() {
         val useMetadata by readerPreferences.readerTitleUseMetadata.collectAsState()
         val manga = state.manga
         val chapter = state.currentChapter?.chapter
-        val names = remember(manga, chapter?.id, chapter?.name, chapter?.url, chapter?.memo, useMetadata) {
-            when (manga?.source) {
-                KomgaSource.ID -> KomgaNameCache.readerTitles(
-                    manga.ogTitle, chapter?.name, manga.memo, chapter?.memo, useMetadata,
-                )
-                tachiyomi.source.local.LocalSource.ID -> if (useMetadata) {
-                    KomgaNameCache.ReaderTitles(manga.title, chapter?.name)
-                } else {
-                    KomgaNameCache.ReaderTitles(
-                        KomgaNameCache.localReaderFile(manga.url, manga.ogTitle),
-                        KomgaNameCache.localReaderFile(chapter?.url, chapter?.name),
-                    )
-                }
-                else -> KomgaNameCache.ReaderTitles(manga?.title, chapter?.name)
-            }
-        }
+        val names = eu.kanade.presentation.reader.rememberReaderTitles(manga, chapter?.name, chapter?.url, chapter?.memo, useMetadata)
         Box(modifier = Modifier.fillMaxSize()) {
             ReaderHud(
                 layout = hudLayout,

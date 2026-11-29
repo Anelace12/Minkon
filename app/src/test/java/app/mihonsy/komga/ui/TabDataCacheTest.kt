@@ -36,6 +36,18 @@ class TabDataCacheTest {
     }
 
     @Test
+    fun coldSnapshotSatisfiesFirstVisitButManualRefreshFetchesAgain() = runTest {
+        val cache = TabDataCache<String, List<String>>(this, 2)
+        cache.seed("home", listOf("saved"), revision = 0)
+        var requests = 0
+        suspend fun fetch() = listOf("live").also { requests++ }
+        assertEquals(listOf("saved"), cache.load("home", 0, ::fetch))
+        assertEquals(0, requests)
+        assertEquals(listOf("live"), cache.load("home", 1, ::fetch))
+        assertEquals(1, requests)
+    }
+
+    @Test
     fun failedRefreshRetainsSnapshotAndIsRetryable() = runTest {
         val cache = TabDataCache<String, String>(this, 2)
         cache.load("library", 1) { "old" }

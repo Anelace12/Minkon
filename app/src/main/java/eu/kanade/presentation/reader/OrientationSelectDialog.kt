@@ -24,6 +24,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.SettingsIconGrid
 import tachiyomi.presentation.core.components.material.IconToggleButton
+import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.presentation.core.i18n.stringResource
 
 private val ReaderOrientationsWithoutDefault = ReaderOrientation.entries - ReaderOrientation.DEFAULT
@@ -37,6 +38,8 @@ fun OrientationSelectDialog(
     val revision by screenModel.scopeRevision.collectAsState()
     val chapter by screenModel.chapterFlow.collectAsState()
     val manga by screenModel.mangaFlow.collectAsState()
+    val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
+    val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
     val orientation = remember(scope, revision, chapter, manga) { screenModel.orientationAt(scope) }
 
@@ -44,8 +47,8 @@ fun OrientationSelectDialog(
         DialogContent(
             orientation = orientation,
             scope = scope,
-            chapterName = chapter?.chapter?.name.orEmpty(),
-            seriesName = manga?.title.orEmpty(),
+            chapterName = names.book.orEmpty(),
+            seriesName = names.series.orEmpty(),
             onScopeChange = { scope = it },
             onChangeOrientation = {
                 screenModel.setOrientationAt(scope, it)

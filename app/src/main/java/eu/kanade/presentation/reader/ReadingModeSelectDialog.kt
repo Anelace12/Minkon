@@ -34,6 +34,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.SettingsIconGrid
 import tachiyomi.presentation.core.components.material.IconToggleButton
+import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.presentation.core.i18n.stringResource
 
 private val ReadingModesWithoutDefault = ReadingMode.entries - ReadingMode.DEFAULT
@@ -47,6 +48,8 @@ fun ReadingModeSelectDialog(
     val revision by screenModel.scopeRevision.collectAsState()
     val chapter by screenModel.chapterFlow.collectAsState()
     val manga by screenModel.mangaFlow.collectAsState()
+    val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
+    val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
     val readingMode = remember(scope, revision, chapter, manga) { screenModel.modeAt(scope) }
 
@@ -54,8 +57,8 @@ fun ReadingModeSelectDialog(
         DialogContent(
             readingMode = readingMode,
             scope = scope,
-            chapterName = chapter?.chapter?.name.orEmpty(),
-            seriesName = manga?.title.orEmpty(),
+            chapterName = names.book.orEmpty(),
+            seriesName = names.series.orEmpty(),
             onScopeChange = { scope = it },
             onChangeReadingMode = {
                 screenModel.setModeAt(scope, it)

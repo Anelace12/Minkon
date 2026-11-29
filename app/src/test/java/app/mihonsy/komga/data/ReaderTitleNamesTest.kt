@@ -28,6 +28,18 @@ class ReaderTitleNamesTest {
     }
 
     @Test
+    fun readerKeepsTheVolumeFromArchiveMetadataOnlineAndOffline() {
+        val volume = BookDto("26", "[龍珠][鳥山明][bilibili]Vol.26.cbz",
+            metadata = BookMetadataDto(title = "[龍珠][鳥山明][bilibili]Vol.26", number = "26"))
+        val memo = KomgaNameCache.book(empty, volume)
+        val seriesMemo = KomgaNameCache.series(empty, SeriesMetadataDto(title = "龙珠"), null)
+        assertEquals("Vol.26", KomgaNameCache.readerTitles(null, volume.name, seriesMemo, memo, true).book)
+        assertEquals("Vol.26", KomgaNameCache.readerTitles(null, volume.name, seriesMemo,
+            KomgaNameCache.book(memo, BookDto("26", "offline"), catalogAvailable = false), true).book)
+        assertEquals(volume.name, KomgaNameCache.readerTitles(null, volume.name, seriesMemo, memo, false).book)
+    }
+
+    @Test
     fun oldDatabaseUsesStoredLabelsWithoutGuessingAnExtensionOrAnId() {
         for (metadata in listOf(true, false)) {
             assertEquals(KomgaNameCache.ReaderTitles("Folder", "Vol.08"),

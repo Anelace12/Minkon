@@ -30,6 +30,17 @@ class HomeContinueTitleTest {
     }
 
     @Test
+    fun homeUsesTheRecentLabelForArchiveTitlesAndSnapshots() {
+        val volume = BookDto(
+            "26", "[龍珠][鳥山明][bilibili]Vol.26.cbz", seriesTitle = "龙珠",
+            metadata = BookMetadataDto(title = "[龍珠][鳥山明][bilibili]Vol.26", number = "26"),
+        )
+        assertEquals("龙珠 · Vol.26", KomgaTitles.seriesVolumeLabel("龙珠", volume, true))
+        val saved = HomeShelfSnapshot.from(HomeSectionContent(books = listOf(volume)), 1).staleContent().books.single()
+        assertEquals("龙珠 · Vol.26", KomgaTitles.seriesVolumeLabel("龙珠", saved, true))
+    }
+
+    @Test
     fun filenameModeKeepsTheRawFilename() {
         val raw = book("Ink Road Vol2").copy(name = "/shelf/Ink Road Vol2.cbz")
         assertEquals("Ink Road Vol2.cbz", bookLabelInSeries(raw, useMetadata = false))

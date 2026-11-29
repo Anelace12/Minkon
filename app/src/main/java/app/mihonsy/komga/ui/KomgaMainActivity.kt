@@ -199,6 +199,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -397,19 +398,16 @@ class KomgaMainActivity : KomgaBaseActivity() {
     private val tabSignal = MutableStateFlow<Int?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val splash = installSplashScreen()
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         splash.removeAtFirstContentFrame()
-        var awaitingContent = savedInstanceState == null
-        val splashDeadline = SystemClock.elapsedRealtime() + 3_000L
-        splash.setKeepOnScreenCondition { awaitingContent && SystemClock.elapsedRealtime() < splashDeadline }
         val t = intent?.getStringExtra("filterType")
         val v = intent?.getStringExtra("filterValue")
         if (!t.isNullOrBlank() && !v.isNullOrBlank()) filterSignal.value = t to v
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { tabSignal.value = it }
         setContent {
             KomihoTheme {
-                KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal) { awaitingContent = false }
+                KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal)
             }
         }
 
@@ -600,7 +598,6 @@ private fun KomgaMainScreen(
     catalogueSignal: MutableStateFlow<Int>,
     filterSignal: MutableStateFlow<Pair<String, String>?>,
     tabSignal: MutableStateFlow<Int?>,
-    onStartupReady: () -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
@@ -1096,15 +1093,6 @@ private fun KomgaMainScreen(
     val dashboardRemoteCache = rememberTabDataCache<RecentBooksQuery, RemoteRecents>(connectionOwner, 16)
     val dashboardScroll = rememberScrollState()
     var dashboardHistoryRevision by remember { mutableIntStateOf(0) }
-    suspend fun warmEntryTabs(landing: MainTab, onRecentReady: () -> Unit, onLandingReady: () -> Unit) {
-        val preferred = activeConnection ?: komgaConns.firstOrNull { it.id == prefs.activeConnectionId }
-            ?: komgaConns.firstOrNull()
-        warmEntryTabData(
-            context.applicationContext, tabDisk, landing, preferred, komgaConns, dashboardEntries,
-            homeCache, dashboardLocalCache, dashboardRemoteCache, prefs.homeSectionOrder,
-            homeSectionLimit, revision(MainTab.Home), revision(MainTab.Sources), dashboardHistoryRevision, onRecentReady, onLandingReady,
-        )
-    }
     // Library tab also gets per-orientation column counts (read-only from
     // prefs; the old columns slider was folded into the toolbar menu).
     val configuration = LocalConfiguration.current
@@ -1120,7 +1108,12 @@ private fun KomgaMainScreen(
     var libraries by remember(activeConnection) { mutableStateOf<List<LibraryDto>?>(null) }
     var selectedLibraryId by remember(activeConnection) { mutableStateOf<String?>(null) }
     var directoryError by remember(activeConnection) { mutableStateOf<String?>(null) }
+    // Disk snapshots are the initial catalogue for this account. Manual refreshes,
+    // timed refreshes and returns from the reader still request fresh server data.
+    val homeRevision = revision(MainTab.Home)
     val directoryRevision = revision(MainTab.Library)
+    val initialHomeRevision = remember(connectionOwner) { homeRevision }
+    val initialLibraryRevision = remember(connectionOwner) { directoryRevision }
     val directoryCache = rememberTabDataCache<String, List<LibraryDto>>(activeConnection to sourceVersion, capacity = 1)
 
     fun applyDirectory(result: List<LibraryDto>): String? {
@@ -1144,45 +1137,9 @@ private fun KomgaMainScreen(
         }
     }
 
-    suspend fun warmLibrary(onReady: () -> Unit) {
-        if (activeConnection == null || currentIsFileSource) {
-            onReady()
-            return
-        }
-        var ready = false
-        fun signalReady() {
-            if (!ready) {
-                ready = true
-                onReady()
-            }
-        }
-        fun defaultQuery(id: String) = LibraryShelfQuery(
-            client.readerScope, id, null, null, librarySortMode.toPref(), librarySortMode.komgaSort, ReadFilter.All,
-        )
-        val storedDirectory = restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope)
-        if (storedDirectory != null) {
-            val id = applyDirectory(storedDirectory)
-            if (id == null || defaultQuery(id).restore(shelfCache, tabDisk) != null) signalReady()
-        }
-        val fresh = refreshDirectory()
-        val id = selectedLibraryId
-        if (fresh != null && id != null) {
-            val query = defaultQuery(id)
-            if (query.restore(shelfCache, tabDisk) != null) signalReady()
-            try {
-                query.load(shelfCache, tabDisk, client, directoryRevision)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The visible library owns its error/retry affordance, even when startup prefetch fails.
-            }
-        }
-        signalReady()
-    }
-
     LaunchedEffect(activeConnection, currentIsFileSource, directoryRevision) {
         if (activeConnection == null || currentIsFileSource) return@LaunchedEffect
-        restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope)?.let(::applyDirectory)
+        restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope, directoryRevision.takeIf { it == initialLibraryRevision })?.let(::applyDirectory)
         refreshDirectory()
     }
     // A filter handed in from the Series detail page means "open Library filtered".
@@ -1261,43 +1218,51 @@ private fun KomgaMainScreen(
 
     var entryReady by remember { mutableStateOf(false) }
     LaunchedEffect(startupApplied) {
-        if (!startupApplied) return@LaunchedEffect
-        if (!entryReady) {
-            val landing = MainTab.entries[currentTab]
-            if (komgaConnected && isCatalogueTab(landing) &&
-                StartupPreferences.behavior() != StartupPreferences.Behavior.CONTINUE_READING
-            ) {
-                val libraryReady = kotlinx.coroutines.CompletableDeferred<Unit>()
-                val recentReady = kotlinx.coroutines.CompletableDeferred<Unit>()
-                val landingReady = kotlinx.coroutines.CompletableDeferred<Unit>()
-                // Keep warming after the deadline. Navigating to the page joins the same work.
-                fun prepare(done: () -> Unit, block: suspend () -> Unit) = scope.launch {
-                    try {
-                        block()
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        android.util.Log.w(KOMGA_STARTUP_TAG, "Catalogue prefetch unavailable: ${error.javaClass.simpleName}")
-                    } finally {
-                        done()
+        if (!startupApplied || entryReady) return@LaunchedEffect
+        val landing = MainTab.entries[currentTab]
+        if (komgaConnected && isCatalogueTab(landing) && StartupPreferences.behavior() != StartupPreferences.Behavior.CONTINUE_READING) {
+            // Hydrate the landing page from local storage. Its ordinary page loader handles cache misses.
+            // Neither unrelated shelves nor a server response should hold the starting window.
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                    when (landing) {
+                        MainTab.Sources -> restoreRecentStartup(
+                            context.applicationContext, tabDisk, komgaConns, dashboardEntries,
+                            dashboardLocalCache, dashboardRemoteCache, revision(MainTab.Sources), dashboardHistoryRevision,
+                        )
+                        MainTab.Home -> coroutineScope {
+                            visibleHomeSections(prefs.homeSectionOrder).map { section ->
+                                async { restoreHomeSnapshot(homeCache, tabDisk, HomeQuery(client.readerScope, section, homeSectionLimit), homeRevision.takeIf { it == initialHomeRevision }) }
+                            }.awaitAll()
+                        }
+                        MainTab.Library -> {
+                            val directory = restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope, directoryRevision.takeIf { it == initialLibraryRevision })
+                            val id = directory?.let(::applyDirectory)
+                            if (id != null) {
+                                LibraryShelfQuery(client.readerScope, id, null, null, librarySortMode.toPref(), librarySortMode.komgaSort, ReadFilter.All)
+                                    .restore(shelfCache, tabDisk, directoryRevision.takeIf { it == initialLibraryRevision })
+                            }
+                        }
+                        else -> Unit
                     }
                 }
-                prepare({ libraryReady.complete(Unit) }) {
-                    warmLibrary { libraryReady.complete(Unit) }
-                }
-                prepare({ recentReady.complete(Unit); landingReady.complete(Unit) }) {
-                    warmEntryTabs(landing, { recentReady.complete(Unit) }, { landingReady.complete(Unit) })
-                }
-                kotlinx.coroutines.withTimeoutOrNull(2_500L) {
-                    libraryReady.await()
-                    recentReady.await()
-                    if (landing == MainTab.Home) landingReady.await()
-                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w(KOMGA_STARTUP_TAG, "Cannot restore catalogue snapshot", error)
             }
-            entryReady = true
         }
+        entryReady = true
     }
 
+    var retainCatalogue by remember(connectionOwner) { mutableStateOf(false) }
+    LaunchedEffect(entryReady, connectionOwner) {
+        if (entryReady) {
+            // Let Android present the landing page before measuring offscreen shelves.
+            androidx.compose.runtime.withFrameNanos { }
+            retainCatalogue = true
+        }
+    }
     val activeTab = MainTab.entries[currentTab]
     val allowAutoRefresh = entryReady && isCatalogueTab(activeTab) && !showAddSource && !searchOpen && komgaConnected
     LaunchedEffect(allowAutoRefresh, activeTab, refreshPolicy, catalogueRevision) {
@@ -1314,10 +1279,7 @@ private fun KomgaMainScreen(
         }
     }
 
-    // Keep the system starting window as the only branded frame. The actual destination is
-    // composed behind it; if the deadline expires Android reveals that UI directly.
     if (!startupApplied) return
-    if (entryReady) androidx.compose.runtime.SideEffect(onStartupReady)
 
     // SY: 来源管理（AddSourceFlow）是铺满内容区的 overlay，rail 点击若只切 tab，
     // 画面仍被 overlay 盖住而「无反应」。与设置子页 rail 同一套先关后跳：
@@ -1543,6 +1505,76 @@ private fun KomgaMainScreen(
                 val safeTab = MainTab.entries[currentTab]
                     .takeIf { komgaConnected || !it.komgaOnly }
                     ?: MainTab.Browse
+                // Keep Home and Library measured across tab changes. Their existing pages
+                // retain the actual viewport, scroll state and Coil requests.
+                if (!currentIsFileSource && komgaConnected && !showAddSource) {
+                    if (retainCatalogue || safeTab == MainTab.Home) CataloguePane(visible = safeTab == MainTab.Home && !searchOpen) {
+                        homeScroll.SaveableStateProvider(client.readerScope) {
+                            HomeTab(client, homeCache, tabDisk, homeRevision, homeRevision == initialHomeRevision, homeLayout, homeGridColumns, homeSectionLimit, homeDisplayMode) { seriesId ->
+                                context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
+                            }
+                        }
+                    }
+                    if (retainCatalogue || safeTab == MainTab.Library) CataloguePane(visible = safeTab == MainTab.Library && !searchOpen) {
+                        Column(Modifier.fillMaxSize()) {
+                            // 跨库筛选（点 tag/作者/类型进入）时结果不含 library_id，
+                            // 此时不显示库标签条，避免「选了库却无效」的误解。
+                            if (libraryFilterType.isNullOrBlank()) {
+                                LibraryTabsRow(
+                                    libraries = libraries.orEmpty(),
+                                    selectedLibraryId = selectedLibraryId,
+                                    onSelect = { id ->
+                                        selectedLibraryId = id
+                                        // SY: 记住本次选择，下次进入 Library 直接落在这个库。
+                                        prefs.rememberLastLibrary(client.readerScope, id)
+                                    },
+                                )
+                            }
+                            if (selectedLibraryId == null && libraryFilterType.isNullOrBlank()) {
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center) {
+                                    when {
+                                        directoryError != null -> {
+                                            Text(directoryError.orEmpty())
+                                            TextButton(onClick = { onNavTabClick(MainTab.Library) }) { Text(composeStringResource(R.string.retry)) }
+                                        }
+                                        libraries == null -> CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
+                                        else -> Text(composeStringResource(R.string.no_series_in_library))
+                                    }
+                                }
+                            } else LibraryTab(
+                                modifier = Modifier.weight(1f),
+                                client = client,
+                                selectedLibraryId = selectedLibraryId,
+                                displayMode = displayMode,
+                                columns = columns,
+                                refreshTick = directoryRevision,
+                                restoreRevision = directoryRevision.takeIf { it == initialLibraryRevision },
+                                active = safeTab == MainTab.Library && !searchOpen,
+                                sort = librarySortMode,
+                                onDataChanged = { catalogueSignal.update { it + 1 }; refreshSignal.update { it + 1 } },
+                                readFilter = libraryReadFilter,
+                                filterType = libraryFilterType,
+                                filterValue = libraryFilterValue,
+                                onFilterClear = {
+                                    // 根实例（正常库页）：清除筛选、停留库页。
+                                    // 非根实例（被 Series 详情页调起的过滤层）：✕ 等同关闭该层，回到系列页。
+                                    val act = context as? android.app.Activity
+                                    if (act != null && !act.isTaskRoot) {
+                                        act.finish()
+                                    } else {
+                                        filterSignal.value = null
+                                    }
+                                },
+                                cache = shelfCache,
+                                disk = tabDisk,
+                                positions = shelfPositions,
+                            ) { seriesId ->
+                                context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
+                            }
+                        }
+                    }
+                }
                 if (searchOpen && !currentIsFileSource && !showAddSource) {
                     Column(Modifier.fillMaxSize()) {
                         val inLibrary = safeTab == MainTab.Library
@@ -1589,66 +1621,7 @@ private fun KomgaMainScreen(
                             onOpenLocation = { openLocationInApp(it) },
                         )
                         // SY <--
-                        MainTab.Home -> homeScroll.SaveableStateProvider(client.readerScope) {
-                            HomeTab(client, homeCache, tabDisk, revision(MainTab.Home), homeLayout, homeGridColumns, homeSectionLimit, homeDisplayMode) { seriesId ->
-                                context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
-                            }
-                        }
-                        MainTab.Library -> Column(Modifier.fillMaxSize()) {
-                            // 跨库筛选（点 tag/作者/类型进入）时结果不含 library_id，
-                            // 此时不显示库标签条，避免「选了库却无效」的误解。
-                            if (libraryFilterType.isNullOrBlank()) {
-                                LibraryTabsRow(
-                                    libraries = libraries.orEmpty(),
-                                    selectedLibraryId = selectedLibraryId,
-                                    onSelect = { id ->
-                                        selectedLibraryId = id
-                                        // SY: 记住本次选择，下次进入 Library 直接落在这个库。
-                                        prefs.rememberLastLibrary(client.readerScope, id)
-                                    },
-                                )
-                            }
-                            if (selectedLibraryId == null && libraryFilterType.isNullOrBlank()) {
-                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center) {
-                                    when {
-                                        directoryError != null -> {
-                                            Text(directoryError.orEmpty())
-                                            TextButton(onClick = { onNavTabClick(MainTab.Library) }) { Text(composeStringResource(R.string.retry)) }
-                                        }
-                                        libraries == null -> CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-                                        else -> Text(composeStringResource(R.string.no_series_in_library))
-                                    }
-                                }
-                            } else LibraryTab(
-                                modifier = Modifier.weight(1f),
-                                client = client,
-                                selectedLibraryId = selectedLibraryId,
-                                displayMode = displayMode,
-                                columns = columns,
-                                refreshTick = directoryRevision,
-                                sort = librarySortMode,
-                                onDataChanged = { catalogueSignal.update { it + 1 }; refreshSignal.update { it + 1 } },
-                                readFilter = libraryReadFilter,
-                                filterType = libraryFilterType,
-                                filterValue = libraryFilterValue,
-                                onFilterClear = {
-                                    // 根实例（正常库页）：清除筛选、停留库页。
-                                    // 非根实例（被 Series 详情页调起的过滤层）：✕ 等同关闭该层，回到系列页。
-                                    val act = context as? android.app.Activity
-                                    if (act != null && !act.isTaskRoot) {
-                                        act.finish()
-                                    } else {
-                                        filterSignal.value = null
-                                    }
-                                },
-                                cache = shelfCache,
-                                disk = tabDisk,
-                                positions = shelfPositions,
-                            ) { seriesId ->
-                                context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
-                            }
-                        }
+                        MainTab.Home, MainTab.Library -> Unit
                         MainTab.Lists -> ListsTab(
                             client,
                             onReadlistClick = { rlId, rlName ->
@@ -1881,6 +1854,17 @@ private fun KomgaMainScreen(
     // SY <--
 }
 
+/** Measure an inactive catalogue tab normally, but place its content only when selected. */
+@Composable
+private fun CataloguePane(visible: Boolean, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().layout { measurable, constraints ->
+        val pane = measurable.measure(constraints)
+        layout(pane.width, pane.height) {
+            if (visible) pane.placeRelative(0, 0)
+        }
+    }) { content() }
+}
+
 // ---------- Home tab ----------
 
 private enum class HomeResult { Server, Local, Display }
@@ -1893,11 +1877,11 @@ private fun visibleHomeSections(order: String) = order.split(',').mapNotNull { n
 private val HomeQuery.diskKey get() = "home-v1-${section.name}-$limit"
 
 private suspend fun restoreHomeSnapshot(
-    cache: TabDataCache<HomeQuery, HomeSectionContent>, disk: TabSnapshotDisk, query: HomeQuery,
+    cache: TabDataCache<HomeQuery, HomeSectionContent>, disk: TabSnapshotDisk, query: HomeQuery, revision: Int? = null,
 ): HomeSectionContent? {
     cache.peek(query)?.let { return it }
     val saved = disk.read(query.connection, query.diskKey, HomeShelfSnapshot.serializer()) ?: return null
-    cache.seed(query, saved.staleContent())
+    cache.seed(query, saved.staleContent(), revision)
     return cache.peek(query)
 }
 
@@ -1917,6 +1901,7 @@ private fun HomeTab(
     cache: TabDataCache<HomeQuery, HomeSectionContent>,
     disk: TabSnapshotDisk,
     refreshTick: Int,
+    useStartupSnapshot: Boolean,
     homeLayout: String,
     homeGridColumns: Int,
     homeSectionLimit: Int,
@@ -1942,14 +1927,13 @@ private fun HomeTab(
     order.forEach { section ->
         androidx.compose.runtime.key(section) {
             val query = HomeQuery(partition, section, homeSectionLimit)
-            LaunchedEffect(cache, query, refreshTick, retries[section]) {
+            LaunchedEffect(cache, query, refreshTick, useStartupSnapshot, retries[section]) {
                 errors.remove(section)
                 try {
                     suspend fun local() = cache.load(query.copy(result = HomeResult.Local), refreshTick) {
                         withContext(Dispatchers.IO) { recentLocalBooks(context.applicationContext, client, homeSectionLimit) }
                     }
-                    val restored = restoreHomeSnapshot(cache, disk, query)
-                    if (sections[section] == null && restored != null) sections[section] = restored
+                    restoreHomeSnapshot(cache, disk, query, refreshTick.takeIf { useStartupSnapshot })
                     if (section != HomeSection.ContinueReading) {
                         sections[section] = loadHomeSection(cache, disk, client, query, refreshTick)
                         return@LaunchedEffect
@@ -2053,6 +2037,12 @@ private fun HomeTab(
 
 /** Horizontal scrollable row of book covers (used on the Home tab). */
 @Composable
+private fun homeBookLabel(book: BookDto): String {
+    val metadata = KomgaTitles.current()
+    return remember(book, metadata) { KomgaTitles.seriesVolumeLabel(book.seriesTitle.orEmpty(), book, metadata) }
+}
+
+@Composable
 private fun HomeBookRow(
     client: KomgaApiClient,
     books: List<BookDto>,
@@ -2084,8 +2074,7 @@ private fun HomeBookRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(books.size) { i ->
-                        val b = books[i]
+                    items(books, key = { it.id }) { b ->
                         HomeBookCard(client, b, cardModifier, compact = mode == "COMPACT_GRID", onClick = { onBookClick(b.id, KomgaTitles.book(b)) })
                     }
                 }
@@ -2162,44 +2151,24 @@ private fun HomeBookCard(client: KomgaApiClient, b: BookDto, modifier: Modifier 
                         )
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
-                    Column {
-                        b.seriesTitle?.let {
-                            Text(
-                                text = it,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            text = bookLabelInSeries(b),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = homeBookLabel(b),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
         if (!compact) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = bookLabelInSeries(b),
+                text = homeBookLabel(b),
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            b.seriesTitle?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -2228,20 +2197,11 @@ private fun HomeBookListItem(client: KomgaApiClient, b: BookDto, onClick: () -> 
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = bookLabelInSeries(b),
+                text = homeBookLabel(b),
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            b.seriesTitle?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -2279,8 +2239,7 @@ private fun HomeContinueReadingRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(books.size) { i ->
-                        val b = books[i]
+                    items(books, key = { it.id }) { b ->
                         HomeContinueReadingCard(client, b, cardModifier, compact = mode == "COMPACT_GRID", onClick = { onBookClick(b.id, KomgaTitles.book(b)) })
                     }
                 }
@@ -2316,24 +2275,13 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
                         )
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
-                    Column {
-                        b.seriesTitle?.let {
-                            Text(
-                                text = it,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            text = bookLabelInSeries(b),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = homeBookLabel(b),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -2354,20 +2302,11 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
         }
         if (!compact) {
             Text(
-                text = bookLabelInSeries(b),
+                text = homeBookLabel(b),
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            b.seriesTitle?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -2395,19 +2334,10 @@ private fun HomeContinueReadingListItem(client: KomgaApiClient, b: BookDto, onCl
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            b.seriesTitle?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             Text(
-                text = bookLabelInSeries(b),
+                text = homeBookLabel(b),
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val rp = b.readProgress
@@ -2494,8 +2424,7 @@ private fun HomeSeriesRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(series.size) { i ->
-                        val s = series[i]
+                    items(series, key = { it.id }) { s ->
                         HomeSeriesCard(client, s, showProgress, cardModifier, compact = mode == "COMPACT_GRID", onClick = { onSeriesClick(s.id) })
                     }
                 }
@@ -2702,7 +2631,7 @@ private fun LibraryTabsRow(
 ) {
     if (libraries.size <= 1) return
 
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = libraries.indexOfFirst { it.id == selectedLibraryId }.coerceAtLeast(0))
     // 选中项自动滚进视野：库多时切库、或恢复「最后访问的库」都能看到当前标签。
     LaunchedEffect(selectedLibraryId, libraries.size) {
         val index = libraries.indexOfFirst { it.id == selectedLibraryId }
@@ -2765,6 +2694,8 @@ private fun LibraryTab(
     displayMode: LibraryDisplayMode,
     columns: Int,
     refreshTick: Int,
+    restoreRevision: Int?,
+    active: Boolean,
     sort: LibrarySort,
     // 批量操作（标记已读/未读）改的是服务端状态，书架行又显示已读数量，
     // 所以操作成功后必须让宿主重载一次，否则数字不动、看起来像没生效。
@@ -2814,7 +2745,7 @@ private fun LibraryTab(
     val exitSeriesSelection: () -> Unit = { selectionMode = false; selectedIds = emptySet() }
 
     // 选择状态下拦截系统返回手势：退出选择而不是退出程序
-    BackHandler(inSelection) { exitSeriesSelection() }
+    BackHandler(active && inSelection) { exitSeriesSelection() }
 
     fun markSeriesBatch(completed: Boolean) {
         // 用与界面一致的交集（series ∩ selectedIds），不用裸 selectedIds：
@@ -2859,7 +2790,7 @@ private fun LibraryTab(
         if (libraryId == null && filterType.isNullOrBlank()) return@LaunchedEffect
         error = null
         try {
-            query.restore(cache, disk)?.let { snapshot = it }
+            query.restore(cache, disk, restoreRevision)?.let { snapshot = it }
             snapshot = query.load(cache, disk, client, refreshTick)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -3070,7 +3001,7 @@ private fun LibraryTab(
         }
     }
 
-    if (showReadlistPicker) {
+    if (active && showReadlistPicker) {
         SeriesReadlistPickerDialog(
             client = client,
             seriesIds = selectedSeries.map { it.id },
@@ -3078,7 +3009,7 @@ private fun LibraryTab(
             onAdded = { showReadlistPicker = false; exitSeriesSelection() },
         )
     }
-    if (showCollectionPicker) {
+    if (active && showCollectionPicker) {
         SeriesCollectionPickerDialog(
             client = client,
             seriesIds = selectedSeries.map { it.id },
@@ -10876,102 +10807,26 @@ private suspend fun loadRemoteRecents(
     result
 }
 
-private suspend fun warmEntryTabData(
+private suspend fun restoreRecentStartup(
     context: Context,
     disk: TabSnapshotDisk,
-    landing: MainTab,
-    preferred: KomgaConnection?,
     connections: List<KomgaConnection>,
     entries: List<SourceEntry>,
-    home: TabDataCache<HomeQuery, HomeSectionContent>,
     local: TabDataCache<DashboardQuery, DashboardLocal>,
     remote: TabDataCache<RecentBooksQuery, RemoteRecents>,
-    homeOrder: String,
-    homeLimit: Int,
-    homeRevision: Int,
-    recentRevision: Int,
+    revision: Int,
     historyRevision: Int,
-    onRecentReady: () -> Unit,
-    onLandingReady: () -> Unit,
-) = kotlinx.coroutines.supervisorScope {
+) = coroutineScope {
     val limits = dashboardLimits(entries)
     val labels = KomgaTitles.current()
-    val localQuery = DashboardQuery(limits, labels)
-    val preferredId = preferred?.let { SOURCE_ID_KOMGA_PREFIX + it.id.ifBlank { it.baseUrl } }
-    val history = async {
-        try {
-            local.load(localQuery, recentRevision to historyRevision) { dashboardLocal(context, connections, localQuery) }
-                .also { result ->
-                    if (preferredId !in limits || result.cards[preferredId]?.recents?.isNotEmpty() == true) onRecentReady()
-                }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-    }
+    val query = DashboardQuery(limits, labels)
+    launch { local.load(query, revision to historyRevision) { dashboardLocal(context, connections, query) } }
     for (connection in connections) {
-        val id = SOURCE_ID_KOMGA_PREFIX + connection.id.ifBlank { connection.baseUrl }
-        val limit = limits[id] ?: continue
-        if (connection.baseUrl.isBlank()) continue
-        launch {
-            try {
-                val query = RecentBooksQuery(connection.readerScope(), limit, labels)
-                val restored = restoreRemoteSnapshot(remote, disk, connection, query)
-                if (restored != null && id == preferredId) onRecentReady()
-                if (id == preferredId) {
-                    val rows = history.await()?.komgaRows?.get(id).orEmpty()
-                    loadRemoteRecents(remote, disk, connection, query, rows, recentRevision)
-                    onRecentReady()
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Offline startup uses local history or the last successful snapshot.
-            }
+        val limit = limits[SOURCE_ID_KOMGA_PREFIX + connection.id.ifBlank { connection.baseUrl }] ?: continue
+        if (connection.baseUrl.isNotBlank()) launch {
+            restoreRemoteSnapshot(remote, disk, connection, RecentBooksQuery(connection.readerScope(), limit, labels))
         }
     }
-    if (landing == MainTab.Home && preferred != null && preferred.baseUrl.isNotBlank()) {
-        val client = KomgaApiClient(preferred)
-        val queries = visibleHomeSections(homeOrder).take(2).map { HomeQuery(client.readerScope, it, homeLimit) }
-        val restored = queries.map { query -> async { restoreHomeSnapshot(home, disk, query) } }.awaitAll()
-        val ready = java.util.concurrent.ConcurrentHashMap.newKeySet<HomeQuery>()
-        fun markReady(query: HomeQuery) {
-            if (ready.add(query) && ready.size == queries.size) onLandingReady()
-        }
-        if (queries.isEmpty()) onLandingReady()
-        queries.zip(restored).forEach { (query, cached) -> if (cached != null) markReady(query) }
-
-        val continueQuery = queries.firstOrNull { it.section == HomeSection.ContinueReading }
-        if (continueQuery != null) launch {
-            try {
-                val preview = home.load(continueQuery.copy(result = HomeResult.Local), homeRevision) {
-                    withContext(Dispatchers.IO) { recentLocalBooks(context, client, homeLimit) }
-                }
-                if (!preview.isEmpty && home.peek(continueQuery) == null) {
-                    home.seed(continueQuery.copy(result = HomeResult.Display), preview)
-                    markReady(continueQuery)
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The server request can still populate Continue Reading.
-            }
-        }
-        queries.map { query ->
-            async {
-                try {
-                    loadHomeSection(home, disk, client, query, homeRevision)
-                    markReady(query)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    Unit
-                }
-            }
-        }.awaitAll()
-    }
-    Unit
 }
 
 private fun dashboardLimits(entries: List<SourceEntry>) =

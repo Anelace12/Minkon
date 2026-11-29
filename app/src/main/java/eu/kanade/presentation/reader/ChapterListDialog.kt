@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.util.lang.toRelativeString
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
@@ -43,6 +44,7 @@ fun ChapterListDialog(
     dateRelativeTime: Boolean,
 ) {
     val manga by screenModel.mangaFlow.collectAsState()
+    val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val context = LocalContext.current
     val state = rememberLazyListState(chapters.indexOfFirst { it.isCurrent }.coerceAtLeast(0))
     val downloadManager: DownloadManager = remember { Injekt.get() }
@@ -89,7 +91,7 @@ fun ChapterListDialog(
                     else -> Download.State.NOT_DOWNLOADED
                 }
                 MangaChapterListItem(
-                    title = chapterItem.chapter.name,
+                    title = rememberReaderTitles(chapterItem.manga, chapterItem.chapter.name, chapterItem.chapter.url, chapterItem.chapter.memo, metadata).book.orEmpty(),
                     date = chapterItem.chapter.dateUpload
                         .takeIf { it > 0L }
                         ?.let {

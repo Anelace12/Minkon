@@ -5,6 +5,10 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.3" changeDate="November 30,2026">
+        <changelogtext>冷啟動會先恢復起始頁（「最近」、主頁或書庫）的本機內容，其他書架和伺服器請求可在首個畫面顯示後處理。</changelogtext>
+        <changelogtext>閱讀器標題、章節列表和閱讀設定中的書名依所選命名方式保持一致，減少重複的系列名、卷號和掃描標籤。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.2" changeDate="November 29,2026">
         <changelogtext>在「最近」點漫畫可直接開啟閱讀，返回後仍停留在「最近」；「從頭閱讀」也會返回這裡。</changelogtext>
         <changelogtext>「設定 → 閱讀 → 單頁式」和閱讀器內「閱讀模式 → 全域預設」新增「停用滑動翻頁」。預設關閉；開啟後仍可點擊或按鍵翻頁，也可平移、縮放圖片，普通螢幕與電子紙螢幕均適用。</changelogtext>

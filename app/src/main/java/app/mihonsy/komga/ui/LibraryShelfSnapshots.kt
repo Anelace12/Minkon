@@ -25,11 +25,11 @@ internal data class LibraryShelfQuery(
             .replace("%28", "(").replace("%29", ")").replace("%7E", "~")
     }
 
-    suspend fun restore(cache: TabDataCache<String, List<SeriesDto>>, disk: TabSnapshotDisk): List<SeriesDto>? {
+    suspend fun restore(cache: TabDataCache<String, List<SeriesDto>>, disk: TabSnapshotDisk, revision: Int? = null): List<SeriesDto>? {
         val key = key()
         cache.peek(key)?.let { return it }
         val saved = disk.read(scope, "series-v1/$key", seriesSerializer) ?: return null
-        cache.seed(key, saved)
+        cache.seed(key, saved, revision)
         return cache.peek(key)
     }
 
@@ -76,10 +76,11 @@ internal suspend fun restoreLibraryDirectory(
     cache: TabDataCache<String, List<LibraryDto>>,
     disk: TabSnapshotDisk,
     scope: String,
+    revision: Int? = null,
 ): List<LibraryDto>? {
     cache.peek(scope)?.let { return it }
     val saved = disk.read(scope, DIRECTORY_KEY, directorySerializer) ?: return null
-    cache.seed(scope, saved)
+    cache.seed(scope, saved, revision)
     return cache.peek(scope)
 }
 

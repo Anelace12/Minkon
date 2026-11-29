@@ -55,7 +55,15 @@ internal object KomgaNameCache {
         val file = storedLabel(bookMemo?.field("fileName")) ?: storedLabel(bookName)
         val catalogSeries = storedLabel(seriesMemo?.field("title")) ?: storedLabel(bookMemo?.field("seriesTitle"))
         val catalogBook = storedLabel(bookMemo?.field("title"))
-        return if (useMetadata) ReaderTitles(catalogSeries ?: folder, catalogBook ?: file)
+        val seriesLabel = catalogSeries ?: folder
+        val bookLabel = if (useMetadata && (catalogBook ?: file) != null) {
+            val book = BookDto(
+                id = "", name = file.orEmpty(), number = bookMemo?.field("ordinal")?.toIntOrNull(),
+                metadata = BookMetadataDto(title = catalogBook ?: file, number = bookMemo?.field("number")),
+            )
+            KomgaTitles.seriesVolumeLabel(seriesLabel.orEmpty(), book, useMetadata = true, showSeries = false)
+        } else catalogBook ?: file
+        return if (useMetadata) ReaderTitles(seriesLabel, bookLabel)
         else ReaderTitles(folder ?: catalogSeries, file ?: catalogBook)
     }
 

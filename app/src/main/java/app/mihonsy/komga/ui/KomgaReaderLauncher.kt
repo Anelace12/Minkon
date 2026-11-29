@@ -87,7 +87,13 @@ object KomgaReaderLauncher {
         }
         val saved = journal.read(key)
         val position = saved.pending ?: saved.baseline
+        // A cold shelf may be the only local record of a server-side resume position.
+        // Use that page for this launch without treating a stale snapshot as a sync baseline.
         val page = position?.takeUnless { it.completed }?.let { (it.page - 1).coerceAtLeast(0) }
+            ?: if (position == null && localSummary && local?.read != true) {
+                local?.lastPageRead?.takeIf { it > 0 }?.toInt()
+                    ?: summary?.readProgress?.takeUnless { it.completed }?.let { (it.page - 1).coerceAtLeast(0) }
+            } else null
         if (position != null) {
             chapters.update(ChapterUpdate(chapter.id, read = position.completed, lastPageRead = (position.page - 1).coerceAtLeast(0).toLong()))
         }

@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.presentation.reader.rememberReaderTitles
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import tachiyomi.i18n.MR
@@ -37,7 +38,9 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     val chapter by screenModel.chapterFlow.collectAsState()
     val revision by screenModel.scopeRevision.collectAsState()
     var scope by rememberSaveable { androidx.compose.runtime.mutableStateOf(ReaderSettingScope.BOOK) }
-    ScopeSelector(scope, chapter?.chapter?.name.orEmpty(), manga?.title.orEmpty()) { scope = it }
+    val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
+    val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
+    ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
     val readingMode = remember(scope, revision, chapter, manga) { screenModel.modeAt(scope) }
     SettingsChipRow(MR.strings.pref_category_reading_mode) {
         ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.map {

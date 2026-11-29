@@ -26,7 +26,7 @@ internal fun bookLabelInSeries(
     useMetadata: Boolean = KomgaTitles.current(),
 ): String {
     val title = if (useMetadata) {
-        book.metadata.title?.trim()?.takeIf(String::isNotEmpty) ?: book.name.trim()
+        KomgaTitles.catalogBookTitle(book, seriesName.orEmpty())
     } else {
         KomgaTitles.originalBookName(book)
     }
@@ -97,6 +97,11 @@ object KomgaTitles {
         } else {
             lastPathSegment(series.url) ?: series.name.trim()
         }
+        return seriesVolumeLabel(seriesName, book, useMetadata)
+    }
+
+    /** Shared by live shelves, persisted snapshots and reader labels. No server lookup. */
+    internal fun seriesVolumeLabel(seriesName: String, book: BookDto, useMetadata: Boolean, showSeries: Boolean = true): String {
         val number = book.displayNumber?.trim()?.let(::displayVolumeNumber)
         val bookName = if (useMetadata) {
             book.metadata.title.clean()?.let { withoutScanLabels(it, seriesName, number, book.name) }
@@ -115,6 +120,14 @@ object KomgaTitles {
             !bookName[seriesName.length].isLetter() || Character.isIdeographic(seriesName.last().code)
         )
         val volumeTitle = if (containsSeries) bookName.drop(seriesName.length).trimStart { !it.isLetterOrDigit() } else bookName
+        if (!showSeries) {
+            return when {
+                same -> number ?: bookName
+                containsSeries && bookName[seriesName.length] != ':' && bookName[seriesName.length] != '：' &&
+                    volumeAtStart.matches(volumeTitle) -> volumeTitle
+                else -> bookName.ifBlank { number.orEmpty() }
+            }
+        }
         val addNumber = useMetadata && number != null && !containsVolume(volumeTitle, number)
         if (containsSeries && !addNumber && literalPrefix) return bookName
         return listOfNotNull(
@@ -122,6 +135,12 @@ object KomgaTitles {
             number.takeIf { addNumber },
             volumeTitle.takeIf { !same && it.isNotBlank() },
         ).distinct().joinToString(" · ")
+    }
+
+    internal fun catalogBookTitle(book: BookDto, seriesName: String): String {
+        val title = book.metadata.title.clean() ?: book.name.trim()
+        val number = book.displayNumber?.trim()?.let(::displayVolumeNumber)
+        return withoutScanLabels(title, seriesName, number, book.name)
     }
 
     private val archiveExtension = Regex("""\.(?:cbz|cbr|cb7|cbt|zip|rar|7z|pdf|epub)$""", RegexOption.IGNORE_CASE)

@@ -29,9 +29,12 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
     fun peek(key: K): V? = entries[key]?.value
 
     @Synchronized
-    fun seed(key: K, value: V) {
+    fun seed(key: K, value: V, revision: Any? = null) {
         val entry = entryFor(key)
-        if (entry.value == null) entry.value = value
+        if (entry.value == null) {
+            entry.value = value
+            if (entry.pending == null) entry.revision = revision
+        }
     }
 
     private fun entryFor(key: K): Entry<V> {

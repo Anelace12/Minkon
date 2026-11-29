@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.3" changeDate="November 30,2026">
+        <changelogtext>冷启动会先恢复起始页（「最近」、主页或书库）的本地内容，其他书架和服务器请求可在首屏显示后处理。</changelogtext>
+        <changelogtext>阅读器标题、章节列表和阅读设置中的书名按所选命名方式保持一致，减少重复的系列名、卷号和扫描标签。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.2" changeDate="November 29,2026">
         <changelogtext>在「最近」点漫画可直接打开阅读，返回后仍停留在「最近」；「从头阅读」也会返回这里。</changelogtext>
         <changelogtext>「设置 → 阅读 → 单页式」和阅读器内「阅读模式 → 全局默认」新增「禁用滑动翻页」。默认关闭；开启后仍可点击或按键翻页，也可平移、缩放图片，普通屏与墨水屏均适用。</changelogtext>
