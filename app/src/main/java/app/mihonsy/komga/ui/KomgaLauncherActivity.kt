@@ -40,7 +40,10 @@ class KomgaLauncherActivity : KomgaBaseActivity() {
         } else {
             OnboardingActivity::class.java
         }
-        startActivity(Intent(this, target).putExtra("sourceReady", hasAnySource))
+        // This handoff is internal to one launch, so do not blend two activity windows.
+        startActivity(Intent(this, target).putExtra("sourceReady", hasAnySource).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
         finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 }

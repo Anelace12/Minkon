@@ -561,6 +561,7 @@
     <!--== Splash Theme ==-->
     <style name="Theme.Tachiyomi.SplashScreen" parent="Theme.SplashScreen">
         <item name="windowSplashScreenAnimatedIcon">@drawable/minkon_splash_mark</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="windowSplashScreenBackground">@color/splash</item>
         <item name="android:colorBackground">@color/splash</item>
         <item name="android:statusBarColor">@color/splash</item>

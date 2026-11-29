@@ -18,6 +18,7 @@ For Komga, enter the HTTP or HTTPS server address, including its deployment subp
 ## Reading and storage
 
 - **Library and progress.** Browse Komga libraries, series and individual books, sync reading progress, and download books for offline reading. Recent, Home and Library reuse loaded data between visits and can show local catalogue snapshots at startup. Use the toolbar to refresh from the server.
+- **Reading scopes.** In the reader’s Reading mode tab, edit the current book, its series or the global default. Reading direction and orientation inherit separately.
 - **E Ink.** The monochrome interface offers paged shelves, grayscale controls and adjustable contrast. Six positions across the header and footer can show the time, battery level, page count, progress, series or book title. Adjust size, order and padding, then overlay the status on the page or reserve room for it.
 - **iReader page turns.** On supported SmartOS devices, enable the native page-turn effect in Settings → Appearance. It has three speed settings and follows reading direction and screen rotation. Availability and panel behavior depend on the device and firmware.
 - **Upscaling benchmark.** Test the built-in sample in Settings → Reading, or the current view in the reader’s Image enhancement tab. Compare on-device Lanczos3 and Catmull–Rom timings at the same scale. Select Use to apply a result.
@@ -51,3 +52,5 @@ For a combined ARM64 and ARMv7 APK, pass `-PkomihoAbi=arm64-v8a,armeabi-v7a -Pko
 Minkon directly derives from **Komiho**, starting at commit `8943788`. Its inherited Android reader comes through MihonSY, TachiyomiSY and Mihon. Koharia provided design references for the Komga library, image loading and retry behavior. Shihon and the iReader KOReader plugin documented SmartOS page-turn behavior used in Minkon's implementation. [Komiho baseline](https://github.com/ruzhe85/Komiho/tree/8943788b73ecca24f8933f804bcd60346a3ada43) · [MihonSY](https://github.com/ruzhe85/MihonSY) · [TachiyomiSY](https://github.com/jobobby04/TachiyomiSY) · [Mihon](https://github.com/mihonapp/mihon) · [Koharia](https://github.com/Mister-album/Koharia) · [Shihon](https://github.com/conezcc/Shihon) · [iReader plugin](https://github.com/XNTEABDSC/ireader.koplugin)
 
 The app project is licensed under Apache License 2.0. Bundled components retain their own licenses. [Third-party notices](THIRD_PARTY.md) · [License](LICENSE)
+
+[0.2.0 regression and device tests (Chinese)](docs/0.2.0-regression.md)

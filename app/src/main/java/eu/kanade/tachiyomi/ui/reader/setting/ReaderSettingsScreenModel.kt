@@ -13,10 +13,17 @@ import uy.kohesive.injekt.api.get
 
 class ReaderSettingsScreenModel(
     readerState: StateFlow<ReaderViewModel.State>,
-    val onChangeReadingMode: (ReadingMode) -> Unit,
-    val onChangeOrientation: (ReaderOrientation) -> Unit,
+    val modeAt: (ReaderSettingScope) -> ReadingMode,
+    val orientationAt: (ReaderSettingScope) -> ReaderOrientation,
+    val setModeAt: (ReaderSettingScope, ReadingMode) -> Unit,
+    val setOrientationAt: (ReaderSettingScope, ReaderOrientation) -> Unit,
     val preferences: ReaderPreferences = Injekt.get(),
 ) : ScreenModel {
+
+    val chapterFlow = readerState.map { it.currentChapter }.distinctUntilChanged()
+        .stateIn(ioCoroutineScope, SharingStarted.Lazily, readerState.value.currentChapter)
+    val scopeRevision = readerState.map { it.scopeRevision }.distinctUntilChanged()
+        .stateIn(ioCoroutineScope, SharingStarted.Lazily, readerState.value.scopeRevision)
 
     val viewerFlow = readerState
         .map { it.viewer }

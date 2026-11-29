@@ -1,6 +1,8 @@
 package app.mihonsy.komga.ui
 
 import android.content.Context
+import android.os.Build
+import androidx.core.splashscreen.SplashScreen
 import androidx.activity.ComponentActivity
 import app.mihonsy.komga.data.withAppLanguage
 
@@ -22,4 +24,10 @@ open class KomgaBaseActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase.withAppLanguage())
     }
+}
+
+/** API 31+ otherwise applies a system exit effect. On earlier releases registering this listener
+ * creates an extra compat splash view, so leave the plain starting window to be replaced in one draw. */
+internal fun SplashScreen.removeAtFirstContentFrame() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setOnExitAnimationListener { it.remove() }
 }

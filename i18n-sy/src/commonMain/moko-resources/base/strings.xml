@@ -194,4 +194,12 @@
     <string name="aes_256">AES 256</string>
     <string name="tap_scroll_page">Tap scroll by page</string>
     <string name="tracking_status">Tracking status</string>
+    <string name="reader_scope_heading">Apply reading settings to</string>
+    <string name="reader_scope_book">This book</string>
+    <string name="reader_scope_series">This series</string>
+    <string name="reader_scope_global">Global default</string>
+    <string name="reader_scope_global_summary">Applies as the default to all books unless overridden at book or series level.</string>
+    <string name="reader_scope_global_settings">Global viewer options</string>
+    <string name="reader_scope_follow_series">Follow this series</string>
+    <string name="reader_scope_follow_global">Follow global</string>
 </resources>

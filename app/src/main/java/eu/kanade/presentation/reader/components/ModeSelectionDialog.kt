@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
+import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.SettingsItemsPaddings
@@ -29,6 +30,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 fun ModeSelectionDialog(
     onApply: () -> Unit,
     onUseDefault: (() -> Unit)? = null,
+    useDefaultLabel: StringResource? = null,
     content: @Composable () -> Unit,
 ) {
     Box(modifier = Modifier.padding(vertical = 16.dp)) {
@@ -42,7 +44,7 @@ fun ModeSelectionDialog(
             ) {
                 onUseDefault?.let {
                     OutlinedButton(onClick = it) {
-                        Text(text = stringResource(MR.strings.action_revert_to_default))
+                        Text(text = stringResource(useDefaultLabel ?: MR.strings.action_revert_to_default))
                     }
                 }
 

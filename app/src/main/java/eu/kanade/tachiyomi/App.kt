@@ -481,6 +481,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
     override fun onStop(owner: LifecycleOwner) {
         SecureActivityDelegate.onApplicationStopped()
+        // Reconcile legacy/restored preferences offscreen; avoid recoloring an already visible splash.
+        KomgaPreferences(applicationContext).syncStartupUiMode()
     }
 
     override fun getPackageName(): String {

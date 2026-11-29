@@ -397,6 +397,7 @@ class KomgaMainActivity : KomgaBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splash.removeAtFirstContentFrame()
         var awaitingContent = savedInstanceState == null
         val splashDeadline = SystemClock.elapsedRealtime() + 3_000L
         splash.setKeepOnScreenCondition { awaitingContent && SystemClock.elapsedRealtime() < splashDeadline }
@@ -1293,7 +1294,6 @@ private fun KomgaMainScreen(
             }
             entryReady = true
         }
-        onStartupReady()
     }
 
     val activeTab = MainTab.entries[currentTab]
@@ -1312,19 +1312,10 @@ private fun KomgaMainScreen(
         }
     }
 
-    if (!entryReady) {
-        val background = androidx.compose.ui.res.colorResource(tachiyomi.presentation.core.R.color.splash)
-        val ink = androidx.compose.ui.res.colorResource(tachiyomi.presentation.core.R.color.splash_ink)
-        Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
-            Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground),
-                contentDescription = null,
-                modifier = Modifier.size(192.dp),
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(ink),
-            )
-        }
-        return
-    }
+    // Keep the system starting window as the only branded frame. The actual destination is
+    // composed behind it; if the deadline expires Android reveals that UI directly.
+    if (!startupApplied) return
+    if (entryReady) androidx.compose.runtime.SideEffect(onStartupReady)
 
     // SY: 来源管理（AddSourceFlow）是铺满内容区的 overlay，rail 点击若只切 tab，
     // 画面仍被 overlay 盖住而「无反应」。与设置子页 rail 同一套先关后跳：

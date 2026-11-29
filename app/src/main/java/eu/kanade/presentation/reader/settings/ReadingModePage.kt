@@ -8,12 +8,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import eu.kanade.domain.manga.model.readerOrientation
-import eu.kanade.domain.manga.model.readingMode
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import eu.kanade.presentation.reader.ScopeSelector
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
@@ -21,8 +23,8 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.HeadingItem
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SliderItem
+import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -31,39 +33,46 @@ import java.text.NumberFormat
 
 @Composable
 internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel) {
-    HeadingItem(MR.strings.pref_category_for_this_series)
     val manga by screenModel.mangaFlow.collectAsState()
-
-    val readingMode = remember(manga) { ReadingMode.fromPreference(manga?.readingMode?.toInt()) }
+    val chapter by screenModel.chapterFlow.collectAsState()
+    val revision by screenModel.scopeRevision.collectAsState()
+    var scope by rememberSaveable { androidx.compose.runtime.mutableStateOf(ReaderSettingScope.BOOK) }
+    ScopeSelector(scope, chapter?.chapter?.name.orEmpty(), manga?.title.orEmpty()) { scope = it }
+    val readingMode = remember(scope, revision, chapter, manga) { screenModel.modeAt(scope) }
     SettingsChipRow(MR.strings.pref_category_reading_mode) {
-        ReadingMode.entries.map {
+        ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.map {
             FilterChip(
                 selected = it == readingMode,
-                onClick = { screenModel.onChangeReadingMode(it) },
-                label = { Text(stringResource(it.stringRes)) },
+                onClick = { screenModel.setModeAt(scope, it) },
+                label = { Text(stringResource(if (it == ReadingMode.DEFAULT) {
+                    if (scope == ReaderSettingScope.BOOK) SYMR.strings.reader_scope_follow_series else SYMR.strings.reader_scope_follow_global
+                } else it.stringRes)) },
             )
         }
     }
 
-    val orientation = remember(manga) { ReaderOrientation.fromPreference(manga?.readerOrientation?.toInt()) }
+    val orientation = remember(scope, revision, chapter, manga) { screenModel.orientationAt(scope) }
     SettingsChipRow(MR.strings.rotation_type) {
-        ReaderOrientation.entries.map {
+        ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.map {
             FilterChip(
                 selected = it == orientation,
-                onClick = { screenModel.onChangeOrientation(it) },
-                label = { Text(stringResource(it.stringRes)) },
+                onClick = { screenModel.setOrientationAt(scope, it) },
+                label = { Text(stringResource(if (it == ReaderOrientation.DEFAULT) {
+                    if (scope == ReaderSettingScope.BOOK) SYMR.strings.reader_scope_follow_series else SYMR.strings.reader_scope_follow_global
+                } else it.stringRes)) },
             )
         }
     }
 
-    val viewer by screenModel.viewerFlow.collectAsState()
-    if (viewer is WebtoonViewer) {
-        WebtoonViewerSettings(screenModel)
-        // SY -->
-        WebtoonWithGapsViewerSettings(screenModel)
-        // SY <--
-    } else {
-        PagerViewerSettings(screenModel)
+    if (scope == ReaderSettingScope.GLOBAL) {
+        val viewer by screenModel.viewerFlow.collectAsState()
+        HeadingItem(SYMR.strings.reader_scope_global_settings)
+        if (viewer is WebtoonViewer) {
+            WebtoonViewerSettings(screenModel)
+            WebtoonWithGapsViewerSettings(screenModel)
+        } else {
+            PagerViewerSettings(screenModel)
+        }
     }
 }
 

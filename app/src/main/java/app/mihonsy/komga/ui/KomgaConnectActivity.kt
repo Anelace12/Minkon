@@ -60,8 +60,9 @@ import tachiyomi.presentation.core.i18n.stringResource
  */
 class KomgaConnectActivity : KomgaBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splash.removeAtFirstContentFrame()
         val editId = intent.getStringExtra(EXTRA_CONNECTION_ID)
         setContent { KomihoTheme { KomgaConnectScreen(editId = editId) } }
     }

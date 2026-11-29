@@ -10,8 +10,10 @@ SOURCE = ROOT / "app/artwork/minkon-mark.svg"
 SIZES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 
 
-def render(size, background=None):
+def render(size, background=None, ink=None):
     icon = ET.parse(SOURCE).getroot()
+    if ink is not None:
+        icon.find(f"{{{SVG}}}g").set("fill", ink)
     if background:
         # Legacy launchers have no adaptive viewport/mask of their own.
         icon.set("viewBox", "18 18 72 72")
@@ -26,6 +28,10 @@ def render(size, background=None):
 
 def main():
     foreground = render(432)
+    # Pre-render the night mark rather than relying on a launcher or SystemUI to honor a drawable tint.
+    night = ROOT / "app/src/main/res/drawable-night-nodpi"
+    night.mkdir(exist_ok=True)
+    (night / "minkon_splash_mark.png").write_bytes(render(432, ink="#ffffff"))
     for variant in ("main", "debug"):
         res = ROOT / f"app/src/{variant}/res"
         (res / "drawable-nodpi/ic_launcher_foreground.png").write_bytes(foreground)

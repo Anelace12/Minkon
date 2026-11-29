@@ -24,6 +24,12 @@ class ReaderPreferences(
     private val preferenceStore: PreferenceStore,
 ) {
 
+    internal fun bookFlags(seriesId: Long, chapterId: Long) =
+        preferenceStore.getInt(Preference.appStateKey("book_reader_${seriesId}_$chapterId"), 0)
+
+    internal fun seriesFollowsDefault(seriesId: Long) =
+        preferenceStore.getBoolean(Preference.appStateKey("series_reader_default_$seriesId"), false)
+
     // region General
 
     // SY -->

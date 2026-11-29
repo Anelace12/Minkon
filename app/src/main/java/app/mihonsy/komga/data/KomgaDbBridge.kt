@@ -208,8 +208,8 @@ object KomgaDbBridge {
             else -> return
         }
         val currentMode = manga.viewerFlags and ReadingMode.MASK.toLong()
-        if (currentMode == 0L) {
-            mangaRepository.update(MangaUpdate(id = manga.id, viewerFlags = mode.flagValue.toLong()))
+        if (currentMode == 0L && !Injekt.get<eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences>().seriesFollowsDefault(manga.id).get()) {
+            mangaRepository.update(MangaUpdate(id = manga.id, viewerFlags = manga.viewerFlags or mode.flagValue.toLong()))
         }
     }
 }

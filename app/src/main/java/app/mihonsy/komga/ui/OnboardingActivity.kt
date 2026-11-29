@@ -79,8 +79,9 @@ import uy.kohesive.injekt.api.get
 
 class OnboardingActivity : KomgaBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splash.removeAtFirstContentFrame()
         setContent {
             KomihoTheme {
                 val ui = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }

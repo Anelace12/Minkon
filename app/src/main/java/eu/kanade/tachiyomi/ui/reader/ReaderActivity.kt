@@ -71,7 +71,6 @@ import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.hippo.unifile.UniFile
 import eu.kanade.domain.base.BasePreferences
-import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.presentation.reader.ChapterListDialog
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
@@ -368,9 +367,11 @@ class ReaderActivity : BaseActivity() {
                 // 在列页时就把页面置 Ready，而判定只读图片头，所以能在这里（viewer 尚未拿到任何页、
                 // 还没解码）完成 —— 否则会「先按页漫把首页解码出来、再切条漫重建」，白解码一遍。
                 // 内部只探已 Ready 的页且有预算上限，在线源会立即返回（不等待），不会拖首屏。
-                if (viewModel.preResolveAutoWebtoon(chapters.currChapter)) {
+                val autoChanged = viewModel.preResolveAutoWebtoon(chapters.currChapter)
+                if (autoChanged || installedViewerMode != viewModel.getMangaReadingMode()) {
                     updateViewer()
                 }
+                setOrientation(viewModel.getMangaOrientation())
                 setChapters(chapters)
             }
             .launchIn(lifecycleScope)
@@ -470,8 +471,10 @@ class ReaderActivity : BaseActivity() {
         val settingsScreenModel = remember {
             ReaderSettingsScreenModel(
                 readerState = viewModel.state,
-                onChangeReadingMode = viewModel::setMangaReadingMode,
-                onChangeOrientation = viewModel::setMangaOrientationType,
+                modeAt = viewModel::modeAt,
+                orientationAt = viewModel::orientationAt,
+                setModeAt = viewModel::setModeAt,
+                setOrientationAt = viewModel::setOrientationAt,
             )
         }
 
@@ -1333,9 +1336,13 @@ class ReaderActivity : BaseActivity() {
     /**
      * Called from the presenter when a manga is ready. Used to instantiate the appropriate viewer.
      */
+    private var installedViewerMode: Int? = null
+
     private fun updateViewer() {
         val prevViewer = viewModel.state.value.viewer
-        val newViewer = ReadingMode.toViewer(viewModel.getMangaReadingMode(), this)
+        val mode = viewModel.getMangaReadingMode()
+        val newViewer = ReadingMode.toViewer(mode, this)
+        installedViewerMode = mode
 
         if (window.sharedElementEnterTransition is MaterialContainerTransform) {
             // Wait until transition is complete to avoid crash on API 26
@@ -1374,7 +1381,7 @@ class ReaderActivity : BaseActivity() {
         )
         if (
             readerPreferences.useAutoWebtoon.get() &&
-            (manga?.readingMode?.toInt() ?: ReadingMode.DEFAULT.flagValue) == ReadingMode.DEFAULT.flagValue &&
+            viewModel.getMangaReadingMode(resolveDefault = false) == ReadingMode.DEFAULT.flagValue &&
             defaultReaderType != null &&
             defaultReaderType == ReadingMode.WEBTOON.flagValue
         ) {

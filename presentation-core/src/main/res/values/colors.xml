@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="splash">#FFFFFF</color>
-    <color name="splash_ink">#000000</color>
 
     <color name="cover_placeholder">#1F888888</color>
 

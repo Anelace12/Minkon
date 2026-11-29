@@ -44,6 +44,9 @@ import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordHolder
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
+import eu.kanade.tachiyomi.ui.reader.setting.effectiveReaderFlag
+import eu.kanade.tachiyomi.ui.reader.setting.replaceReaderFlag
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
@@ -943,7 +946,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val manga = manga ?: return
         // Only when the manga has no explicit reading mode (still DEFAULT).
         // MihonSY: 非 DEFAULT 只剩用户手动记忆——手动选择优先，自动检测永不覆盖。
-        if (ReadingMode.fromPreference(manga.readingMode.toInt()) != ReadingMode.DEFAULT) return
+        if (effectiveReaderFlag(bookFlags(page.chapter)?.get() ?: 0, ReadingMode.MASK, manga.readingMode.toInt()) != 0) return
         // MihonSY: 只检测当前激活章节——预加载章的就绪页面不触发，
         // 避免读到上一章时被下一章的预载结果提前重建 viewer。
         if (page.chapter != getCurrentChapter()) return
@@ -1035,7 +1038,7 @@ class ReaderViewModel @JvmOverloads constructor(
         if (!readerPreferences.useAutoWebtoon.get()) return false
         val manga = manga ?: return false
         // 只对「没有显式模式」的书生效：手动选择的模式优先，自动检测永不覆盖。
-        if (ReadingMode.fromPreference(manga.readingMode.toInt()) != ReadingMode.DEFAULT) return false
+        if (effectiveReaderFlag(bookFlags(chapter)?.get() ?: 0, ReadingMode.MASK, manga.readingMode.toInt()) != 0) return false
         // 标签/来源推断、或全局默认就是条漫（Komga 的 readingDirection、tags 里的 webtoon/long strip）
         // ⇒ 无需再探，也不该被复核撤销。
         if (isWebtoonByTagOrDefault(manga)) return false
@@ -1541,13 +1544,70 @@ class ReaderViewModel @JvmOverloads constructor(
     }
     // SY <--
 
+    private fun bookFlags(
+        chapter: ReaderChapter? = state.value.currentChapter,
+        seriesId: Long? = manga?.id,
+    ): tachiyomi.core.common.preference.Preference<Int>? {
+        val id = chapter?.chapter?.id ?: return null
+        if (seriesId == null || chapter.chapter.manga_id != seriesId) return null
+        return readerPreferences.bookFlags(seriesId, id)
+    }
+
+    fun modeAt(scope: ReaderSettingScope): ReadingMode = ReadingMode.fromPreference(when (scope) {
+        ReaderSettingScope.BOOK -> (bookFlags()?.get() ?: 0) and ReadingMode.MASK
+        ReaderSettingScope.SERIES -> manga?.readingMode?.toInt()
+        ReaderSettingScope.GLOBAL -> readerPreferences.defaultReadingMode.get()
+    })
+
+    fun orientationAt(scope: ReaderSettingScope): ReaderOrientation = ReaderOrientation.fromPreference(when (scope) {
+        ReaderSettingScope.BOOK -> (bookFlags()?.get() ?: 0) and ReaderOrientation.MASK
+        ReaderSettingScope.SERIES -> manga?.readerOrientation?.toInt()
+        ReaderSettingScope.GLOBAL -> readerPreferences.defaultOrientationType.get()
+    })
+
+    private fun writeBookFlag(mask: Int, flag: Int) {
+        val pref = bookFlags() ?: return
+        val next = replaceReaderFlag(pref.get(), mask, flag)
+        if (next == 0) pref.delete() else pref.set(next)
+    }
+
+    fun setModeAt(scope: ReaderSettingScope, mode: ReadingMode) {
+        if (scope == ReaderSettingScope.SERIES) {
+            manga?.id?.let { readerPreferences.seriesFollowsDefault(it).set(mode == ReadingMode.DEFAULT) }
+            setMangaReadingMode(mode)
+            return
+        }
+        val old = getMangaReadingMode()
+        if (scope == ReaderSettingScope.BOOK) {
+            writeBookFlag(ReadingMode.MASK, mode.flagValue)
+        } else if (mode != ReadingMode.DEFAULT) readerPreferences.defaultReadingMode.set(mode.flagValue)
+        mutableState.update { it.copy(scopeRevision = it.scopeRevision + 1) }
+        if (old != getMangaReadingMode()) viewModelScope.launch { eventChannel.send(Event.RecreateViewer) }
+    }
+
+    fun setOrientationAt(scope: ReaderSettingScope, orientation: ReaderOrientation) {
+        if (scope == ReaderSettingScope.SERIES) {
+            setMangaOrientationType(orientation)
+            return
+        }
+        val old = getMangaOrientation()
+        if (scope == ReaderSettingScope.BOOK) {
+            writeBookFlag(ReaderOrientation.MASK, orientation.flagValue)
+        } else if (orientation != ReaderOrientation.DEFAULT) readerPreferences.defaultOrientationType.set(orientation.flagValue)
+        mutableState.update { it.copy(scopeRevision = it.scopeRevision + 1) }
+        val resolved = getMangaOrientation()
+        if (old != resolved) viewModelScope.launch { eventChannel.send(Event.SetOrientation(resolved)) }
+    }
+
     /**
      * Returns the viewer position used by this manga or the default one.
      */
     fun getMangaReadingMode(resolveDefault: Boolean = true): Int {
         val default = readerPreferences.defaultReadingMode.get()
         val manga = manga ?: return default
-        val readingMode = ReadingMode.fromPreference(manga.readingMode.toInt())
+        val readingMode = ReadingMode.fromPreference(effectiveReaderFlag(
+            bookFlags()?.get() ?: 0, ReadingMode.MASK, manga.readingMode.toInt(),
+        ))
         // SY -->
         return when {
             // Komiho:「这本书是条漫」的会话记忆 —— 本书任意一章探测命中后，其余章节直接按条漫解析。
@@ -1571,7 +1631,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     ?: default
             }
             resolveDefault && readingMode == ReadingMode.DEFAULT -> default
-            else -> manga.readingMode.toInt()
+            else -> readingMode.flagValue
         }
         // SY <--
     }
@@ -1610,10 +1670,12 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     fun getMangaOrientation(resolveDefault: Boolean = true): Int {
         val default = readerPreferences.defaultOrientationType.get()
-        val orientation = ReaderOrientation.fromPreference(manga?.readerOrientation?.toInt())
+        val orientation = ReaderOrientation.fromPreference(effectiveReaderFlag(
+            bookFlags()?.get() ?: 0, ReaderOrientation.MASK, manga?.readerOrientation?.toInt() ?: 0,
+        ))
         return when {
             resolveDefault && orientation == ReaderOrientation.DEFAULT -> default
-            else -> manga?.readerOrientation?.toInt() ?: default
+            else -> orientation.flagValue
         }
     }
 
@@ -2163,6 +2225,7 @@ class ReaderViewModel @JvmOverloads constructor(
     @Immutable
     data class State(
         val manga: Manga? = null,
+        val scopeRevision: Int = 0,
         val viewerChapters: ViewerChapters? = null,
         val currentPageBookmarked: Boolean = false,
         val isLoadingAdjacentChapter: Boolean = false,

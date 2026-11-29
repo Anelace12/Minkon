@@ -1,5 +1,7 @@
 package app.mihonsy.komga.data
 
+import android.app.UiModeManager
+import android.os.Build
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.serialization.json.Json
@@ -11,6 +13,7 @@ import kotlinx.serialization.json.Json
  */
 class KomgaPreferences(context: Context) {
 
+    private val application = context.applicationContext
     private val prefs: SharedPreferences =
         context.getSharedPreferences("komga_connection", Context.MODE_PRIVATE)
 
@@ -177,7 +180,29 @@ class KomgaPreferences(context: Context) {
     // 明暗模式："SYSTEM"（跟随系统，默认）/ "LIGHT" / "DARK"。
     var themeMode: String
         get() = prefs.getString(KEY_THEME_MODE, "SYSTEM").orEmpty()
-        set(v) = prefs.edit().putString(KEY_THEME_MODE, v).apply()
+        set(v) {
+            prefs.edit().putString(KEY_THEME_MODE, v).apply()
+            syncStartupUiMode()
+        }
+
+    /** SystemUI creates the starting window before reading our preferences. Android 12+ can
+     * persist the local night qualifier chosen here. AUTO releases the per-app day/night override. */
+    fun syncStartupUiMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val requested = when (themeMode) {
+            "LIGHT" -> UiModeManager.MODE_NIGHT_NO
+            "DARK" -> UiModeManager.MODE_NIGHT_YES
+            else -> UiModeManager.MODE_NIGHT_AUTO
+        }
+        if (lastPlatformNightMode == requested) return
+        val manager = application.getSystemService(UiModeManager::class.java) ?: return
+        try {
+            manager.setApplicationNightMode(requested)
+            lastPlatformNightMode = requested
+        } catch (e: RuntimeException) {
+            android.util.Log.w("MinkonStartup", "Application night mode unavailable", e)
+        }
+    }
 
     // 皮肤：AppTheme 枚举名（"DEFAULT"/"MONET"/"CATPPUCCIN"/...），默认 DEFAULT。
     var appTheme: String
@@ -367,6 +392,8 @@ class KomgaPreferences(context: Context) {
         set(v) = prefs.edit().putBoolean(KEY_SHOW_TITLES, v).apply()
 
     companion object {
+        @Volatile private var lastPlatformNightMode: Int? = null
+
         /**
          * 设备本地「外观与语言」偏好键——主题 / 明暗模式 / AMOLED / 应用语言 / 导航栏位置。
          *

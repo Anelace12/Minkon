@@ -178,4 +178,12 @@
     <string name="tap_scroll_page">点按按页滚动</string>
     <string name="tracking_status">追踪状态</string>
     <string name="aes_256">AES 256</string>
+    <string name="reader_scope_heading">应用阅读设置到</string>
+    <string name="reader_scope_book">本册</string>
+    <string name="reader_scope_series">本系列</string>
+    <string name="reader_scope_global">全局默认</string>
+    <string name="reader_scope_global_summary">对所有作品生效；本册或本系列的设置可以覆盖全局默认。</string>
+    <string name="reader_scope_global_settings">全局阅读器选项</string>
+    <string name="reader_scope_follow_series">跟随本系列</string>
+    <string name="reader_scope_follow_global">跟随全局</string>
 </resources>
