@@ -435,6 +435,8 @@
     <string name="loading_opening">Opening</string>
     <string name="loading_caching">Now Loading…</string>
     <string name="unknown_series">Unknown series</string>
+    <string name="unknown_file">Unknown file</string>
+    <string name="downloaded_book_number">Book %1$d</string>
     <string name="delete_series_title">Delete whole series?</string>
     <string name="delete_series_msg">This deletes all %2$d downloaded items of \"%1$s\" and cannot be undone.</string>
     <string name="downloads_empty">Nothing downloaded yet</string>

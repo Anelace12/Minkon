@@ -186,4 +186,7 @@
     <string name="reader_scope_global_settings">全局阅读器选项</string>
     <string name="reader_scope_follow_series">跟随本系列</string>
     <string name="reader_scope_follow_global">跟随全局</string>
+    <string name="reader_title_source">阅读器标题栏</string>
+    <string name="reader_title_metadata">元数据名称</string>
+    <string name="reader_title_filename">文件名</string>
 </resources>

@@ -1,5 +1,6 @@
 package app.mihonsy.komga.data
 
+import app.mihonsy.komga.ui.KomgaTitles
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.BookMetadataDto
 import app.mihonsy.komga.data.model.MediaDto
@@ -29,6 +30,8 @@ internal object KomgaNameCache {
     fun book(memo: JsonObject, book: BookDto, catalogAvailable: Boolean = true): JsonObject {
         if (!catalogAvailable) return memo
         val compact = buildJsonObject {
+            // Keep the actual archive basename (including its extension), never its path, query or credentials.
+            (fileLeaf(book.url, encodedPath = true) ?: storedLabel(memo.field("fileName")))?.let { put("fileName", it) }
             book.metadata.title?.trim()?.takeIf(String::isNotEmpty)?.let { put("title", it) }
             book.seriesTitle?.trim()?.takeIf(String::isNotEmpty)?.let { put("seriesTitle", it) }
             book.metadata.number?.trim()?.takeIf(String::isNotEmpty)?.let { put("number", it) }
@@ -36,6 +39,64 @@ internal object KomgaNameCache {
             book.media.pagesCount.takeIf { it > 0 }?.let { put("pages", it) }
         }
         return JsonObject(memo + (KEY to compact))
+    }
+
+    data class ReaderTitles(val series: String?, val book: String?)
+
+    /** Visible reader labels only. The book's internal komga:// URL is an id and is never a filename. */
+    fun readerTitles(
+        seriesName: String?,
+        bookName: String?,
+        seriesMemo: JsonObject?,
+        bookMemo: JsonObject?,
+        useMetadata: Boolean,
+    ): ReaderTitles {
+        val folder = fileLeaf(seriesMemo?.field("url"), encodedPath = true) ?: storedLabel(seriesName)
+        val file = storedLabel(bookMemo?.field("fileName")) ?: storedLabel(bookName)
+        val catalogSeries = storedLabel(seriesMemo?.field("title")) ?: storedLabel(bookMemo?.field("seriesTitle"))
+        val catalogBook = storedLabel(bookMemo?.field("title"))
+        return if (useMetadata) ReaderTitles(catalogSeries ?: folder, catalogBook ?: file)
+        else ReaderTitles(folder ?: catalogSeries, file ?: catalogBook)
+    }
+
+    /** For filesystem sources, keep opaque provider ids private and use the persisted display name instead. */
+    fun localReaderFile(location: String?, fallback: String?): String? {
+        val path = location?.trim().orEmpty()
+        val name = when {
+            path.startsWith("webdav:") -> {
+                val url = if (path.startsWith("webdav://")) path.removePrefix("webdav://").substringAfter('/', "")
+                    else path.removePrefix("webdav:")
+                fileLeaf(url)
+            }
+            path.startsWith("smb://") -> rawLeaf(path.removePrefix("smb://").substringAfter('/', ""))
+            path.startsWith("115://") -> {
+                val parts = path.removePrefix("115://").split('/', limit = 4)
+                if (parts.size == 4) KomgaTitles.lastPathSegment(parts[3]) else null
+            }
+            else -> fileLeaf(path)
+        }
+        return name ?: storedLabel(fallback)
+    }
+
+    private fun rawLeaf(text: String) =
+        text.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').trim().takeIf(String::isNotEmpty)
+
+    private fun storedLabel(text: String?): String? {
+        val label = text?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        return if (label.startsWith('/') || label.startsWith('\\') || label.contains("://") ||
+            label.startsWith("file:", true) || label.getOrNull(1) == ':' && (label.getOrNull(2) == '\\' || label.getOrNull(2) == '/')
+        ) fileLeaf(label) else label
+    }
+
+    private fun fileLeaf(location: String?, encodedPath: Boolean = false): String? {
+        val path = location?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        if (path.startsWith("file:", true) || path.startsWith("http://", true) || path.startsWith("https://", true)) {
+            val tail = path.substringAfter(':').substringBefore('?').substringBefore('#')
+            val filePath = if (tail.startsWith("//")) tail.drop(2).substringAfter('/', "") else tail
+            return KomgaTitles.lastPathSegment(filePath)
+        }
+        if ("://" in path) return null
+        return if (encodedPath) KomgaTitles.lastPathSegment(path) else rawLeaf(path)
     }
 
     fun hasCatalog(row: LocalHistoryItem) = KEY in row.chapterMemo && KEY in row.mangaMemo
@@ -46,7 +107,7 @@ internal object KomgaNameCache {
     )
 
     fun localBook(row: LocalHistoryItem) = BookDto(
-        id = row.chapterUrl.substringAfterLast('/'), name = row.chapterName,
+        id = row.chapterUrl.substringAfterLast('/'), name = row.chapterName, url = row.chapterMemo.field("fileName"),
         number = row.chapterMemo.field("ordinal")?.toIntOrNull(),
         seriesTitle = localSeries(row).let { it.metadata.title ?: it.name },
         metadata = BookMetadataDto(title = row.chapterMemo.field("title"), number = row.chapterMemo.field("number")),

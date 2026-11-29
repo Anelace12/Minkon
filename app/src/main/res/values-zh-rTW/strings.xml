@@ -418,6 +418,8 @@
     <string name="loading_opening">正在打開</string>
     <string name="loading_caching">正在緩存…</string>
     <string name="unknown_series">未知系列</string>
+    <string name="unknown_file">未知檔案</string>
+    <string name="downloaded_book_number">第 %1$d 冊</string>
     <string name="delete_series_title">刪除整個系列？</string>
     <string name="delete_series_msg">將刪除「%1$s」全部 %2$d 本已下載內容，且無法復原。</string>
     <string name="downloads_empty">還沒有下載的書</string>

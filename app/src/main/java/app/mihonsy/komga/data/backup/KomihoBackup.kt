@@ -437,6 +437,9 @@ object KomihoBackup {
 
         return BackupPayload(
             credentialsOmitted = !includeCredentials,
+            readerTitleUseMetadata = if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
+                prefStore.getBoolean(ReaderPreferences.READER_TITLE_USE_METADATA, true).get()
+            } else null,
             hudProfiles = if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
                 val all = prefStore.getAll()
                 ReaderPreferences.hudProfileKeys.mapNotNull { k -> (all[k] as? String)?.let { k to it } }.toMap()
@@ -630,6 +633,7 @@ object KomihoBackup {
         val komgaPrefs = payload.komgaPrefs.filter { includesInKomgaPrefs(it.k, prefStore) }
         restoreRawPrefs(context, "komga_connection", restoreKomgaConnections(context, komgaPrefs, fileEncrypted, payload.credentialsOmitted))
         if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
+            payload.readerTitleUseMetadata?.let { prefStore.getBoolean(ReaderPreferences.READER_TITLE_USE_METADATA, true).set(it) }
             for (key in ReaderPreferences.hudProfileKeys) {
                 payload.hudProfiles[key]?.let { prefStore.getString(key, "").set(it) }
             }
@@ -1042,6 +1046,7 @@ object KomihoBackup {
     data class BackupPayload(
         val credentialsOmitted: Boolean = false,
         val hudProfiles: Map<String, String> = emptyMap(),
+        val readerTitleUseMetadata: Boolean? = null,
         val komgaPrefs: List<PrefEntry> = emptyList(),
         val smbConnections: List<SmbConn> = emptyList(),
         val webDavConnections: List<WebDavConn> = emptyList(),

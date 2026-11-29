@@ -208,6 +208,7 @@ private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Mo
 fun BookShelfCard(
     client: KomgaApiClient,
     book: BookDto,
+    seriesContext: String? = null,
     modifier: Modifier = Modifier,
     titleInside: Boolean = false,
     selected: Boolean = false,
@@ -282,7 +283,7 @@ fun BookShelfCard(
                             .padding(horizontal = 6.dp, vertical = 5.dp),
                     ) {
                         Text(
-                            text = book.titledWithNumber(),
+                            text = book.titledWithNumber(seriesContext ?: book.seriesTitle),
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 2,
@@ -302,7 +303,7 @@ fun BookShelfCard(
             }
             if (!titleInside) {
                 Text(
-                    text = book.titledWithNumber(),
+                    text = book.titledWithNumber(seriesContext ?: book.seriesTitle),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

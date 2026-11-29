@@ -1,6 +1,7 @@
 package app.mihonsy.komga.source
 
 import android.content.Context
+import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
@@ -99,7 +100,7 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
             // 整串当成一个标签）。
             genre = series.metadata.combinedTags().joinToString(", "),
             initialized = true,
-        )
+        ).also { it.memo = KomgaNameCache.series(manga.memo, series.metadata, series.url) }
     }
 
     override fun fetchChapterList(manga: SManga): Observable<List<SChapter>> = Observable.fromCallable {
@@ -111,7 +112,7 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
                 name = book.name,
                 url = client.bookUrl(book.id),
                 chapter_number = (book.number ?: i + 1).toFloat(),
-            )
+            ).also { it.memo = KomgaNameCache.book(it.memo, book) }
         }
     }
 

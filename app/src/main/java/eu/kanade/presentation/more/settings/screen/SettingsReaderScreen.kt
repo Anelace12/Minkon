@@ -51,6 +51,14 @@ object SettingsReaderScreen : SearchableSettings {
                 content = { UpscaleBenchmarkEntry(readerPref) },
             ),
             Preference.PreferenceItem.ListPreference(
+                preference = readerPref.readerTitleUseMetadata,
+                title = stringResource(SYMR.strings.reader_title_source),
+                entries = mapOf(
+                    true to stringResource(SYMR.strings.reader_title_metadata),
+                    false to stringResource(SYMR.strings.reader_title_filename),
+                ),
+            ),
+            Preference.PreferenceItem.ListPreference(
                 preference = readerPref.defaultReadingMode,
                 entries = ReadingMode.entries.drop(1)
                     .associate { it.flagValue to stringResource(it.stringRes) },

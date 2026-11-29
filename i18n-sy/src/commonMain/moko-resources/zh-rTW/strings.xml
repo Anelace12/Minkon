@@ -170,4 +170,7 @@
     <string name="reader_scope_global_settings">全域閱讀器選項</string>
     <string name="reader_scope_follow_series">跟隨本系列</string>
     <string name="reader_scope_follow_global">跟隨全域</string>
+    <string name="reader_title_source">閱讀器標題列</string>
+    <string name="reader_title_metadata">中繼資料名稱</string>
+    <string name="reader_title_filename">檔案名稱</string>
 </resources>

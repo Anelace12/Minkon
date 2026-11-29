@@ -135,6 +135,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
+import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.backup.KomihoSync
@@ -478,11 +479,32 @@ class ReaderActivity : BaseActivity() {
             )
         }
 
+        val useMetadata by readerPreferences.readerTitleUseMetadata.collectAsState()
+        val manga = state.manga
+        val chapter = state.currentChapter?.chapter
+        val names = remember(manga, chapter?.id, chapter?.name, chapter?.url, chapter?.memo, useMetadata) {
+            when (manga?.source) {
+                KomgaSource.ID -> KomgaNameCache.readerTitles(
+                    manga.ogTitle, chapter?.name, manga.memo, chapter?.memo, useMetadata,
+                )
+                tachiyomi.source.local.LocalSource.ID -> if (useMetadata) {
+                    KomgaNameCache.ReaderTitles(manga.title, chapter?.name)
+                } else {
+                    KomgaNameCache.ReaderTitles(
+                        KomgaNameCache.localReaderFile(manga.url, manga.ogTitle),
+                        KomgaNameCache.localReaderFile(chapter?.url, chapter?.name),
+                    )
+                }
+                else -> KomgaNameCache.ReaderTitles(manga?.title, chapter?.name)
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             ReaderHud(
                 layout = hudLayout,
-                series = state.manga?.title.orEmpty(),
-                book = state.currentChapter?.chapter?.name.orEmpty(),
+                series = names.series.orEmpty(),
+                book = if (manga?.source == KomgaSource.ID && hudLayout.items.any { it.visible && it.field == eu.kanade.tachiyomi.ui.reader.setting.HudField.SERIES }) {
+                    app.mihonsy.komga.ui.bookLabelInSeries(names.book.orEmpty(), names.series, useMetadata)
+                } else names.book.orEmpty(),
                 page = state.currentPage,
                 total = state.totalPages,
                 fullscreen = fullscreen,
@@ -499,7 +521,7 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(state = state, onEditHud = { hudEditorOpen = true })
+            AppBars(state = state, names = names, onEditHud = { hudEditorOpen = true })
         }
 
         if (hudEditorOpen) {
@@ -958,7 +980,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     @Composable
-    fun AppBars(state: ReaderViewModel.State, onEditHud: () -> Unit) {
+    private fun AppBars(state: ReaderViewModel.State, names: KomgaNameCache.ReaderTitles, onEditHud: () -> Unit) {
         if (!ifSourcesLoaded()) {
             return
         }
@@ -1057,8 +1079,8 @@ class ReaderActivity : BaseActivity() {
         ReaderAppBars(
             visible = state.menuVisible,
 
-            mangaTitle = state.manga?.title,
-            chapterTitle = state.currentChapter?.chapter?.name,
+            mangaTitle = names.series,
+            chapterTitle = names.book,
             navigateUp = onBackPressedDispatcher::onBackPressed,
             onClickTopAppBar = ::openMangaScreen,
             bookmarked = state.currentPageBookmarked,

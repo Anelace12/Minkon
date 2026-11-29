@@ -240,6 +240,7 @@ import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.cloud115.Cloud115CoverCache
 import app.mihonsy.komga.data.cloud115.Cloud115Entry
 import app.mihonsy.komga.data.download.KomgaDownloadStore
+import app.mihonsy.komga.data.download.KomgaDownloadEntry
 import mihon.core.common.archive.RemoteFallbackGate
 // SY --> Komiho Phase7: SMB 来源接入。
 import app.mihonsy.komga.data.smb.SmbBrowse
@@ -2172,7 +2173,7 @@ private fun HomeBookCard(client: KomgaApiClient, b: BookDto, modifier: Modifier 
                             )
                         }
                         Text(
-                            text = KomgaTitles.book(b),
+                            text = bookLabelInSeries(b),
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
@@ -2185,7 +2186,7 @@ private fun HomeBookCard(client: KomgaApiClient, b: BookDto, modifier: Modifier 
         if (!compact) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = KomgaTitles.book(b),
+                text = bookLabelInSeries(b),
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2227,7 +2228,7 @@ private fun HomeBookListItem(client: KomgaApiClient, b: BookDto, onClick: () -> 
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = KomgaTitles.book(b),
+                text = bookLabelInSeries(b),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2326,7 +2327,7 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
                             )
                         }
                         Text(
-                            text = KomgaTitles.book(b),
+                            text = bookLabelInSeries(b),
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
@@ -2353,7 +2354,7 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
         }
         if (!compact) {
             Text(
-                text = KomgaTitles.book(b),
+                text = bookLabelInSeries(b),
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2404,7 +2405,7 @@ private fun HomeContinueReadingListItem(client: KomgaApiClient, b: BookDto, onCl
                 )
             }
             Text(
-                text = KomgaTitles.book(b),
+                text = bookLabelInSeries(b),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -11438,7 +11439,9 @@ private fun HistoryTabLocal(
             }
             // SY <--
             // 标题取「卷名」（章节名 / chapterUrl 末段），而非系列名；副标题展示系列名。
-            val volumeTitle = rep.chapterName.ifBlank { rep.chapterUrl.trimEnd('/').substringAfterLast('/') }
+            val volumeTitle = rep.chapterName.trim().takeIf(String::isNotEmpty)
+                ?: KomgaNameCache.localReaderFile(rep.chapterUrl, null)
+                ?: composeStringResource(R.string.unknown_file)
             val subtitle = rep.mangaTitle
 
             LocalFileRow(
@@ -11687,9 +11690,9 @@ private fun BookmarksTabLocal(
                     // 标题取文件名（章节名 / chapterUrl 末段），副标题展示系列名 + 书签数，
                     // 与历史 tab 同口径。本地文件来源的 chapterNumber 是 ChapterNumbering
                     // 按文件名猜出来的，显示「第 X 话」对用户没有意义。
-                    val volumeTitle = first.chapterName.ifBlank {
-                        first.chapterUrl.trimEnd('/').substringAfterLast('/')
-                    }
+                    val volumeTitle = first.chapterName.trim().takeIf(String::isNotEmpty)
+                        ?: KomgaNameCache.localReaderFile(first.chapterUrl, null)
+                        ?: composeStringResource(R.string.unknown_file)
                     val isExpanded = expanded.contains(chapterId)
                     val firstPage = bms.minOf { it.page }
 
@@ -11838,12 +11841,29 @@ private data class DownloadedChapter(
 )
 
 private data class DownloadedSeries(
+    val identityKey: String,
     val seriesId: String,
     val seriesName: String,
     val coverPath: String = "",
     val totalBooks: Int = 0,
     val chapters: List<DownloadedChapter>,
 )
+
+private fun downloadedSeriesIdentity(store: KomgaDownloadStore, bookId: String, entry: KomgaDownloadEntry): String {
+    entry.seriesId.takeIf(String::isNotBlank)?.let { return "series:$it" }
+    val path = entry.path
+    val localPath = runCatching {
+        if (path.startsWith("content://") || path.startsWith("file://")) store.fileFor(path)?.filePath else path
+    }.getOrNull()?.takeIf(String::isNotBlank)
+    if (localPath != null) return "folder:${File(localPath).parentFile?.absolutePath ?: localPath}"
+    if (path.startsWith("content://")) {
+        val uri = runCatching { android.net.Uri.parse(path) }.getOrNull()
+        val documentId = uri?.lastPathSegment?.let(android.net.Uri::decode)
+        val parentDocumentId = documentId?.substringBeforeLast('/', "")?.takeIf(String::isNotBlank)
+        if (uri?.authority != null && parentDocumentId != null) return "document:${uri.authority}:$parentDocumentId"
+    }
+    return "book:$bookId"
+}
 
 @Composable
 private fun DownloadsTab(
@@ -11852,66 +11872,87 @@ private fun DownloadsTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var seriesList by remember { mutableStateOf<List<DownloadedSeries>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    // 默认全部展开（已下载的书一般不多）。
-    var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var pendingDeleteSeries by remember { mutableStateOf<DownloadedSeries?>(null) }
-
+    val store = remember(client.readerScope) { KomgaDownloadStore(context, client.readerScope) }
+    var seriesList by remember(store) { mutableStateOf<List<DownloadedSeries>>(emptyList()) }
+    var loading by remember(store) { mutableStateOf(true) }
+    var loadError by remember(store) { mutableStateOf(false) }
+    var reload by remember(store) { mutableIntStateOf(0) }
+    var expanded by remember(store) { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteSeries by remember(store) { mutableStateOf<DownloadedSeries?>(null) }
     val unknownSeries = composeStringResource(R.string.unknown_series)
-    fun load() {
-        loading = true
-        scope.launch {
-            val store = KomgaDownloadStore(context)
-            // 纯本地聚合：entry 已带 seriesId/seriesName/bookName/number，离线不依赖 DB 反查。
-            val grouped = store.allDownloaded().filter { (bookId, _) -> store.isDownloaded(bookId) }
-                .toList().groupBy { (_, entry) -> entry.seriesId.takeIf { id -> id.isNotBlank() } ?: entry.seriesName }
-            val result = grouped.mapNotNull { (_, entries) ->
-                val first = entries.first().second
-                val seriesId = first.seriesId
-                val seriesName = first.seriesName.ifBlank { unknownSeries }
-                // 单本下载可能没 series meta（旧数据），用章节数兜底；新下载单本也会存封面。
-                val meta = seriesId.takeIf { it.isNotBlank() }?.let { store.getSeriesMeta(it) }
-                // 封面来源：系列 meta 优先；单本下载没写 meta 但已存 _covers/<seriesId>.jpg，兜底读之。
-                val coverPath = meta?.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
-                    ?: seriesId.takeIf { it.isNotBlank() }?.let {
-                        val f = store.coverFile(it)
-                        if (f.exists()) f.absolutePath else ""
-                    } ?: ""
-                val chapters = entries.map { (bid, e) ->
-                    DownloadedChapter(
-                        bookId = bid,
-                        bookName = e.bookName.ifBlank { seriesName },
-                        sourceOrder = e.number.toLong(),
+    val unknownFile = composeStringResource(R.string.unknown_file)
+    val metadata = KomgaTitles.current()
+    val owner = LocalLifecycleOwner.current
+    fun load() { reload++ }
+    LaunchedEffect(store, reload, metadata, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+            seriesList = withContext(Dispatchers.IO) {
+                val mangaRepo = Injekt.get<MangaRepository>()
+                val chapterRepo = Injekt.get<ChapterRepository>()
+                // 纯本地聚合：entry 已带 seriesId/seriesName/bookName/number，离线不依赖 DB 反查。
+                val grouped = store.allDownloaded().filter { (bookId, _) -> store.isDownloaded(bookId) }
+                    .toList().groupBy { (bookId, entry) -> downloadedSeriesIdentity(store, bookId, entry) }
+                grouped.map { (identityKey, entries) ->
+                    val first = entries.first().second
+                    val seriesId = first.seriesId
+                    val manga = seriesId.takeIf(String::isNotBlank)?.let {
+                        mangaRepo.getMangaByUrlAndSourceId(client.seriesUrl(it), KomgaSource.ID)
+                    }
+                    val directory = manga?.let { chapterRepo.getChapterByMangaId(it.id).associateBy { ch -> ch.url.substringAfterLast('/') } }.orEmpty()
+                    val sample = directory[entries.first().first]
+                    // 单本下载可能没 series meta（旧数据），用章节数兜底；新下载单本也会存封面。
+                    val meta = seriesId.takeIf { it.isNotBlank() }?.let { store.getSeriesMeta(it) }
+                    val seriesName = KomgaNameCache.readerTitles(
+                        manga?.ogTitle ?: first.seriesName, null, manga?.memo, sample?.memo, metadata,
+                    ).series.orEmpty().ifBlank { first.seriesName.ifBlank { meta?.seriesName?.trim().orEmpty().ifBlank { unknownSeries } } }
+                    // 封面来源：系列 meta 优先；单本下载没写 meta 但已存 _covers/<seriesId>.jpg，兜底读之。
+                    val coverPath = meta?.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
+                        ?: seriesId.takeIf { it.isNotBlank() }?.let {
+                            val f = store.coverFile(it)
+                            if (f.exists()) f.absolutePath else ""
+                        } ?: ""
+                    val chapters = entries.map { (bid, e) ->
+                        val chapter = directory[bid]
+                        val savedFileName = store.getPath(bid)?.let { path ->
+                            runCatching { store.fileFor(path)?.name?.trim()?.takeIf(String::isNotEmpty) }.getOrNull()
+                                ?: KomgaNameCache.localReaderFile(path, null)
+                        }
+                        val fallbackBookName = e.bookName.trim().takeIf(String::isNotEmpty)
+                            ?: savedFileName
+                            ?: if (e.number > 0) context.getString(R.string.downloaded_book_number, e.number)
+                            else unknownFile
+                        val title = KomgaNameCache.readerTitles(
+                            seriesName, chapter?.name?.takeIf(String::isNotBlank) ?: fallbackBookName, manga?.memo, chapter?.memo, metadata,
+                        ).book.orEmpty().ifBlank { fallbackBookName }
+                        DownloadedChapter(
+                            bookId = bid,
+                            bookName = bookLabelInSeries(title, seriesName, metadata),
+                            sourceOrder = e.number.toLong(),
+                        )
+                    }.sortedWith(
+                        compareBy<DownloadedChapter> { it.sourceOrder.takeIf { number -> number > 0 } ?: Long.MAX_VALUE }
+                            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.bookName }
+                            .thenBy { it.bookId },
                     )
-                }.sortedBy { it.sourceOrder }
-                DownloadedSeries(
-                    seriesId = seriesId,
-                    seriesName = seriesName,
-                    coverPath = coverPath,
-                    totalBooks = meta?.totalBooks ?: chapters.size,
-                    chapters = chapters,
-                )
-            }.sortedBy { it.seriesName }
-            seriesList = result
-            loading = false
-        }
-    }
-
-    LaunchedEffect(Unit) { load() }
-
-    // 从阅读器返回（可能删了下载）或重进 tab 时刷新。
-    val lifecycleContext = LocalContext.current
-    DisposableEffect(lifecycleContext) {
-        val owner = lifecycleContext as? LifecycleOwner
-        if (owner == null) {
-            onDispose { }
-        } else {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) load()
+                    DownloadedSeries(
+                        identityKey = identityKey,
+                        seriesId = seriesId,
+                        seriesName = seriesName,
+                        coverPath = coverPath,
+                        totalBooks = meta?.totalBooks ?: chapters.size,
+                        chapters = chapters,
+                    )
+                }.sortedBy { it.seriesName }
             }
-            owner.lifecycle.addObserver(observer)
-            onDispose { owner.lifecycle.removeObserver(observer) }
+            loadError = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                loadError = true
+            } finally {
+                loading = false
+            }
         }
     }
 
@@ -11925,8 +11966,8 @@ private fun DownloadsTab(
                 TextButton(onClick = {
                     val sId = s.seriesId
                     scope.launch {
-                        if (sId.isNotBlank()) KomgaDownloadStore(context).deleteSeries(sId)
-                        else s.chapters.forEach { KomgaDownloadStore(context).deleteWithFile(it.bookId) }
+                        if (sId.isNotBlank()) withContext(Dispatchers.IO) { store.deleteSeries(sId) }
+                        else withContext(Dispatchers.IO) { s.chapters.forEach { store.deleteWithFile(it.bookId) } }
                         pendingDeleteSeries = null
                         load()
                     }
@@ -11939,6 +11980,9 @@ private fun DownloadsTab(
     when {
         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
+        }
+        loadError && seriesList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            TextButton(onClick = ::load) { Text(composeStringResource(R.string.retry)) }
         }
         seriesList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -11969,12 +12013,12 @@ private fun DownloadsTab(
             ) {
                 items(seriesList.size) { si ->
                     val series = seriesList[si]
-                    val isExp = expanded.contains(series.seriesId.takeIf { it.isNotBlank() } ?: series.seriesName)
+                    val isExp = expanded.contains(series.identityKey)
                     // 系列卡片头
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { expanded = if (isExp) expanded - (series.seriesId.takeIf { it.isNotBlank() } ?: series.seriesName) else expanded + (series.seriesId.takeIf { it.isNotBlank() } ?: series.seriesName) }
+                            .clickable { expanded = if (isExp) expanded - series.identityKey else expanded + series.identityKey }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -12036,7 +12080,7 @@ private fun DownloadsTab(
                                 IconButton(
                                     onClick = {
                                         scope.launch {
-                                            KomgaDownloadStore(context).deleteWithFile(ch.bookId)
+                                            withContext(Dispatchers.IO) { store.deleteWithFile(ch.bookId) }
                                             load()
                                         }
                                     },

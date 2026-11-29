@@ -18,7 +18,7 @@ For Komga, enter the HTTP or HTTPS server address, including its deployment subp
 ## Reading and storage
 
 - **Library and progress.** Browse Komga libraries, series and individual books, sync reading progress, and download books for offline reading. Recent, Home and Library reuse loaded data between visits and can show local catalogue snapshots at startup. Use the toolbar to refresh from the server.
-- **Reading scopes.** In the reader’s Reading mode tab, edit the current book, its series or the global default. Reading direction and orientation inherit separately.
+- **Reading scopes.** In the reader’s Reading mode tab, edit the current book, its series or the global default. Reading direction and orientation inherit separately. Choose metadata titles or file names for the Komga reader title bar in Reading settings or the reader’s General tab.
 - **E Ink.** The monochrome interface offers paged shelves, grayscale controls and adjustable contrast. Six positions across the header and footer can show the time, battery level, page count, progress, series or book title. Adjust size, order and padding, then overlay the status on the page or reserve room for it.
 - **iReader page turns.** On supported SmartOS devices, enable the native page-turn effect in Settings → Appearance. It has three speed settings and follows reading direction and screen rotation. Availability and panel behavior depend on the device and firmware.
 - **Upscaling benchmark.** Test the built-in sample in Settings → Reading, or the current view in the reader’s Image enhancement tab. Compare on-device Lanczos3 and Catmull–Rom timings at the same scale. Select Use to apply a result.

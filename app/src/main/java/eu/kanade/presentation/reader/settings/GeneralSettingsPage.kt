@@ -71,6 +71,17 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     }
 
     ReaderHudEditorButton(screenModel.preferences, einkMode)
+    val titlePref = screenModel.preferences.readerTitleUseMetadata
+    val showMetadata by titlePref.collectAsState()
+    SettingsChipRow(SYMR.strings.reader_title_source) {
+        for ((value, label) in listOf(true to SYMR.strings.reader_title_metadata, false to SYMR.strings.reader_title_filename)) {
+            FilterChip(
+                selected = showMetadata == value,
+                onClick = { titlePref.set(value) },
+                label = { Text(stringResource(label)) },
+            )
+        }
+    }
 
     val verticalNavigatorModes by screenModel.preferences.verticalNavigator.collectAsState()
 

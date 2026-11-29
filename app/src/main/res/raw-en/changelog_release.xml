@@ -10,6 +10,7 @@
         <changelogtext>Configure all six header and footer positions independently. Choose a Minkon folder in Storage for downloads, backups, local comics and saved pictures.</changelogtext>
         <changelogtext>Benchmark both CPU resamplers with the built-in sample or the current reading view.</changelogtext>
         <changelogtext>Set a reading direction and orientation for a single book, its series, or the global default.</changelogtext>
+        <changelogtext>Switch the reader title bar between metadata and file names. Book lists omit duplicate series and volume prefixes when shown separately.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.1.8" changeDate="November 29,2026">
         <changelogtext>Open Header and footer at the top of Reading settings. Select an item to place it, or open Band style to preview and adjust spacing.</changelogtext>

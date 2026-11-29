@@ -30,6 +30,8 @@ class ReaderPreferences(
     internal fun seriesFollowsDefault(seriesId: Long) =
         preferenceStore.getBoolean(Preference.appStateKey("series_reader_default_$seriesId"), false)
 
+    val readerTitleUseMetadata = preferenceStore.getBoolean(READER_TITLE_USE_METADATA, true)
+
     // region General
 
     // SY -->
@@ -752,6 +754,7 @@ class ReaderPreferences(
     }
 
     companion object {
+        internal const val READER_TITLE_USE_METADATA = "reader_title_use_metadata"
         private const val HUD_STANDARD = "reader_hud_standard_v1"
         private const val HUD_EINK = "reader_hud_eink_v1"
         private const val HUD_MONOCHROME = "reader_hud_monochrome_v1"

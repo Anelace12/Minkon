@@ -342,6 +342,7 @@ fun SeriesShelf(
 fun BookShelf(
     client: KomgaApiClient,
     books: List<BookDto>,
+    seriesContext: String? = null,
     mode: LibraryDisplayMode,
     columns: Int = 0,
     onBookClick: (String) -> Unit,
@@ -478,6 +479,7 @@ fun BookShelf(
                     BookShelfListRow(
                         client = client,
                         book = b,
+                        seriesContext = seriesContext,
                         selected = b.id in selectedIds,
                         onClick = { itemOnClick(b) },
                         onLongClick = {
@@ -514,6 +516,7 @@ fun BookShelf(
                     BookShelfCard(
                         client = client,
                         book = b,
+                        seriesContext = seriesContext,
                         // Compact grid overlays the title on the cover; comfortable
                         // grid keeps the title below the cover.
                         titleInside = mode == LibraryDisplayMode.CompactGrid,
@@ -720,9 +723,14 @@ val BookDto.displayNumber: String?
 
 /** Komiho: 书籍列表标题（有序号时前缀 "序号 · "）。列表行与网格卡片共用，保证两处序号口径一致。
  *  序号来源见 [displayNumber]；标题沿用 Komga 的 `metadata.title`，取不到回退文件名。 */
-fun BookDto.titledWithNumber(): String {
-    val title = KomgaTitles.book(this)
+fun BookDto.titledWithNumber(
+    seriesContext: String? = seriesTitle,
+    useMetadata: Boolean = KomgaTitles.current(),
+): String {
+    val title = bookLabelInSeries(this, seriesContext, useMetadata)
     val n = displayNumber ?: return title
+    val normalizedNumber = if ('.' in n) n.trimEnd('0').trimEnd('.') else n
+    if (useMetadata && KomgaTitles.containsVolume(title, normalizedNumber)) return title
     return "$n · $title"
 }
 
@@ -731,6 +739,7 @@ fun BookDto.titledWithNumber(): String {
 fun BookShelfListRow(
     client: KomgaApiClient,
     book: BookDto,
+    seriesContext: String? = null,
     selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
@@ -758,7 +767,7 @@ fun BookShelfListRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = book.titledWithNumber(),
+                    text = book.titledWithNumber(seriesContext ?: book.seriesTitle),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

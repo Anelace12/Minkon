@@ -144,14 +144,14 @@ object KomgaDbBridge {
         requireNotNull(chapterRepository.getChapterByUrlAndMangaId(url, mangaId))
     }
 
-    /** Legacy single-server history uses unscoped URLs. Update those exact rows without moving their progress. */
-    suspend fun refreshLegacyNames(mangaId: Long, chapterId: Long, series: SeriesDto, book: BookDto) {
-        mangaLock.withLock {
+    /** Update only cached naming fields from already-fetched DTOs; never re-fetch or alter progress. */
+    suspend fun refreshLegacyNames(mangaId: Long, chapterId: Long, series: SeriesDto?, book: BookDto?) {
+        if (series != null) mangaLock.withLock {
             val stored = mangaRepository.getMangaById(mangaId)
             val names = KomgaNameCache.series(stored.memo, series.metadata, series.url)
             if (names != stored.memo) mangaRepository.update(MangaUpdate(id = mangaId, memo = names))
         }
-        chapterLock.withLock {
+        if (book != null) chapterLock.withLock {
             val stored = chapterRepository.getChapterById(chapterId) ?: return
             val names = KomgaNameCache.book(stored.memo, book)
             if (names != stored.memo) chapterRepository.update(ChapterUpdate(id = chapterId, memo = names))

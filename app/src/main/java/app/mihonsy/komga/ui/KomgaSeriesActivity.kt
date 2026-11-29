@@ -345,6 +345,7 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                             BookShelf(
                                 client = client,
                                 books = books,
+                                seriesContext = KomgaTitles.series(s),
                                 mode = mode,
                                 columns = columns,
                                 listState = bookListState,
@@ -376,6 +377,7 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                         BookShelf(
                             client = client,
                             books = books,
+                            seriesContext = KomgaTitles.series(s),
                             mode = mode,
                             columns = columns,
                             listState = bookListState,

@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaDbBridge
+import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
@@ -67,6 +68,16 @@ object KomgaReaderLauncher {
             KomgaDbBridge.ensureBook(client, manga.id, book, catalogAvailable)
         } else {
             local
+        }
+        // A fast/offline open can reuse existing DB rows even when the calling screen already has better names.
+        val seriesNames = knownSeries?.takeIf {
+            !localSummary && it.id == book.seriesId && KomgaNameCache.series(manga.memo, it.metadata, it.url) != manga.memo
+        }
+        val bookNames = summary?.takeIf {
+            offline != null && !localSummary && it.id == bookId && KomgaNameCache.book(chapter.memo, it) != chapter.memo
+        }
+        if (seriesNames != null || bookNames != null) {
+            KomgaDbBridge.refreshLegacyNames(manga.id, chapter.id, seriesNames, bookNames)
         }
         val progress = if (offline == null && !localSummary) journal.observed(key, Position.from(book)) else journal.read(key)
         val conflict = progress.conflict

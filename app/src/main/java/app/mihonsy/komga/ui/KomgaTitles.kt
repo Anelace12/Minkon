@@ -4,9 +4,38 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 import java.net.URLDecoder
+import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
+
+/** A book label shown next to its already displayed series name. Never changes raw filename mode. */
+internal fun bookLabelInSeries(title: String, seriesName: String?, useMetadata: Boolean): String {
+    if (!useMetadata) return title
+    val series = seriesName?.trim()?.takeIf(String::isNotEmpty) ?: return title
+    if (!title.startsWith(series, ignoreCase = true) || title.length == series.length) return title
+    // Colons often introduce a true subtitle, so they are intentionally excluded.
+    val suffix = title.substring(series.length).trimStart { it.isWhitespace() || it in "·•-_–—" }
+    return if (volumeAtStart.matches(suffix)) suffix else title
+}
+
+/** BookDto adapter for Home/section/shelf renderers that present the series separately. */
+internal fun bookLabelInSeries(
+    book: BookDto,
+    seriesName: String? = book.seriesTitle,
+    useMetadata: Boolean = KomgaTitles.current(),
+): String {
+    val title = if (useMetadata) {
+        book.metadata.title?.trim()?.takeIf(String::isNotEmpty) ?: book.name.trim()
+    } else {
+        KomgaTitles.originalBookName(book)
+    }
+    return bookLabelInSeries(title, seriesName, useMetadata)
+}
+
+private val volumeAtStart = Regex(
+    """(?i)^(?:v(?:ol(?:ume)?)?\.?\s*\d+(?:\.\d+)?|第\s*\d+(?:\.\d+)?\s*[卷巻册冊集话話])(?:$|[^\p{L}\p{N}].*|[卷巻册冊集话話].*)""",
+)
 
 /**
  * Komiho (2026-11-04): 系列 / 书籍「显示标题」的统一取值口。
@@ -49,13 +78,16 @@ object KomgaTitles {
         return lastPathSegment(series.url) ?: series.name
     }
 
+    internal fun originalBookName(book: BookDto): String =
+        KomgaNameCache.localReaderFile(book.url, book.name).orEmpty()
+
     /** 书籍显示名：开=标题（回退文件名），关=原始文件名。 */
     fun book(book: BookDto): String {
         if (showTitles) {
             return book.metadata.title?.takeIf { it.isNotBlank() } ?: book.name
         }
         // 关掉标题时用原始文件名；若服务端给的是带路径的名字，只保留最后一段。
-        return lastPathSegment(book.name) ?: book.name
+        return originalBookName(book)
     }
 
     /** A progress card describes a book within a series. Prefer catalog identity over a raw filename. */
@@ -70,7 +102,7 @@ object KomgaTitles {
             book.metadata.title.clean()?.let { withoutScanLabels(it, seriesName, number, book.name) }
                 ?: if (seriesName.isNotEmpty() && number != null) "" else book.name.trim()
         } else {
-            lastPathSegment(book.name) ?: book.name.trim()
+            originalBookName(book)
         }
         val literalPrefix = bookName.startsWith(seriesName, ignoreCase = true)
         val prefix = bookName.take(seriesName.length)
@@ -142,7 +174,7 @@ object KomgaTitles {
         }
     }
 
-    private fun containsVolume(title: String, number: String): Boolean {
+    internal fun containsVolume(title: String, number: String): Boolean {
         if (title.equals(number, ignoreCase = true)) return true
         val normalized = if (number.matches(Regex("""\d+(?:\.\d+)?"""))) {
             val integer = number.substringBefore('.').trimStart('0').ifEmpty { "0" }
