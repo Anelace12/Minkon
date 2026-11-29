@@ -398,7 +398,7 @@ class KomgaMainActivity : KomgaBaseActivity() {
     private val tabSignal = MutableStateFlow<Int?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         splash.removeAtFirstContentFrame()
         val t = intent?.getStringExtra("filterType")
