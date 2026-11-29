@@ -3,9 +3,9 @@
 <p align="center">An Android comic reader for your Komga library, NAS and local files.</p>
 <p align="center"><a href="https://github.com/BallanceHZ/Minkon/releases/download/v0.2.0/Minkon-0.2.0.apk"><strong>Download reader 0.2.0</strong></a> · <a href="https://github.com/BallanceHZ/Minkon/releases/tag/v0.2.0">Release notes</a> · <a href="README.md">简体中文</a></p>
 
-## Why Minkon exists
+## About Minkon
 
-I keep my comics in Komga on a NAS and read them on an iReader Air 3 Pro. I wanted to glance at the battery while reading, return to the same row on the shelf, and change the reading direction for one unusual volume. **Minkon grew out of those small frustrations. It builds on Komiho, with most of the attention going to E Ink reading.**
+Minkon grew out of reading a personal Komga library on an iReader Air 3 Pro. It builds on Komiho with a focus on page layout, shelf navigation and page turns on E Ink screens.
 
 Komiho already provides native Komga libraries, progress sync, whole-book downloads, and local, SMB and WebDAV reading. The familiar Mihon-family controls for paged reading, spreads and webtoons are here too.
 
@@ -13,7 +13,7 @@ Komiho already provides native Komga libraries, progress sync, whole-book downlo
 
 ## Reading on E Ink
 
-**Make room for the page.** Tap the middle of the screen and open Header & footer. I can put the clock in the top left, the page count in the bottom center and the battery in the bottom right. Each of the six slots can hold several items, and one item can appear in both bands. Adjust type, color, order and padding, then reserve space for the bands or overlay them on the page.
+**Make room for the page.** Tap the middle of the screen and open Header & footer. For example, put the clock at the top left, the page count at the bottom center and the battery at the bottom right. Each of the six slots can hold several items, and one item can appear in both bands. Adjust type, color, order and padding, then reserve space for the bands or overlay them on the page.
 
 **Match the controls to the panel.** Monochrome mode offers shades of gray for reading filters, text and backgrounds, and hides the reading-direction popup by default. Color E Ink keeps color covers and pages. The shelf can turn a screen at a time, with an outline around the selected book. Even the little cat peeking over a book was designed to read clearly at launcher size.
 
