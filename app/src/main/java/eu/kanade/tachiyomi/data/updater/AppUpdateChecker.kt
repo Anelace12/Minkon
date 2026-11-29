@@ -36,4 +36,4 @@ class AppUpdateChecker {
     }
 }
 
-const val GITHUB_REPO = "BallanceHZ/Minkon"
+const val GITHUB_REPO = "Anelace12/Minkon"

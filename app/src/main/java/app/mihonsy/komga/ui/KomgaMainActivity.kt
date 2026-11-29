@@ -5564,7 +5564,7 @@ private fun hostOf(url: String): String {
     }.getOrDefault(url)
 }
 
-private const val MINKON_PROJECT_URL = "https://github.com/BallanceHZ/Minkon"
+private const val MINKON_PROJECT_URL = "https://github.com/Anelace12/Minkon"
 
 @Composable
 private fun KomgaAbout(

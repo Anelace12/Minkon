@@ -172,7 +172,7 @@
     <string name="about_up_to_date">已是最新版本</string>
     <string name="about_os_too_old">目前系統版本過低，無法接收更新</string>
     <string name="about_description">支援 Komga、本機、WebDAV、SMB 的漫畫閱讀器</string>
-    <string name="about_maintainer">專案維護 · BallanceHZ</string>
+    <string name="about_maintainer">專案維護 · Anelace12</string>
     <string name="about_upstream_credits">上游專案與開源授權</string>
     <string name="about_copyright_body">上游專案 Komiho © 2026 Ruzhe。Minkon 基於 Komiho 開發，閱讀器程式碼源自 MihonSY、TachiyomiSY 和 Mihon，書架體驗參考 Koharia。\n\n應用程式碼採用 Apache License 2.0。第三方元件保留各自的授權條款。</string>
 

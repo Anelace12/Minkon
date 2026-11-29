@@ -8,7 +8,7 @@ The project and its Apache-licensed components are accompanied by Apache-2.0.txt
 
 libmobi v0.12 by Bartek Fabiszewski and contributors is packaged as a shared library. See libmobi-LGPL-3.0.txt and GPL-3.0.txt.
 Corresponding library source and Android build files are in app/src/main/cpp/mobi/ and app/src/main/cpp/CMakeLists.txt in the Minkon release source.
-https://github.com/BallanceHZ/Minkon/releases
+https://github.com/Anelace12/Minkon/releases
 https://github.com/bfabiszewski/libmobi/tree/v0.12
 
 image-decoder is distributed under the Mozilla Public License 2.0. Its corresponding source at the version selected by this build is available here:
