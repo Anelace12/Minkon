@@ -81,7 +81,7 @@ internal object KomgaNameCache {
     private fun rawLeaf(text: String) =
         text.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').trim().takeIf(String::isNotEmpty)
 
-    private fun storedLabel(text: String?): String? {
+    fun storedLabel(text: String?): String? {
         val label = text?.trim()?.takeIf(String::isNotEmpty) ?: return null
         return if (label.startsWith('/') || label.startsWith('\\') || label.contains("://") ||
             label.startsWith("file:", true) || label.getOrNull(1) == ':' && (label.getOrNull(2) == '\\' || label.getOrNull(2) == '/')

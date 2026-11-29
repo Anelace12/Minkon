@@ -11439,7 +11439,7 @@ private fun HistoryTabLocal(
             }
             // SY <--
             // 标题取「卷名」（章节名 / chapterUrl 末段），而非系列名；副标题展示系列名。
-            val volumeTitle = rep.chapterName.trim().takeIf(String::isNotEmpty)
+            val volumeTitle = KomgaNameCache.storedLabel(rep.chapterName)
                 ?: KomgaNameCache.localReaderFile(rep.chapterUrl, null)
                 ?: composeStringResource(R.string.unknown_file)
             val subtitle = rep.mangaTitle
@@ -11690,7 +11690,7 @@ private fun BookmarksTabLocal(
                     // 标题取文件名（章节名 / chapterUrl 末段），副标题展示系列名 + 书签数，
                     // 与历史 tab 同口径。本地文件来源的 chapterNumber 是 ChapterNumbering
                     // 按文件名猜出来的，显示「第 X 话」对用户没有意义。
-                    val volumeTitle = first.chapterName.trim().takeIf(String::isNotEmpty)
+                    val volumeTitle = KomgaNameCache.storedLabel(first.chapterName)
                         ?: KomgaNameCache.localReaderFile(first.chapterUrl, null)
                         ?: composeStringResource(R.string.unknown_file)
                     val isExpanded = expanded.contains(chapterId)
@@ -11858,7 +11858,7 @@ private fun downloadedSeriesIdentity(store: KomgaDownloadStore, bookId: String, 
     if (localPath != null) return "folder:${File(localPath).parentFile?.absolutePath ?: localPath}"
     if (path.startsWith("content://")) {
         val uri = runCatching { android.net.Uri.parse(path) }.getOrNull()
-        val documentId = uri?.lastPathSegment?.let(android.net.Uri::decode)
+        val documentId = uri?.let { runCatching { DocumentsContract.getDocumentId(it) }.getOrNull() }
         val parentDocumentId = documentId?.substringBeforeLast('/', "")?.takeIf(String::isNotBlank)
         if (uri?.authority != null && parentDocumentId != null) return "document:${uri.authority}:$parentDocumentId"
     }
@@ -11887,65 +11887,60 @@ private fun DownloadsTab(
     LaunchedEffect(store, reload, metadata, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
-            seriesList = withContext(Dispatchers.IO) {
-                val mangaRepo = Injekt.get<MangaRepository>()
-                val chapterRepo = Injekt.get<ChapterRepository>()
-                // 纯本地聚合：entry 已带 seriesId/seriesName/bookName/number，离线不依赖 DB 反查。
-                val grouped = store.allDownloaded().filter { (bookId, _) -> store.isDownloaded(bookId) }
-                    .toList().groupBy { (bookId, entry) -> downloadedSeriesIdentity(store, bookId, entry) }
-                grouped.map { (identityKey, entries) ->
-                    val first = entries.first().second
-                    val seriesId = first.seriesId
-                    val manga = seriesId.takeIf(String::isNotBlank)?.let {
-                        mangaRepo.getMangaByUrlAndSourceId(client.seriesUrl(it), KomgaSource.ID)
-                    }
-                    val directory = manga?.let { chapterRepo.getChapterByMangaId(it.id).associateBy { ch -> ch.url.substringAfterLast('/') } }.orEmpty()
-                    val sample = directory[entries.first().first]
-                    // 单本下载可能没 series meta（旧数据），用章节数兜底；新下载单本也会存封面。
-                    val meta = seriesId.takeIf { it.isNotBlank() }?.let { store.getSeriesMeta(it) }
-                    val seriesName = KomgaNameCache.readerTitles(
-                        manga?.ogTitle ?: first.seriesName, null, manga?.memo, sample?.memo, metadata,
-                    ).series.orEmpty().ifBlank { first.seriesName.ifBlank { meta?.seriesName?.trim().orEmpty().ifBlank { unknownSeries } } }
-                    // 封面来源：系列 meta 优先；单本下载没写 meta 但已存 _covers/<seriesId>.jpg，兜底读之。
-                    val coverPath = meta?.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
-                        ?: seriesId.takeIf { it.isNotBlank() }?.let {
-                            val f = store.coverFile(it)
-                            if (f.exists()) f.absolutePath else ""
-                        } ?: ""
-                    val chapters = entries.map { (bid, e) ->
-                        val chapter = directory[bid]
-                        val savedFileName = store.getPath(bid)?.let { path ->
-                            runCatching { store.fileFor(path)?.name?.trim()?.takeIf(String::isNotEmpty) }.getOrNull()
-                                ?: KomgaNameCache.localReaderFile(path, null)
+                seriesList = withContext(Dispatchers.IO) {
+                    val mangaRepo = Injekt.get<MangaRepository>()
+                    val chapterRepo = Injekt.get<ChapterRepository>()
+                    // Resolve display names from the local catalogue with the stored download index as fallback.
+                    val grouped = store.allDownloaded().filter { (bookId, _) -> store.isDownloaded(bookId) }
+                        .toList().groupBy { (bookId, entry) -> downloadedSeriesIdentity(store, bookId, entry) }
+                    grouped.map { (identityKey, entries) ->
+                        val first = entries.first().second
+                        val seriesId = first.seriesId
+                        val manga = seriesId.takeIf(String::isNotBlank)?.let {
+                            mangaRepo.getMangaByUrlAndSourceId(client.seriesUrl(it), KomgaSource.ID)
                         }
-                        val fallbackBookName = e.bookName.trim().takeIf(String::isNotEmpty)
-                            ?: savedFileName
-                            ?: if (e.number > 0) context.getString(R.string.downloaded_book_number, e.number)
-                            else unknownFile
-                        val title = KomgaNameCache.readerTitles(
-                            seriesName, chapter?.name?.takeIf(String::isNotBlank) ?: fallbackBookName, manga?.memo, chapter?.memo, metadata,
-                        ).book.orEmpty().ifBlank { fallbackBookName }
-                        DownloadedChapter(
-                            bookId = bid,
-                            bookName = bookLabelInSeries(title, seriesName, metadata),
-                            sourceOrder = e.number.toLong(),
+                        val directory = manga?.let { chapterRepo.getChapterByMangaId(it.id).associateBy { ch -> ch.url.substringAfterLast('/') } }.orEmpty()
+                        val sample = directory[entries.first().first]
+                        // 单本下载可能没 series meta（旧数据），用章节数兜底；新下载单本也会存封面。
+                        val meta = seriesId.takeIf { it.isNotBlank() }?.let { store.getSeriesMeta(it) }
+                        val seriesName = KomgaNameCache.readerTitles(
+                            manga?.ogTitle ?: first.seriesName, null, manga?.memo, sample?.memo, metadata,
+                        ).series.orEmpty().ifBlank { first.seriesName.ifBlank { meta?.seriesName?.trim().orEmpty().ifBlank { unknownSeries } } }
+                        // 封面来源：系列 meta 优先；单本下载没写 meta 但已存 _covers/<seriesId>.jpg，兜底读之。
+                        val coverPath = meta?.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
+                            ?: seriesId.takeIf { it.isNotBlank() }?.let {
+                                val f = store.coverFile(it)
+                                if (f.exists()) f.absolutePath else ""
+                            } ?: ""
+                        val chapters = entries.map { (bid, e) ->
+                            val chapter = directory[bid]
+                            val name = KomgaNameCache.storedLabel(chapter?.name) ?: KomgaNameCache.storedLabel(e.bookName)
+                                ?: runCatching { store.fileFor(e.path)?.name?.takeIf(String::isNotBlank) }.getOrNull()
+                                ?: if (e.number > 0) context.getString(R.string.downloaded_book_number, e.number) else unknownFile
+                            val title = KomgaNameCache.readerTitles(
+                                seriesName, name, manga?.memo, chapter?.memo, metadata,
+                            ).book.orEmpty().ifBlank { name }
+                            DownloadedChapter(
+                                bookId = bid,
+                                bookName = bookLabelInSeries(title, seriesName, metadata),
+                                sourceOrder = e.number.toLong(),
+                            )
+                        }.sortedWith(
+                            compareBy<DownloadedChapter> { it.sourceOrder.takeIf { number -> number > 0 } ?: Long.MAX_VALUE }
+                                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.bookName }
+                                .thenBy { it.bookId },
                         )
-                    }.sortedWith(
-                        compareBy<DownloadedChapter> { it.sourceOrder.takeIf { number -> number > 0 } ?: Long.MAX_VALUE }
-                            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.bookName }
-                            .thenBy { it.bookId },
-                    )
-                    DownloadedSeries(
-                        identityKey = identityKey,
-                        seriesId = seriesId,
-                        seriesName = seriesName,
-                        coverPath = coverPath,
-                        totalBooks = meta?.totalBooks ?: chapters.size,
-                        chapters = chapters,
-                    )
-                }.sortedBy { it.seriesName }
-            }
-            loadError = false
+                        DownloadedSeries(
+                            identityKey = identityKey,
+                            seriesId = seriesId,
+                            seriesName = seriesName,
+                            coverPath = coverPath,
+                            totalBooks = meta?.totalBooks ?: chapters.size,
+                            chapters = chapters,
+                        )
+                    }.sortedBy { it.seriesName }
+                }
+                loadError = false
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
