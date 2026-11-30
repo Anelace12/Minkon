@@ -18,13 +18,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher
+import eu.kanade.tachiyomi.data.coil.thumbnailImageRequest
 import eu.kanade.domain.ui.UiPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import app.mihonsy.komga.data.KomgaApiClient
 import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
 
 /**
  * Komiho cover: loads the Komga thumbnail through Coil's global
@@ -55,24 +54,9 @@ fun KomgaCover(
             return@Box
         }
 
-        // SY: 必须走 MangaCoverFetcher（按 sourceId 解析 KomgaSource，自动带上鉴权头
-        // X-API-Key / Basic），不能直接传裸 URL——默认 network fetcher 不带鉴权，
-        // 表现为「首次添加源后封面全空，随便点开一本才正常」（之前的实际 bug）。
-        // mangaId 传 0 即可：无自定义封面，直接走网络请求 + 磁盘缓存。
-        val coverModel = tachiyomi.domain.manga.model.MangaCover(
-            mangaId = 0L,
-            sourceId = app.mihonsy.komga.source.KomgaSource.ID,
-            isMangaFavorite = false,
-            ogUrl = url,
-            lastModified = 0L,
-        )
-        val imageRequest = ImageRequest.Builder(context).data(coverModel).apply {
-            extras[MangaCoverFetcher.KOMGA_SOURCE_URL] = client.seriesUrl("")
-            extras[MangaCoverFetcher.USE_CUSTOM_COVER_KEY] = false
-        }
         SubcomposeAsyncImage(
             colorFilter = einkArtworkFilter(),
-            model = imageRequest.build(),
+            model = client.thumbnailImageRequest(context, url),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

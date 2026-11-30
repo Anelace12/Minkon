@@ -1,7 +1,7 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon cat and book icon"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">An Android comic reader for your Komga library, NAS and local files.</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.2.4/Minkon-0.2.4.apk"><strong>Download reader 0.2.4</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.2.4">Release notes</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.2.5/Minkon-0.2.5.apk"><strong>Download reader 0.2.5</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.2.5">Release notes</a> · <a href="README.md">简体中文</a></p>
 
 ## About Minkon
 
@@ -38,7 +38,7 @@ Choose a Minkon folder in Settings → Storage. Whole books go in `download/`, b
 
 ## Install and toolbox
 
-[**Install Minkon 0.2.4**](https://github.com/Anelace12/Minkon/releases/download/v0.2.4/Minkon-0.2.4.apk), select a display mode, then enter your Komga address and account or API key. For local comics, just choose your folder.
+[**Install Minkon 0.2.5**](https://github.com/Anelace12/Minkon/releases/download/v0.2.5/Minkon-0.2.5.apk), select a display mode, then enter your Komga address and account or API key. For local comics, just choose your folder.
 
 [iReader Settings Entry 1.2](https://github.com/Anelace12/Minkon/releases/download/v0.2.2/Minkon-Settings-1.2.apk) is a small, optional companion. It opens device information, developer options and system settings on devices that hide those shortcuts, and shows USB debugging status. [Tool documentation](settings-entry/README.md)
 

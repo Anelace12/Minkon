@@ -89,6 +89,7 @@ import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
 import eu.kanade.tachiyomi.data.coil.ReaderPageThumbnailRequest
+import eu.kanade.tachiyomi.data.coil.thumbnailImageRequest
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
@@ -151,7 +152,6 @@ import app.mihonsy.komga.data.download.KomgaBookDownloader
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.download.KomgaDownloadEvent
 import app.mihonsy.komga.source.KomgaSource
-import tachiyomi.domain.manga.model.MangaCover
 import app.mihonsy.komga.data.withAppLanguage
 import logcat.LogPriority
 import tachiyomi.core.common.Constants
@@ -1034,60 +1034,42 @@ class ReaderActivity : BaseActivity() {
         val verticalNavigatorOnLeft by readerPreferences.verticalNavigatorOnLeft.collectAsState()
         val verticalNavigatorHeight by readerPreferences.verticalNavigatorHeight.collectAsState()
 
-        // SY --> Komiho: 进度气泡缩略图——Komga 远程走 MangaCover（服务端预生成 300px，零本地解码）；
-        // 本地 / SMB / WebDAV / 远程 HttpSource 复用章节 PageLoader 加载页原图作为缩图（ReaderPageThumbnailFetcher）。
-        // 开关控制整体开关；数量按屏幕方向固定：横屏 4 张、竖屏 3 张。client 在 remember 内只建一次。
+        // Streamed Komga books use the server's thumbnails. Local and downloaded
+        // books and other sources generate thumbnails through their page loader.
         val prefs = remember { KomgaPreferences(applicationContext) }
         val bubbleEnabled = prefs.readerProgressBubbleEnabled
         val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val bookUrl = state.currentChapter?.chapter?.url
+        val pageLoader = state.currentChapter?.pageLoader
+        val pages = state.currentChapter?.pages
         val thumbnailModelForPage: ((Int) -> Any?)? = remember(
-            state.currentChapter?.chapter?.url,
+            bookUrl,
             readerSource?.id,
-            state.currentChapter?.pageLoader,
-            state.currentChapter?.pages,
+            pageLoader,
+            pages,
             bubbleEnabled,
         ) {
-            if (!bubbleEnabled) {
+            if (!bubbleEnabled || bookUrl == null || pageLoader == null || pages == null) {
                 null
-            } else if (readerSource?.id == KomgaSource.ID) {
-                val bookUrl = state.currentChapter?.chapter?.url
-                if (bookUrl != null) {
-                    val bookId = bookUrl.removePrefix(KomgaSource.BOOK_URL_PREFIX).substringAfterLast('/')
-                    val client = KomgaApiClient(prefs.connection())
-                    val model: (Int) -> Any? = { page: Int ->
-                        MangaCover(
-                            mangaId = 0L,
-                            sourceId = KomgaSource.ID,
-                            isMangaFavorite = false,
-                            ogUrl = client.pageThumbnailUrl(bookId, page + 1),
-                            lastModified = 0L,
+            } else if (readerSource is KomgaSource && !pageLoader.isLocal) {
+                val client = runCatching { readerSource.forUrl(bookUrl).apiClient() }.getOrNull()
+                    ?: return@remember null
+                val bookId = bookUrl.substringAfterLast('/')
+                val model: (Int) -> Any = { page ->
+                    client.thumbnailImageRequest(applicationContext, client.pageThumbnailUrl(bookId, page + 1))
+                }
+                model
+            } else {
+                val model: (Int) -> Any? = { page ->
+                    pages.getOrNull(page)?.let {
+                        ReaderPageThumbnailRequest(
+                            key = "$bookUrl#$page",
+                            pageLoader = pageLoader,
+                            readerPage = it,
                         )
                     }
-                    model
-                } else {
-                    null
                 }
-            } else {
-                // 本地 / SMB / WebDAV / 远程：复用 PageLoader 取页原图
-                val pageLoader = state.currentChapter?.pageLoader
-                val pages = state.currentChapter?.pages
-                if (pageLoader != null && pages != null) {
-                    val chKey = state.currentChapter?.chapter?.url ?: "local"
-                    val model: (Int) -> Any? = { page: Int ->
-                        if (page in pages.indices) {
-                            ReaderPageThumbnailRequest(
-                                key = "$chKey#$page",
-                                pageLoader = pageLoader,
-                                readerPage = pages[page],
-                            )
-                        } else {
-                            null
-                        }
-                    }
-                    model
-                } else {
-                    null
-                }
+                model
             }
         }
         val thumbnailCount = if (thumbnailModelForPage != null) (if (isLandscape) 4 else 3) else 0

@@ -252,7 +252,7 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                                 }
                                 HudColorPicker(
                                     if (mono) R.string.reader_gray_text else R.string.reader_hud_text_color,
-                                    currentItem.color, allowAuto = false, monochrome = mono,
+                                    currentItem.color, allowNoBackground = false, monochrome = mono,
                                 ) { color -> if (color != null) pref.set(layout.update(currentItem.copy(color = color))) }
                             }
                         } else {
@@ -286,7 +286,7 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                             margin(R.string.reader_hud_right_padding, { it.right }) { copy(right = it) }
                             HudColorPicker(
                                 if (mono) R.string.reader_gray_background else R.string.reader_hud_background,
-                                band.background, allowAuto = true, monochrome = mono,
+                                band.background, allowNoBackground = true, monochrome = mono,
                             ) { pref.set(layout.withBand(styleRow, band.copy(background = it))) }
                             HorizontalDivider()
                             TextButton(onClick = { reset = true }) { Text(stringResource(R.string.reader_hud_reset)) }
@@ -426,21 +426,21 @@ private fun HudNumber(label: Int, value: Int, range: IntRange, unit: String, lat
 }
 
 @Composable
-private fun HudColorPicker(label: Int, value: Int?, allowAuto: Boolean, monochrome: Boolean, change: (Int?) -> Unit) {
+private fun HudColorPicker(label: Int, value: Int?, allowNoBackground: Boolean, monochrome: Boolean, change: (Int?) -> Unit) {
     if (monochrome) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(label), Modifier.weight(1f))
             val toneLabel = value?.let { stringResource(R.string.reader_hud_gray_level, grayTone(it)) }
-                ?: stringResource(R.string.reader_hud_auto_color)
+                ?: stringResource(R.string.reader_hud_no_background)
             HudMenu(toneLabel) { close ->
                 val tones = listOf(0, 64, 128, 192, 255)
                 val labels = listOf(
                     R.string.reader_gray_black, R.string.reader_gray_dark, R.string.reader_gray_middle,
                     R.string.reader_gray_light, R.string.reader_gray_white,
                 )
-                if (allowAuto) {
+                if (allowNoBackground) {
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.reader_hud_auto_color)) },
+                        text = { Text(stringResource(R.string.reader_hud_no_background)) },
                         onClick = { change(null); close() },
                     )
                 }
@@ -463,7 +463,7 @@ private fun HudColorPicker(label: Int, value: Int?, allowAuto: Boolean, monochro
                 Box(Modifier.size(22.dp).background(hudColor(value)).border(1.dp, MaterialTheme.colorScheme.outline))
                 Spacer(Modifier.size(6.dp))
             }
-            Text(value?.let { "#${hudHex(it)}" } ?: stringResource(R.string.reader_hud_auto_color))
+            Text(value?.let { "#${hudHex(it)}" } ?: stringResource(R.string.reader_hud_no_background))
         }
     }
     if (!open) return
@@ -511,8 +511,8 @@ private fun HudColorPicker(label: Int, value: Int?, allowAuto: Boolean, monochro
                         })
                     }
                 }
-                if (allowAuto) {
-                    TextButton(onClick = { change(null); open = false }) { Text(stringResource(R.string.reader_hud_auto_color)) }
+                if (allowNoBackground) {
+                    TextButton(onClick = { change(null); open = false }) { Text(stringResource(R.string.reader_hud_no_background)) }
                 }
             }
         },

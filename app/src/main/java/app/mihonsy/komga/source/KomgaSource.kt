@@ -90,11 +90,11 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
      */
     override val headers: Headers get() = headersBuilder().build()
 
-    private fun client(): KomgaApiClient = KomgaApiClient(connection())
+    internal fun apiClient(): KomgaApiClient = KomgaApiClient(connection())
 
     override fun fetchMangaDetails(manga: SManga): Observable<SManga> = Observable.fromCallable {
         val seriesId = manga.url.substringAfterLast('/')
-        val series = runBlocking { forUrl(manga.url).client().getSeriesDetail(seriesId) }
+        val series = runBlocking { forUrl(manga.url).apiClient().getSeriesDetail(seriesId) }
         SManga(
             url = manga.url,
             title = series.metadata.title ?: series.name,
@@ -111,7 +111,7 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
 
     override fun fetchChapterList(manga: SManga): Observable<List<SChapter>> = Observable.fromCallable {
         val seriesId = manga.url.substringAfterLast('/')
-        val client = forUrl(manga.url).client()
+        val client = forUrl(manga.url).apiClient()
         val books = runBlocking { client.getSeriesBooks(seriesId) }.content
         books.sortedBy { it.number ?: Int.MAX_VALUE }.mapIndexed { i, book ->
             SChapter(
@@ -128,7 +128,7 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val bookId = chapter.url.substringAfterLast('/')
-        val client = client()
+        val client = apiClient()
         val pageDtos = client.getBookPages(bookId, cancelThroughBody = true)
 
         // Komiho: Komga 对 mediaProfile = EPUB 的书（含文字的 EPUB 电子书）**不提供图片页**。

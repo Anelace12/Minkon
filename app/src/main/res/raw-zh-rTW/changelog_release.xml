@@ -5,6 +5,10 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.5" changeDate="November 30,2026">
+        <changelogtext>頁首與頁尾預設無背景，文字加上描邊。可在「欄位樣式」分別設定兩處的底色。</changelogtext>
+        <changelogtext>修正 Komga 閱讀進度列放開後縮圖空白的問題，並校正點選預覽後的跳頁。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.4" changeDate="November 30,2026">
         <changelogtext>Komga 閱讀時，連線恢復後會自動重試目前因斷線載入失敗的頁面。等待時保留上一張可讀頁，並顯示目標頁碼。</changelogtext>
         <changelogtext>修正快速翻頁時取消預載可能造成的當機。</changelogtext>

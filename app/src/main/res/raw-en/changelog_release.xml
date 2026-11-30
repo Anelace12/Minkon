@@ -6,6 +6,10 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.5" changeDate="November 30,2026">
+        <changelogtext>Header and footer text is outlined with no background by default. Set a background for either band in Band style.</changelogtext>
+        <changelogtext>Fixed blank Komga thumbnails after releasing the reader's progress slider and corrected page jumps when tapping a preview.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.4" changeDate="November 30,2026">
         <changelogtext>The Komga reader automatically retries the current page after the connection returns. It keeps the last readable page visible and shows the target page number while waiting.</changelogtext>
         <changelogtext>Fixed a crash that could occur when fast page turns cancelled preloading.</changelogtext>

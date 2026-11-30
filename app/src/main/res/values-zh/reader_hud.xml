@@ -37,7 +37,7 @@
     <string name="reader_hud_hide">隐藏</string>
     <string name="reader_hud_text_color">文字颜色</string>
     <string name="reader_hud_background">栏背景颜色</string>
-    <string name="reader_hud_auto_color">自动</string>
+    <string name="reader_hud_no_background">无背景</string>
     <string name="reader_hud_custom_color">自选颜色</string>
     <string name="reader_hud_hex_color">色值（#RRGGBB）</string>
     <string name="reader_hud_top_padding">上边距</string>

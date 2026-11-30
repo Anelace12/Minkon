@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.5" changeDate="November 30,2026">
+        <changelogtext>页眉和页脚默认无背景，文字使用描边。可在「栏样式」中分别设置两处底色。</changelogtext>
+        <changelogtext>修复 Komga 阅读进度条松手后缩略图空白的问题，并校正点选预览后的跳页。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.4" changeDate="November 30,2026">
         <changelogtext>Komga 阅读时，连接恢复后会自动重试当前因断网加载失败的页。等待时保留上一张可读页并显示目标页码。</changelogtext>
         <changelogtext>修复快速翻页时取消预加载可能导致的崩溃。</changelogtext>

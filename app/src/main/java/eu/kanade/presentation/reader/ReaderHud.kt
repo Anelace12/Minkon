@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,9 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -150,7 +153,7 @@ internal fun HudBand(
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         val style = layout.band(row)
-        val background = style.background?.let(::hudColor) ?: if (layout.reserve) Color.White else Color.Transparent
+        val background = style.background?.let(::hudColor) ?: Color.Transparent
         Row(
             modifier.background(background).fillMaxWidth().padding(
                 start = style.left.dp,
@@ -164,7 +167,7 @@ internal fun HudBand(
                 val items = layout.items.filter { it.visible && it.slot.ordinal == row * 3 + column }
                 val align = listOf(Alignment.CenterStart, Alignment.Center, Alignment.CenterEnd)[column]
                 Box(Modifier.weight(1f), contentAlignment = align) {
-                    HudContents(items, values, automaticBackground = style.background == null)
+                    HudContents(items, values, outline = style.background == null)
                 }
             }
         }
@@ -174,23 +177,32 @@ internal fun HudBand(
 internal fun hudColor(rgb: Int) = Color(rgb or 0xFF000000.toInt())
 
 @Composable
-private fun HudContents(items: List<HudItem>, values: Map<HudField, String>, automaticBackground: Boolean) {
+private fun HudContents(items: List<HudItem>, values: Map<HudField, String>, outline: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         for (item in items) {
             val title = item.field == HudField.SERIES || item.field == HudField.BOOK
             val cell = if (title && items.size > 1) Modifier.weight(1f, fill = false) else Modifier
             val ink = hudColor(item.color)
-            val surface = if (ink.luminance() > 0.179f) Color.Black else Color.White
-            Text(
-                text = values[item.field].orEmpty(),
-                modifier = if (automaticBackground) cell.background(surface) else cell,
+            val text = values[item.field].orEmpty()
+            val style = LocalTextStyle.current.copy(
                 color = ink,
                 fontSize = item.size.sp,
                 lineHeight = (item.size + 3).sp,
-                maxLines = 1,
                 textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
             )
+            Box(cell, contentAlignment = Alignment.Center) {
+                if (outline) {
+                    val edge = if (ink.luminance() > 0.179f) Color.Black else Color.White
+                    Text(
+                        text,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = style.copy(color = edge, drawStyle = Stroke(width = 4f)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.coil
 
+import android.content.Context
+import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.source.KomgaSource
 import androidx.core.net.toUri
 import coil3.Extras
@@ -11,6 +13,7 @@ import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.getOrDefault
+import coil3.request.ImageRequest
 import coil3.request.Options
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -378,6 +381,20 @@ private fun KomgaSource.forCover(mangaUrl: String?, thumbnail: String?): KomgaSo
     if (mangaUrl == null || !mangaUrl.startsWith(KomgaSource.SERIES_URL_PREFIX)) return null
     val pinned = runCatching { forUrl(mangaUrl) }.getOrNull() ?: return null
     return pinned.takeIf { isKomgaThumbnailUrl(it.baseUrl, thumbnail) }
+}
+
+internal fun KomgaApiClient.thumbnailImageRequest(context: Context, url: String): ImageRequest {
+    val cover = MangaCover(
+        mangaId = 0L,
+        sourceId = KomgaSource.ID,
+        isMangaFavorite = false,
+        ogUrl = url,
+        lastModified = 0L,
+    )
+    return ImageRequest.Builder(context).data(cover).apply {
+        extras[MangaCoverFetcher.KOMGA_SOURCE_URL] = seriesUrl("")
+        extras[USE_CUSTOM_COVER_KEY] = false
+    }.build()
 }
 
 internal fun isKomgaThumbnailUrl(baseUrl: String, candidate: String?): Boolean {

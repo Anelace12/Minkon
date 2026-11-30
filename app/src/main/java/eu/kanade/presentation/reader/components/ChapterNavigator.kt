@@ -121,13 +121,15 @@ fun ChapterNavigator(
     // 此前 onValueChange 每帧都调用 onPageIndexChange，拖动途中会疯狂解码加载每一页；
     // 现在无论是否开启缩略图，都统一为「停下来才跳转加载」。
     var previewPage by remember { mutableIntStateOf(-1) }
+    // Reader state and the slider use page numbers. Thumbnails and jumps use page indices.
+    val currentPageIndex = currentPage - 1
     // SY --> Komiho: 统一的提交跳转入口（松手提交 / 点击缩略图提交都走这里）。
     // 拖动过程中绝不跳转加载；目标就是当前页时也不需要任何加载。
     // isScrollingThroughPages 的复位交给下方 LaunchedEffect(currentPage)，等页面真正到位后才结束——
     // 否则 jump 触发 PagerViewer.onPageSelected 时会立刻把菜单收掉。
     val commitJump: (Int) -> Unit = { page ->
         previewOpen = false
-        if (page == currentPage) {
+        if (page == currentPageIndex) {
             previewPage = -1
         } else {
             previewPage = page
@@ -149,7 +151,7 @@ fun ChapterNavigator(
     // 这里是推动滑块移动的唯一入口：拖动期间不再跳转 ⇒ currentPage 不变，若跟随 currentPage 或不赋值，
     // 滑块都会停在原地不动。
     if (totalPages > 1) {
-        state.value = (if (previewPage >= 0) previewPage else currentPage).toFloat()
+        state.value = if (previewPage >= 0) previewPage + 1f else currentPage.toFloat()
     }
     // SY <--
 
@@ -213,6 +215,7 @@ fun ChapterNavigator(
     // 拖动期间不跳转 ⇒ currentPage / currentPageText 都不会变，页码会「卡住不更新」，
     // 所以这里按「目标页」实时生成页码文本。
     val pageLabel = if (previewPage >= 0) previewPageLabel(currentPageText, previewPage) else currentPageText
+    val activePage = if (previewPage >= 0) previewPage else currentPageIndex.coerceAtLeast(0)
     // SY <--
     Box(modifier) {
         if (type.isHorizontal()) {
@@ -223,7 +226,6 @@ fun ChapterNavigator(
             ) {
                 // SY --> 预览条在进度条上方（不遮挡进度条）；默认不显示，按压进度条后才展开。
                 if (thumbnailModelForPage != null && previewSupported && previewOpen) {
-                    val activePage = if (previewPage >= 0) previewPage else currentPage
                     PagePreviewStrip(
                         centerPage = activePage,
                         count = thumbnailCount,
@@ -273,7 +275,6 @@ fun ChapterNavigator(
             )
             // SY --> 竖向模式预览条浮在顶部居中（不挡侧边竖向滑块）；默认不显示，按压进度条后才展开。
             if (thumbnailModelForPage != null && previewSupported && previewOpen) {
-                val activePage = if (previewPage >= 0) previewPage else currentPage
                 PagePreviewStrip(
                     centerPage = activePage,
                     count = thumbnailCount,
