@@ -38,8 +38,8 @@ android {
 
         // 发布时同步 versionName、Git 标签、内置更新日志和 release-notes/ 中的版本说明。
         buildConfigField("boolean", "HAS_MODEL_ENGINE", includeNcnn.toString())
-        versionCode = 16
-        versionName = "0.2.5"
+        versionCode = 17
+        versionName = "0.2.6"
 
         buildConfigField("String", "UPSTREAM_VERSION", """"0.20.1"""")
 

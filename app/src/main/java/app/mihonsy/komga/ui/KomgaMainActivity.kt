@@ -1,5 +1,7 @@
 package app.mihonsy.komga.ui
 
+import app.mihonsy.komga.data.sync.KomgaProgressSyncStatus
+import app.mihonsy.komga.data.sync.ProgressJournal
 import eu.kanade.presentation.theme.einkArtworkFilter
 import android.app.ActivityManager
 import android.content.Intent
@@ -1627,17 +1629,6 @@ private fun KomgaMainScreen(
                             scrollState = dashboardScroll,
                             refreshTick = revision(MainTab.Sources),
                             onOpenSource = ::openSourceFromDashboard,
-                            onResumeReading = { mangaId, chapterId, page, komgaTitle ->
-                                val openedAt = SystemClock.uptimeMillis()
-                                val reader = ReaderActivity.newIntent(context, mangaId, chapterId, page, returnToCaller = true)
-                                if (komgaTitle != null) {
-                                    KomgaReaderLauncher.recordOpeningStage(openedAt, "open-click")
-                                    reader.putExtra(KomgaReaderLauncher.OPENED_AT, openedAt)
-                                        .putExtra(KomgaReaderLauncher.OPENING_TITLE, komgaTitle)
-                                    KomgaReaderLauncher.recordOpeningStage(openedAt, "open-launch")
-                                }
-                                context.startActivity(reader)
-                            },
                             onOpenLocation = { openLocationInApp(it) },
                         )
                         // SY <--
@@ -1979,7 +1970,7 @@ private fun HomeTab(
                             val result = reconcileRecents(
                                 remote?.books, localRows.books, positions, homeSectionLimit,
                                 remote?.requestedAt?.takeIf { remote.revision != refreshTick },
-                                id = { it.id }, remoteReadAt = { parseKomgaReadDate(it.readProgress?.readDate) },
+                                id = { it.id }, readAt = { parseKomgaReadDate(it.readProgress?.readDate) },
                             ) { book, page ->
                                 book.copy(readProgress = book.readProgress?.copy(page = page, completed = false)
                                     ?: app.mihonsy.komga.data.model.ReadProgressDto(page = page))
@@ -10575,19 +10566,7 @@ private fun dashLog(msg: String) {
     android.util.Log.d(TAG_KOMGA_DASH, msg)
 }
 
-/**
- * 解析 Komga 的 readDate（形如 2026-09-08T15:44:41.123456789Z）为毫秒时间戳，失败返回 0。
- * 只取到秒（尾部小数/时区忽略），不用 java.time 以避免 desugaring 风险。
- */
-private fun parseKomgaReadDate(raw: String?): Long {
-    if (raw.isNullOrBlank()) return 0L
-    return runCatching {
-        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).parse(raw)?.time
-    }.getOrNull() ?: 0L
-}
-
 private data class DashboardRecent(
-    /** 续读定位（直接喂给 ReaderActivity，绕过 ChapterLoader 的已读守卫）。 */
     val mangaId: Long,
     val chapterId: Long,
     /** 名称：书名 · 章节/卷名（一行省略）。 */
@@ -10604,6 +10583,7 @@ private data class DashboardRecent(
     val coverModel: Any? = null,
     /** Komiho (2026-10-01): 章节 url —— 续读时路由「打开文件位置」，退出阅读器落在书籍目录。 */
     val chapterUrl: String = "",
+    val bookSummary: BookDto? = null,
 )
 
 private fun dashboardBookCover(client: KomgaApiClient, mangaId: Long, bookId: String) =
@@ -10826,6 +10806,7 @@ private suspend fun dashboardRemote(
             readAt = parseKomgaReadDate(book.readProgress?.readDate),
             chapterUrl = chapter.url,
             coverModel = dashboardBookCover(client, chapter.mangaId, book.id),
+            bookSummary = book,
         )
     }
     if (books.isNotEmpty() && skipped == books.size) error("Could not resolve recent Komga books")
@@ -10865,7 +10846,9 @@ private suspend fun restoreRemoteSnapshot(
                 val chapter = chapters.getChapterByUrl(url).firstOrNull() ?: return@mapNotNull null
                 DashboardRecent(
                     mangaId = chapter.mangaId, chapterId = chapter.id, title = item.title,
-                    page = item.page, totalPages = item.totalPages, readAt = item.readAt, chapterUrl = url,
+                    page = item.page, totalPages = item.totalPages,
+                    readAt = if (saved.offsetAwareTimestamps) item.readAt else 0L,
+                    chapterUrl = url,
                     coverModel = dashboardBookCover(client, chapter.mangaId, item.bookId),
                 )
             }
@@ -10888,7 +10871,10 @@ private suspend fun loadRemoteRecents(
     val books = result.books.map { row ->
         RecentBookSnapshot(row.chapterUrl.substringAfterLast('/'), snapshotLabel(row.title).orEmpty(), row.page, row.totalPages, row.readAt)
     }
-    disk.write(query.connection, query.diskKey, RecentListSnapshot.serializer(), RecentListSnapshot(result.requestedAt, books))
+    disk.write(
+        query.connection, query.diskKey, RecentListSnapshot.serializer(),
+        RecentListSnapshot(result.requestedAt, books, offsetAwareTimestamps = true),
+    )
     result
 }
 
@@ -10952,11 +10938,16 @@ private fun rememberRemoteRecents(
             row.copy(title = title, totalPages = pages)
         } ?: row
     }
-    return reconcileRecents(
+    val liveSummaries = remote?.takeIf { it.revision == refreshTick }?.books.orEmpty()
+        .mapNotNull(DashboardRecent::bookSummary).associateBy(BookDto::id)
+    val reconciled = reconcileRecents(
         remote?.books?.takeIf { it.isNotEmpty() }, rows, positions, query.limit,
         remote?.requestedAt?.takeIf { remote.revision != refreshTick },
-        id = { it.chapterUrl.substringAfterLast('/') }, remoteReadAt = { it.readAt },
-    ) { row, page -> row.copy(page = page - 1) }.rows
+        id = { it.chapterUrl.substringAfterLast('/') }, readAt = { it.readAt }, newestFirst = true,
+    ) { row, page -> row.copy(page = page - 1) }
+    return reconciled.rows.map { row ->
+        row.copy(bookSummary = liveSummaries[row.chapterUrl.substringAfterLast('/')])
+    }
 }
 
 @Composable
@@ -10971,12 +10962,36 @@ private fun SourceDashboardPane(
     scrollState: androidx.compose.foundation.ScrollState,
     refreshTick: Int,
     onOpenSource: (SourceEntry) -> Unit,
-    onResumeReading: (mangaId: Long, chapterId: Long, page: Int, komgaTitle: String?) -> Unit,
     /** 「打开文件位置」：切到对应来源的浏览页并定位到该文件所在目录（仅文件型来源可用）。 */
     onOpenLocation: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val progressJournal = remember(context.applicationContext) { ProgressJournal(context.applicationContext) }
+    var openingKomga by remember { mutableStateOf(false) }
+    fun openRecent(client: KomgaApiClient?, item: DashboardRecent, fromStart: Boolean) {
+        if (client == null) {
+            val page = if (fromStart) 0 else item.page
+            context.startActivity(ReaderActivity.newIntent(context, item.mangaId, item.chapterId, page, returnToCaller = true))
+            return
+        }
+        if (openingKomga) return
+        openingKomga = true
+        scope.launch {
+            try {
+                KomgaReaderLauncher.open(
+                    context, client, item.chapterUrl.substringAfterLast('/'), summary = item.bookSummary,
+                    recent = KomgaReaderLauncher.RecentOpen(item.chapterId, item.page, item.title, fromStart),
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Toast.makeText(context, context.getString(R.string.open_reader_failed, error.message), Toast.LENGTH_LONG).show()
+            } finally {
+                openingKomga = false
+            }
+        }
+    }
     val dashVersion by remember { DashboardPreferences.versionChanges() }
         .collectAsState(initial = DashboardPreferences.versionValue)
     val limits = remember(entries, dashVersion) { dashboardLimits(entries) }
@@ -11016,6 +11031,16 @@ private fun SourceDashboardPane(
                     refreshTick, fallback, snapshot?.komgaRows?.get(entry.id).orEmpty(),
                     snapshot?.positions?.get(entry.id).orEmpty(),
                 )
+            }
+            val progressClient = remember(connection) { connection?.let { KomgaApiClient(it) } }
+            val progressUrls = remember(progressClient, recents) {
+                if (progressClient == null) emptyMap() else recents.orEmpty().associate { item ->
+                    item.chapterUrl to progressClient.bookUrl(item.chapterUrl.substringAfterLast('/'))
+                }
+            }
+            val syncStatuses by androidx.compose.runtime.key(progressJournal, progressUrls) {
+                remember { progressJournal.observeSyncStatus(progressUrls.values.toSet()) }
+                    .collectAsState(initial = emptyMap())
             }
             val typeLabel = when (entry.kind) {
                 SourceKind.Komga -> "Komga"
@@ -11089,12 +11114,12 @@ private fun SourceDashboardPane(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     recents.forEachIndexed { index, item ->
                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        val openingTitle = item.title.takeIf { entry.kind == SourceKind.Komga }
                         DashboardRecentRow(
                             context = context,
                             item = item,
-                            onClick = { onResumeReading(item.mangaId, item.chapterId, item.page, openingTitle) },
-                            onReadFromStart = { onResumeReading(item.mangaId, item.chapterId, 0, openingTitle) },
+                            syncStatus = progressUrls[item.chapterUrl]?.let(syncStatuses::get),
+                            onClick = { openRecent(progressClient, item, fromStart = false) },
+                            onReadFromStart = { openRecent(progressClient, item, fromStart = true) },
                             onDelete = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
@@ -11147,6 +11172,7 @@ private fun dashboardCoverModel(context: Context, item: DashboardRecent): Any? {
 private fun DashboardRecentRow(
     context: Context,
     item: DashboardRecent,
+    syncStatus: KomgaProgressSyncStatus?,
     onClick: () -> Unit,
     onReadFromStart: () -> Unit,
     onDelete: () -> Unit,
@@ -11167,7 +11193,7 @@ private fun DashboardRecentRow(
     } else {
         null
     }
-    var menuExpanded by remember { mutableStateOf(false) }
+    var menuExpanded by remember(item.chapterId) { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -11281,6 +11307,25 @@ private fun DashboardRecentRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (syncStatus != null) {
+                    Surface(
+                        modifier = Modifier.padding(start = 8.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Text(
+                            text = composeStringResource(
+                                when (syncStatus) {
+                                    KomgaProgressSyncStatus.Pending -> R.string.dashboard_recent_not_synced
+                                    KomgaProgressSyncStatus.Conflict -> R.string.dashboard_recent_sync_conflict
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
                 if (ago != null) {
                     Spacer(Modifier.weight(1f))
                     Text(

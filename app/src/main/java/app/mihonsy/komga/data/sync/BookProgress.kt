@@ -1,6 +1,7 @@
 package app.mihonsy.komga.data.sync
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -14,6 +15,15 @@ import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.readerScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
@@ -25,16 +35,36 @@ data class Position(val page: Int = 0, val completed: Boolean = false) {
     }
 }
 
+// Komga stores a completed book at its last page, even when the reader is revisiting an earlier page.
+private fun Position.matchesProgress(other: Position?): Boolean =
+    other != null && completed == other.completed && (completed || page == other.page)
+
+internal enum class KomgaProgressSyncStatus { Pending, Conflict }
+
 @Serializable
 data class BookProgress(
     val baseline: Position? = null,
     val pending: Position? = null,
     val conflict: Position? = null,
 ) {
+    internal val syncStatus: KomgaProgressSyncStatus?
+        get() = when {
+            pending == null -> null
+            conflict != null -> KomgaProgressSyncStatus.Conflict
+            else -> KomgaProgressSyncStatus.Pending
+        }
+
     fun observe(remote: Position): BookProgress = when {
-        pending == null || pending == remote || pending == baseline -> BookProgress(baseline = remote)
-        baseline == remote || (baseline == null && remote == Position()) -> copy(baseline = remote, conflict = null)
+        pending == null || pending.matchesProgress(remote) || pending.matchesProgress(baseline) ->
+            BookProgress(baseline = remote)
+        baseline?.matchesProgress(remote) == true || (baseline == null && remote == Position()) ->
+            copy(baseline = remote, conflict = null)
         else -> copy(conflict = remote)
+    }
+
+    internal fun clearCompletedConflict(): BookProgress {
+        val remote = conflict ?: return this
+        return if (remote.completed && pending?.completed == true) BookProgress(baseline = remote) else this
     }
 }
 
@@ -42,8 +72,22 @@ class ProgressJournal(private val context: Context) {
     private val prefs = context.getSharedPreferences("komga_progress_v1", Context.MODE_PRIVATE)
 
     fun read(key: String): BookProgress = prefs.getString(key, null)?.let {
-        Json.decodeFromString<BookProgress>(it)
+        Json.decodeFromString<BookProgress>(it).clearCompletedConflict()
     } ?: BookProgress()
+
+    internal fun observeSyncStatus(keys: Set<String>): Flow<Map<String, KomgaProgressSyncStatus>> {
+        if (keys.isEmpty()) return flowOf(emptyMap())
+        return callbackFlow {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key in keys) trySend(Unit)
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            trySend(Unit)
+            awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }.conflate().map {
+            keys.mapNotNull { key -> read(key).syncStatus?.let { key to it } }.toMap()
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    }
 
     private fun put(key: String, entry: BookProgress) {
         prefs.edit().putString(key, Json.encodeToString(entry)).apply()
@@ -60,7 +104,7 @@ class ProgressJournal(private val context: Context) {
 
     fun record(key: String, position: Position) = synchronized(lock) {
         val before = read(key)
-        if ((before.pending ?: before.baseline) == position) return@synchronized
+        if ((before.pending ?: before.baseline)?.matchesProgress(position) == true) return@synchronized
         put(key, before.copy(pending = position))
         if (before.pending == null) schedule(key)
     }
@@ -78,7 +122,7 @@ class ProgressJournal(private val context: Context) {
 
     fun sent(key: String, position: Position) = synchronized(lock) {
         val after = read(key)
-        put(key, after.copy(baseline = position, pending = after.pending?.takeIf { it != position }))
+        put(key, after.copy(baseline = position, pending = after.pending?.takeUnless { it.matchesProgress(position) }))
     }
 
     /** Recover from process termination between persisting an edit and enqueueing its worker. */

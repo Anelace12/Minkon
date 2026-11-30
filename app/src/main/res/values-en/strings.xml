@@ -26,6 +26,8 @@
     <string name="dashboard_enter_source">Open source</string>
     <string name="dashboard_recent_page">Page %1$d</string>
     <string name="dashboard_recent_from_start">Read from start</string>
+    <string name="dashboard_recent_not_synced">Not synced</string>
+    <string name="dashboard_recent_sync_conflict">Progress conflict</string>
     <string name="settings_group_dashboard">Dashboard</string>
     <string name="settings_dashboard_recent">Recent items count</string>
     <string name="settings_dashboard_recent_summary">%1$d recent reading records</string>

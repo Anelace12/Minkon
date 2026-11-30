@@ -1,6 +1,7 @@
 package app.mihonsy.komga.data
 
 import app.mihonsy.komga.data.sync.BookProgress
+import app.mihonsy.komga.data.sync.KomgaProgressSyncStatus
 import app.mihonsy.komga.data.sync.Position
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -27,6 +28,52 @@ class BookProgressTest {
     fun concurrentRemoteCompletionAndLocalRewindNeedAChoice() {
         val completed = remote.copy(completed = true)
         assertEquals(BookProgress(baseline, local, completed), BookProgress(baseline, local).observe(completed))
+    }
+
+    @Test
+    fun revisitingAnEarlierPageOfACompletedBookCanSyncAsInProgress() {
+        val completed = Position(73, completed = true)
+        val reread = Position(46)
+        val pending = BookProgress(completed, reread)
+
+        assertEquals(pending, pending.observe(completed))
+        assertEquals(BookProgress(reread), pending.observe(reread))
+    }
+
+    @Test
+    fun journalStatusDistinguishesPendingUploadConflictAndAcknowledgement() {
+        val pending = BookProgress(baseline, local)
+
+        assertEquals(KomgaProgressSyncStatus.Pending, pending.observe(baseline).syncStatus)
+        assertEquals(KomgaProgressSyncStatus.Conflict, pending.observe(remote).syncStatus)
+        assertEquals(null, pending.observe(local).syncStatus)
+    }
+
+    @Test
+    fun reopeningACompletedBookClearsExistingFalseConflict() {
+        val server = Position(73, completed = true)
+        val previous = Position(1, completed = true)
+        val reread = Position(46, completed = true)
+
+        assertEquals(BookProgress(server), BookProgress(previous, reread, server).observe(server))
+    }
+
+    @Test
+    fun loadingAStoredConflictWithoutNetworkClearsOnlyMatchingCompletions() {
+        val server = Position(73, completed = true)
+        val stored = BookProgress(baseline, Position(46, completed = true), server)
+        val unresolved = stored.copy(pending = local)
+
+        assertEquals(BookProgress(server), stored.clearCompletedConflict())
+        assertEquals(unresolved, unresolved.clearCompletedConflict())
+    }
+
+    @Test
+    fun rereadingACompletedBookDoesNotOverrideARealRemoteChange() {
+        val previous = Position(73, completed = true)
+        val reread = Position(46, completed = true)
+
+        assertEquals(BookProgress(remote), BookProgress(previous, reread).observe(remote))
     }
 
     @Test

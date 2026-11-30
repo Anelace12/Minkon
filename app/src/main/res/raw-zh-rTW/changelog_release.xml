@@ -5,6 +5,11 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.6" changeDate="December 1,2026">
+        <changelogtext>「最近」依實際閱讀時間排序，修正 Komga 時間顯示偏差，並標示未同步與進度衝突。</changelogtext>
+        <changelogtext>從「最近」開啟 Komga 漫畫時，可和「庫」或「繼續閱讀」一樣選擇衝突的閱讀進度。重讀已讀完的單冊時，末頁之前會重新標記為進行中。</changelogtext>
+        <changelogtext>放開進度列後才載入縮圖，縮圖排列跟隨橫向進度列方向。閱讀工具列開啟時，也能看到斷線提示與重試按鈕。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.5" changeDate="November 30,2026">
         <changelogtext>頁首與頁尾預設無背景，文字加上描邊。可在「欄位樣式」分別設定兩處的底色。</changelogtext>
         <changelogtext>修正 Komga 閱讀進度列放開後縮圖空白的問題，並校正點選預覽後的跳頁。</changelogtext>

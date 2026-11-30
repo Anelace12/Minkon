@@ -1,6 +1,18 @@
 package app.mihonsy.komga.ui
 
 import app.mihonsy.komga.data.sync.Position
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+internal fun parseKomgaReadDate(raw: String?): Long {
+    val value = raw?.trim()?.takeIf(String::isNotEmpty) ?: return 0L
+    return runCatching {
+        OffsetDateTime.parse(value).toInstant().toEpochMilli()
+    }.recoverCatching {
+        LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }.getOrDefault(0L)
+}
 
 internal data class RecentPosition(val position: Position, val pending: Boolean, val readAt: Long)
 
@@ -15,18 +27,21 @@ internal fun <T> reconcileRecents(
     limit: Int,
     staleSince: Long?,
     id: (T) -> String,
-    remoteReadAt: (T) -> Long,
+    readAt: (T) -> Long,
+    newestFirst: Boolean = false,
     withPage: (T, Int) -> T,
 ): ReconciledRecents<T> {
     val previous = remote.orEmpty().associateBy(id)
     val overrides = positions.filter { (key, state) ->
-        val lastRead = previous[key]?.let(remoteReadAt)?.takeIf { it > 0 }
+        val lastRead = previous[key]?.let(readAt)?.takeIf { it > 0 }
         remote == null || state.pending || (staleSince != null && state.readAt > (lastRead ?: staleSince))
     }
     val candidates = local.filter { remote == null || id(it) in overrides } + remote.orEmpty()
-    val rows = candidates.distinctBy(id).mapNotNull { row ->
+    val reconciled = candidates.distinctBy(id).mapNotNull { row ->
         val state = overrides[id(row)]?.position ?: return@mapNotNull row
         if (state.completed || state.page <= 0) null else withPage(row, state.page)
-    }.take(limit)
+    }
+    val ordered = if (newestFirst) reconciled.sortedByDescending(readAt) else reconciled
+    val rows = ordered.take(limit)
     return ReconciledRecents(rows, rows.map(id).filterTo(mutableSetOf()) { it in overrides })
 }

@@ -44,7 +44,11 @@ internal fun SeriesDto.forShelfSnapshot() = SeriesDto(
 internal data class RecentBookSnapshot(val bookId: String, val title: String, val page: Int, val totalPages: Int, val readAt: Long)
 
 @Serializable
-internal data class RecentListSnapshot(val requestedAt: Long, val books: List<RecentBookSnapshot>)
+internal data class RecentListSnapshot(
+    val requestedAt: Long,
+    val books: List<RecentBookSnapshot>,
+    val offsetAwareTimestamps: Boolean = false,
+)
 
 private fun snapshotLeaf(value: String): String {
     val path = if (value.contains("://") || value.startsWith("file:", ignoreCase = true)) {

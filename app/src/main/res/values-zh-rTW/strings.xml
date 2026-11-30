@@ -29,6 +29,8 @@
     <string name="dashboard_komga_hint">點按進入 Komga 首頁</string>
     <string name="dashboard_no_history">尚未有閱讀記錄</string>
     <string name="dashboard_enter_source">進入來源</string>
+    <string name="dashboard_recent_not_synced">未同步</string>
+    <string name="dashboard_recent_sync_conflict">進度衝突</string>
     <string name="tab_library">庫</string>
     <string name="tab_lists">列表</string>
     <string name="tab_downloads">下載</string>

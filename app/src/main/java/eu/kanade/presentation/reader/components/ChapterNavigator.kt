@@ -2,8 +2,9 @@ package eu.kanade.presentation.reader.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -59,7 +62,6 @@ import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.util.system.EinkMotion
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import kotlinx.coroutines.flow.collect
 import kotlin.math.roundToInt
 
 enum class ChapterNavigatorType {
@@ -163,28 +165,26 @@ fun ChapterNavigator(
         }
     }
 
-    // SY --> Komiho: 按压进度条（点击轨道或开始拖动）才展开缩略图条。
-    // gestureActive：从按下到松手全程为 true —— 这段时间内预览条只画占位，**一次取图请求都不发**。
-    // 原来用 sliderDragged 判断，按下但还没移动的那一瞬间仍是 false，会先发一批请求，
-    // 接着又被拖动取消（阻塞式 SMB 读取消不掉，白占内存，issue #17）。
     var gestureActive by remember { mutableStateOf(false) }
-    LaunchedEffect(interactionSource, previewSupported) {
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    if (previewSupported) {
-                        previewOpen = true
-                        gestureActive = true
-                    }
-                }
-
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
+    val sliderTouchObserver = if (previewSupported) {
+        Modifier.pointerInput(Unit) {
+            // The slider cancels its press interaction when the drag starts. Observe the
+            // pointer without consuming it so previews wait for the actual release.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                gestureActive = true
+                previewOpen = true
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                } finally {
                     gestureActive = false
                 }
-
-                else -> {}
             }
         }
+    } else {
+        Modifier
     }
     // SY --> Komiho: 页面真正发生变化后收尾：结束「滚动中」状态、清掉待跳转目标，
     // 预览条也一并收起（恢复「默认不出图」），滑块随之恢复跟随 currentPage。
@@ -219,6 +219,8 @@ fun ChapterNavigator(
     // SY <--
     Box(modifier) {
         if (type.isHorizontal()) {
+            val isRtl = type == ChapterNavigatorType.HORIZONTAL_RTL
+            val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -226,20 +228,21 @@ fun ChapterNavigator(
             ) {
                 // SY --> 预览条在进度条上方（不遮挡进度条）；默认不显示，按压进度条后才展开。
                 if (thumbnailModelForPage != null && previewSupported && previewOpen) {
-                    PagePreviewStrip(
-                        centerPage = activePage,
-                        count = thumbnailCount,
-                        totalPages = totalPages,
-                        modelForPage = thumbnailModelForPage,
-                        // 按下/拖动中不生成缩略图（只占位），松手后才加载。
-                        loadImages = !gestureActive,
-                        onPageClick = commitJump,
-                        modifier = Modifier,
-                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                        PagePreviewStrip(
+                            centerPage = activePage,
+                            count = thumbnailCount,
+                            totalPages = totalPages,
+                            modelForPage = thumbnailModelForPage,
+                            // 按下/拖动中不生成缩略图（只占位），松手后才加载。
+                            loadImages = !gestureActive,
+                            onPageClick = commitJump,
+                        )
+                    }
                 }
                 // SY <--
                 HorizontalChapterNavigator(
-                    isRtl = type == ChapterNavigatorType.HORIZONTAL_RTL,
+                    isRtl = isRtl,
                     state = state,
                     onNextChapter = onNextChapter,
                     enabledNext = enabledNext,
@@ -253,7 +256,7 @@ fun ChapterNavigator(
                     mainAxisPadding = mainAxisPadding,
                     backgroundColor = backgroundColor,
                     buttonColor = buttonColor,
-                    modifier = Modifier,
+                    sliderModifier = sliderTouchObserver,
                 )
             }
         } else {
@@ -271,7 +274,7 @@ fun ChapterNavigator(
                 mainAxisPadding = mainAxisPadding,
                 backgroundColor = backgroundColor,
                 buttonColor = buttonColor,
-                modifier = Modifier,
+                sliderModifier = sliderTouchObserver,
             )
             // SY --> 竖向模式预览条浮在顶部居中（不挡侧边竖向滑块）；默认不显示，按压进度条后才展开。
             if (thumbnailModelForPage != null && previewSupported && previewOpen) {
@@ -405,6 +408,7 @@ fun HorizontalChapterNavigator(
     backgroundColor: Color,
     buttonColor: IconButtonColors,
     modifier: Modifier = Modifier,
+    sliderModifier: Modifier = Modifier,
 ) {
     val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -447,7 +451,8 @@ fun HorizontalChapterNavigator(
                             state = state,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 8.dp)
+                                .then(sliderModifier),
                             interactionSource = interactionSource,
                         )
 
@@ -490,6 +495,7 @@ fun VerticalChapterNavigator(
     backgroundColor: Color,
     buttonColor: IconButtonColors,
     modifier: Modifier = Modifier,
+    sliderModifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
@@ -526,7 +532,8 @@ fun VerticalChapterNavigator(
                     state = state,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 8.dp)
+                        .then(sliderModifier),
                     interactionSource = interactionSource,
                 )
 

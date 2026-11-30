@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.6" changeDate="December 1,2026">
+        <changelogtext>「最近」按实际阅读时间排序，修复 Komga 时间显示偏差，并标记未同步和进度冲突。</changelogtext>
+        <changelogtext>从「最近」打开 Komga 漫画时，可像从「库」或「继续阅读」一样选择冲突的阅读进度。重读已完成卷时，非末页会重新计为进行中。</changelogtext>
+        <changelogtext>进度条缩略图松手后才加载，排列跟随横向进度条方向。阅读工具栏打开时，断网提示和重试按钮会显示在可见位置。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.5" changeDate="November 30,2026">
         <changelogtext>页眉和页脚默认无背景，文字使用描边。可在「栏样式」中分别设置两处底色。</changelogtext>
         <changelogtext>修复 Komga 阅读进度条松手后缩略图空白的问题，并校正点选预览后的跳页。</changelogtext>

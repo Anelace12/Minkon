@@ -1487,7 +1487,10 @@ class ReaderViewModel @JvmOverloads constructor(
 
             val bookUrl = readerChapter.chapter.url
             if (bookUrl.startsWith(KomgaSource.BOOK_URL_PREFIX) && '/' in bookUrl.removePrefix(KomgaSource.BOOK_URL_PREFIX)) {
-                ProgressJournal(Injekt.get<Application>()).record(bookUrl, Position(pageIndex + 1, readerChapter.chapter.read))
+                // Komga tracks the page being read now, including when a finished book is reopened.
+                val lastPageIndex = readerChapter.pages?.lastIndex
+                val completed = lastPageIndex != null && pageIndex >= lastPageIndex
+                ProgressJournal(Injekt.get<Application>()).record(bookUrl, Position(pageIndex + 1, completed))
             }
 
             updateChapter.await(

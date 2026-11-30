@@ -6,6 +6,11 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.6" changeDate="December 1,2026">
+        <changelogtext>Recent sorts by reading time, displays Komga timestamps correctly, and labels unsynced progress and conflicts.</changelogtext>
+        <changelogtext>Recent now offers the same progress conflict choices as Library and Continue Reading. Revisiting an earlier page of a completed Komga volume marks it in progress again.</changelogtext>
+        <changelogtext>Page previews load after you release the slider and follow its horizontal direction. The offline message and retry button remain visible when the reader toolbar is open.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.5" changeDate="November 30,2026">
         <changelogtext>Header and footer text is outlined with no background by default. Set a background for either band in Band style.</changelogtext>
         <changelogtext>Fixed blank Komga thumbnails after releasing the reader's progress slider and corrected page jumps when tapping a preview.</changelogtext>

@@ -9,9 +9,20 @@ import app.mihonsy.komga.data.model.SeriesMetadataDto
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class EntryTabSnapshotsTest {
+    @Test fun legacyRecentSnapshotRetainsBooksWithoutClaimingTimestampAccuracy() {
+        val schema = RecentListSnapshot.serializer()
+        val old = Json.decodeFromString(schema, """{"requestedAt":42,"books":[{"bookId":"b","title":"Book","page":8,"totalPages":23,"readAt":12}]}""")
+
+        assertEquals(8, old.books.single().page)
+        assertFalse(old.offsetAwareTimestamps)
+        val fresh = old.copy(offsetAwareTimestamps = true)
+        assertTrue(Json.decodeFromString(schema, Json.encodeToString(schema, fresh)).offsetAwareTimestamps)
+    }
+
     @Test fun homePreviewStoresDisplayFieldsOnlyAndCannotMasqueradeAsFreshProgress() {
         val book = BookDto(
             "b", "/private-location/volume.cbz", url = "https://private-host/files/b?token=secret",

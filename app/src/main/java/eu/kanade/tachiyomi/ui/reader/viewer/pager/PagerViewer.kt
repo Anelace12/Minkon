@@ -16,6 +16,7 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.children
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.viewpager.widget.ViewPager
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.util.system.IReaderPageRipple
@@ -145,6 +146,17 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private var selectedAt = 0L
     private var wasPrepared = false
 
+    private fun heldStatusGravity(menuVisible: Boolean): Int =
+        Gravity.CENTER_HORIZONTAL or (if (menuVisible) Gravity.CENTER_VERTICAL else Gravity.TOP)
+
+    internal fun onReaderMenuVisibilityChanged(visible: Boolean) {
+        val panel = heldStatus ?: return
+        val gravity = heldStatusGravity(visible)
+        if ((panel.layoutParams as FrameLayout.LayoutParams).gravity != gravity) {
+            panel.updateLayoutParams<FrameLayout.LayoutParams> { this.gravity = gravity }
+        }
+    }
+
     private fun clearHeldFrame() {
         heldFrame?.let { pagerFrame.removeView(it) }
         heldFrame = null
@@ -189,7 +201,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             heldStatus = ReaderNetworkPanel(activity).also {
                 layer.addView(
                     it,
-                    FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+                    FrameLayout.LayoutParams(
+                        LayoutParams.WRAP_CONTENT,
+                        LayoutParams.WRAP_CONTENT,
+                        heldStatusGravity(activity.viewModel.state.value.menuVisible),
+                    ),
                 )
             }
             pagerFrame.addView(layer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
