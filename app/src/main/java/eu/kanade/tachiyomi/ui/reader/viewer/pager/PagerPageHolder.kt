@@ -12,6 +12,8 @@ import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
@@ -295,8 +297,15 @@ class PagerPageHolder(
                     failures.clear(physicalPage)
                     val remaining = failures.current
                     if (remaining != null) {
-                        if (previous != remaining) showErrorLayout(remaining)
+                        if (previous != remaining) {
+                            showErrorLayout(remaining)
+                            viewer.onDisplayStateChanged(this@PagerPageHolder)
+                        }
                         return@collectLatest
+                    }
+                    if (previous != null) {
+                        displayFailed = false
+                        viewer.onDisplayLoading(this@PagerPageHolder, physicalPage)
                     }
                 }
                 when (state) {
@@ -855,6 +864,8 @@ class PagerPageHolder(
         private set
     internal var displayFailed = false
         private set
+    internal val transportFailurePage: ReaderPage?
+        get() = failures.current?.takeIf { it.cause is KomgaTransportException }?.page
 
     override fun onImageLoaded() {
         if (failures.current != null) return
@@ -919,8 +930,16 @@ class PagerPageHolder(
             }
         }
 
-        errorLayout?.errorMessage?.text = with(context) { error?.formattedMessage }
-            ?: context.stringResource(MR.strings.decode_image_error)
+        errorLayout?.errorMessage?.text = if (error is KomgaTransportException) {
+            val resource = if (viewer.activity.viewModel.isKomgaNetworkConnected) {
+                R.string.komga_reader_failed_page
+            } else {
+                R.string.komga_reader_waiting_page
+            }
+            context.getString(resource, failure.page.number)
+        } else {
+            with(context) { error?.formattedMessage } ?: context.stringResource(MR.strings.decode_image_error)
+        }
 
         errorLayout?.root?.isVisible = true
         return errorLayout!!

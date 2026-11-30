@@ -171,8 +171,8 @@ class KomgaApiClient(
 
     // ---------- 书 ----------
 
-    suspend fun getBook(bookId: String): BookDto {
-        return get("/api/v1/books/$bookId", ObjectSerializer())
+    suspend fun getBook(bookId: String, cancelThroughBody: Boolean = false): BookDto {
+        return get("/api/v1/books/$bookId", ObjectSerializer(), cancelThroughBody = cancelThroughBody)
     }
 
     /** Next book in the series — GET /api/v1/books/{id}/next. null = no next. */
@@ -214,8 +214,8 @@ class KomgaApiClient(
         return page.content
     }
 
-    suspend fun getBookPages(bookId: String): List<PageDto> {
-        return get("/api/v1/books/$bookId/pages", ListSerializer())
+    suspend fun getBookPages(bookId: String, cancelThroughBody: Boolean = false): List<PageDto> {
+        return get("/api/v1/books/$bookId/pages", ListSerializer(), cancelThroughBody = cancelThroughBody)
     }
 
     /** 页图片 URL（阅读器加载用，需认证） */
@@ -667,6 +667,7 @@ class KomgaApiClient(
         serializer: kotlinx.serialization.KSerializer<T>,
         params: Map<String, *> = emptyMap<String, Any>(),
         cancelOnExit: Boolean = false,
+        cancelThroughBody: Boolean = false,
     ): T {
         return withIOContext {
             val urlBuilder = apiUrl(path).toHttpUrl().newBuilder().apply { addParams(params) }
@@ -676,11 +677,17 @@ class KomgaApiClient(
                 .get()
                 .build()
             val call = client.newCall(request)
-            val response = if (cancelOnExit) call.await() else call.execute()
-            response.use { resp ->
-                handleResponse(resp) { body ->
+            fun parseResponse(resp: Response): T {
+                return handleResponse(resp) { body ->
                     json.decodeFromString(serializer, body)
                 } ?: throw KomgaException("响应为空")
+            }
+            if (cancelThroughBody) {
+                return@withIOContext call.consumeKomgaResponse { response, _ -> parseResponse(response) }
+            }
+            val response = if (cancelOnExit) call.await() else call.execute()
+            response.use {
+                parseResponse(it)
             }
         }
     }

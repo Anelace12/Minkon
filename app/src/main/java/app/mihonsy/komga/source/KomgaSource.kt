@@ -7,18 +7,24 @@ import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
 import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.KomgaPreferences
+import app.mihonsy.komga.data.consumeKomgaResponse
 import app.mihonsy.komga.data.model.combinedTags
 import app.mihonsy.komga.data.withAppLanguage
+import eu.kanade.tachiyomi.network.HttpException
+import eu.kanade.tachiyomi.network.newCachelessCallWithProgress
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
 import okhttp3.Headers
+import okhttp3.Response
 import rx.Observable
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import java.io.IOException
 
 /**
  * Komiho V2 (R-1): app-internal Komga data source.
@@ -117,9 +123,13 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
     }
 
     override fun fetchPageList(chapter: SChapter): Observable<List<Page>> = Observable.fromCallable {
+        runBlocking { getPageList(chapter) }
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
         val bookId = chapter.url.substringAfterLast('/')
         val client = client()
-        val pageDtos = runBlocking { client.getBookPages(bookId) }
+        val pageDtos = client.getBookPages(bookId, cancelThroughBody = true)
 
         // Komiho: Komga 对 mediaProfile = EPUB 的书（含文字的 EPUB 电子书）**不提供图片页**。
         // 实测：GET /books/{id}/pages 返回空数组、GET /books/{id}/pages/{n}
@@ -128,9 +138,13 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
         // 这里在页列表为空时补一次书本信息查询，给出明确原因，避免阅读器只报通用的
         // 「没有图片」或者一直卡在加载态。
         if (pageDtos.isEmpty()) {
-            val profile = runCatching {
-                runBlocking { client.getBook(bookId) }.media.mediaProfile
-            }.getOrNull()
+            val profile = try {
+                client.getBook(bookId, cancelThroughBody = true).media.mediaProfile
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (profile.equals("EPUB", ignoreCase = true)) {
                 // 语言要跟随「应用语言」——本类的 context 是 AndroidSourceManager 传进来的
                 // application context，未套用 KomgaBaseActivity 的语言包装，直接取会落到
@@ -141,7 +155,7 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
             }
         }
 
-        pageDtos.mapIndexed { index, p ->
+        return pageDtos.mapIndexed { index, p ->
             val imageUrl = client.pageImageUrl(bookId, p.number)
             Page(index, url = imageUrl, imageUrl = imageUrl)
         }
@@ -150,6 +164,17 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
     // Page.imageUrl is already the final Komga image URL — never resolve via network.
     override fun fetchImageUrl(page: Page): Observable<String> =
         Observable.just(page.imageUrl ?: page.url)
+
+    internal suspend fun transferReaderImage(
+        page: Page,
+        onRequestFailure: (IOException) -> IOException,
+        consume: (Response, () -> Unit) -> Unit,
+    ) {
+        client.newCachelessCallWithProgress(imageRequest(page), page).consumeKomgaResponse(onRequestFailure) { response, checkActive ->
+            if (!response.isSuccessful) throw HttpException(response.code)
+            consume(response, checkActive)
+        }
+    }
 
     // Komga 的 manga/chapter url 使用内部 scheme `komga://series|book/{id}`，并非真实
     // 网页 URL。Mihon 的默认 getChapterUrl()/getMangaUrl() 会做 `baseUrl + url`，拼出

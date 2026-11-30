@@ -118,7 +118,14 @@ import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.sync.ProgressJournal
 import app.mihonsy.komga.data.sync.Position
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaRecovery
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
+import eu.kanade.tachiyomi.ui.reader.loader.komgaReaderRoute
+import eu.kanade.tachiyomi.ui.reader.loader.komgaReaderRoutes
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -162,6 +169,63 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
+
+    private val komgaRecovery = KomgaRecovery()
+    private var komgaNetworkMonitor: Job? = null
+    private var visibleKomgaLoader: KomgaPageLoader? = null
+    private val visibleKomgaPages = mutableMapOf<ReaderPage, Job>()
+    private val openingRetry = MutableStateFlow(0L)
+    private val _komgaOpeningRecovery = MutableStateFlow<KomgaOpeningRecovery?>(null)
+    internal val komgaOpeningRecovery = _komgaOpeningRecovery.asStateFlow()
+    internal val isKomgaNetworkConnected get() = komgaRecovery.state.value.network != null
+
+    internal data class KomgaOpeningRecovery(val page: Int, val busy: Boolean, val failure: Throwable?)
+
+    internal fun setKomgaReaderForeground(foreground: Boolean) {
+        if (komgaNetworkMonitor != null && foreground) {
+            komgaRecovery.updateNetwork(Injekt.get<Application>().komgaReaderRoute())
+        }
+        komgaRecovery.setForeground(foreground)
+        if (!foreground) visibleKomgaLoader?.cancelAutomaticRetries(retainVisibility = true)
+    }
+
+    internal fun retryKomgaOpening() {
+        if (_komgaOpeningRecovery.value?.busy == false) openingRetry.update { it + 1 }
+    }
+
+    internal fun clearVisibleKomgaPages() {
+        visibleKomgaLoader?.cancelAutomaticRetries()
+        visibleKomgaLoader = null
+        visibleKomgaPages.values.forEach { it.cancel() }
+        visibleKomgaPages.clear()
+    }
+
+    internal fun refreshVisibleKomgaPages(page: ReaderPage, extra: ReaderPage?) {
+        val pageLoader = page.chapter.pageLoader as? KomgaPageLoader
+        if (visibleKomgaLoader !== pageLoader) {
+            clearVisibleKomgaPages()
+            visibleKomgaLoader = pageLoader
+        }
+        if (pageLoader == null) return
+        val other = extra?.takeIf { it !is InsertPage && it.chapter === page.chapter }
+        pageLoader.select(page.index, other?.index)
+        val targets = listOfNotNull(page, other)
+        val iterator = visibleKomgaPages.iterator()
+        while (iterator.hasNext()) {
+            val (old, job) = iterator.next()
+            if (targets.none { it === old }) {
+                job.cancel()
+                iterator.remove()
+            }
+        }
+        for (target in targets) {
+            visibleKomgaPages.getOrPut(target) {
+                viewModelScope.launch {
+                    komgaRecovery.recoverPage(target.statusFlow) { pageLoader.retryPageAutomatically(target) }
+                }
+            }
+        }
+    }
 
     // SY --> Komiho: 非流化缓存（远程整本下载）进度（值域 0f..1f，null = 无进度/转圈）。
     // 由 ChapterLoader 的 onCacheProgress 写入，ReaderActivity 收集后驱动加载指示器。
@@ -511,6 +575,12 @@ class ReaderViewModel @JvmOverloads constructor(
                     if (chapterId == -1L) chapterId = initialChapterId
 
                     val context = Injekt.get<Application>()
+                    if (source is KomgaSource && komgaNetworkMonitor == null) {
+                        komgaRecovery.updateNetwork(context.komgaReaderRoute())
+                        komgaNetworkMonitor = context.komgaReaderRoutes()
+                            .onEach(komgaRecovery::updateNetwork)
+                            .launchIn(viewModelScope)
+                    }
                     // val source = sourceManager.getOrStub(manga.source)
                     loader = ChapterLoader(
                         context = context,
@@ -524,6 +594,7 @@ class ReaderViewModel @JvmOverloads constructor(
                             _chapterCacheProgress.value = frac
                             _chapterCaching.value = true
                         },
+                        komgaNetworkGeneration = { komgaRecovery.generation },
                         // SY <--
                     )
 
@@ -537,11 +608,12 @@ class ReaderViewModel @JvmOverloads constructor(
                     if (chapterId != initialChapter.chapter.id) {
                         chapterId = initialChapter.chapter.id!!
                     }
-                    loadChapter(
-                        loader!!,
-                        initialChapter,
-                        /* SY --> */page, /* SY <-- */
-                    )
+                    val initialLoader = requireNotNull(loader)
+                    try {
+                        loadChapter(initialLoader, initialChapter, page)
+                    } catch (failure: KomgaTransportException) {
+                        startKomgaOpeningRecovery(initialLoader, initialChapter, page, failure)
+                    }
                     Result.success(true)
                 } else {
                     // Unlikely but okay
@@ -568,6 +640,49 @@ class ReaderViewModel @JvmOverloads constructor(
                 }
                 // SY <--
                 Result.failure(e)
+            }
+        }
+    }
+
+    private fun startKomgaOpeningRecovery(
+        loader: ChapterLoader,
+        chapter: ReaderChapter,
+        requestedPage: Int?,
+        initialFailure: KomgaTransportException,
+    ) {
+        val page = (requestedPage ?: chapter.chapter.last_page_read.toInt()).coerceAtLeast(0) + 1
+        val firstRequest = openingRetry.value
+        _komgaOpeningRecovery.value = KomgaOpeningRecovery(page, busy = false, failure = initialFailure)
+        viewModelScope.launch {
+            var lastEpisode = -1L
+            var handledRequest = firstRequest
+            var failure: Throwable = initialFailure
+            while (true) {
+                val (episode, request) = combine(komgaRecovery.state, openingRetry, ::Pair).first { (connection, manual) ->
+                    val transport = failure as? KomgaTransportException
+                    connection.foreground && (
+                        manual != handledRequest ||
+                            (transport != null && connection.canRetryAfter(maxOf(lastEpisode, transport.networkGeneration)))
+                    )
+                }
+                val manual = request != handledRequest
+                handledRequest = request
+                lastEpisode = episode.generation
+                for (attempt in 0 until (if (manual) 1 else 2)) {
+                    if (attempt == 1) delay(KomgaRecovery.RETRY_DELAY_MILLIS)
+                    if (!manual && komgaRecovery.state.value != episode) break
+                    _komgaOpeningRecovery.value = KomgaOpeningRecovery(page, busy = true, failure = null)
+                    try {
+                        loadChapter(loader, chapter, requestedPage)
+                        _komgaOpeningRecovery.value = null
+                        return@launch
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        failure = error
+                        _komgaOpeningRecovery.value = KomgaOpeningRecovery(page, busy = false, failure = error)
+                        if (error !is KomgaTransportException) break
+                    }
+                }
             }
         }
     }
@@ -836,7 +951,12 @@ class ReaderViewModel @JvmOverloads constructor(
      * read, update tracking services, enqueue downloaded chapter deletion, and updating the active chapter if this
      * [page]'s chapter is different from the currently active.
      */
-    fun onPageSelected(page: ReaderPage, currentPageText: String /* SY --> */, hasExtraPage: Boolean /* SY <-- */) {
+    fun onPageSelected(
+        page: ReaderPage,
+        currentPageText: String,
+        hasExtraPage: Boolean,
+        extraPage: ReaderPage? = null,
+    ) {
         // InsertPage doesn't change page progress
         if (page is InsertPage) {
             return
@@ -855,7 +975,7 @@ class ReaderViewModel @JvmOverloads constructor(
         maybeAutoWebtoonByAspectRatio(page)
 
         // Save last page read and mark as read if needed
-        (selectedChapter.pageLoader as? KomgaPageLoader)?.select(page.index)
+        refreshVisibleKomgaPages(page, extraPage)
         selectedPage = page
         selectedHasExtra = hasExtraPage
         if (page in renderedPages) commitRendered(page)

@@ -6,6 +6,11 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.4" changeDate="November 30,2026">
+        <changelogtext>The Komga reader automatically retries the current page after the connection returns. It keeps the last readable page visible and shows the target page number while waiting.</changelogtext>
+        <changelogtext>Fixed a crash that could occur when fast page turns cancelled preloading.</changelogtext>
+        <changelogtext>The reader shows the book and volume while the first page loads. Search distinguishes editions with the same title and retains results when you return.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.3" changeDate="November 30,2026">
         <changelogtext>On cold startup, Minkon restores saved content for the starting tab: Recent, Home or Library. Other shelves and server requests can load after the first screen appears.</changelogtext>
         <changelogtext>Reader titles, the chapter list and reading settings now use consistent names under the selected naming preference, reducing repeated series names, volume numbers and scan tags.</changelogtext>

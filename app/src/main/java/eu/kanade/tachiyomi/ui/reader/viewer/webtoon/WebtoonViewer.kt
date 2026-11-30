@@ -340,6 +340,10 @@ class WebtoonViewer(
         val pages = page.chapter.pages ?: return
         logcat { "onPageSelected: ${page.number}/${pages.size}" }
         activity.onPageSelected(page)
+        if (activity.isOpeningKomgaReader) {
+            val position = adapter.items.indexOf(page)
+            (recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder)?.checkOpeningDisplay()
+        }
 
         // Preload next chapter once we're within the last 5 pages of the current chapter
         val inPreloadRange = pages.size - page.number < 5

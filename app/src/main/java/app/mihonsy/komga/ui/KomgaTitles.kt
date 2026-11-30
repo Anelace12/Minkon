@@ -71,12 +71,14 @@ object KomgaTitles {
     fun current(): Boolean = showTitles
 
     /** 系列显示名：开=标题，关=原始文件夹名（`url` 末段，URL 解码）。 */
-    fun series(series: SeriesDto): String {
-        if (showTitles) {
+    fun series(series: SeriesDto, useMetadata: Boolean = showTitles): String {
+        if (useMetadata) {
             return series.metadata.title?.takeIf { it.isNotBlank() } ?: series.name
         }
-        return lastPathSegment(series.url) ?: series.name
+        return originalSeriesName(series)
     }
+
+    internal fun originalSeriesName(series: SeriesDto): String = lastPathSegment(series.url) ?: series.name
 
     internal fun originalBookName(book: BookDto): String =
         KomgaNameCache.localReaderFile(book.url, book.name).orEmpty()

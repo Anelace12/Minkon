@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="komga_reader_loading_page">Loading page %1$d</string>
+    <string name="komga_reader_failed_page">Could not load page %1$d</string>
+    <string name="komga_reader_waiting_page">Waiting for a connection to load page %1$d</string>
+</resources>

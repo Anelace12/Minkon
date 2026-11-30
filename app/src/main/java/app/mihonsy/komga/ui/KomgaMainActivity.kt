@@ -208,6 +208,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -1067,6 +1069,7 @@ private fun KomgaMainScreen(
     var searchOpen by androidx.compose.runtime.key(currentTab, currentSourceId) {
         rememberSaveable { mutableStateOf(false) }
     }
+    var requestSearchFocus by remember(currentTab, currentSourceId) { mutableStateOf(false) }
     val searchUnderlay = androidx.compose.runtime.key(currentTab, currentSourceId) {
         androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     }
@@ -1423,7 +1426,10 @@ private fun KomgaMainScreen(
                         currentTabEnum != MainTab.Settings &&
                         currentTabEnum != MainTab.Sources
                     ) {
-                        androidx.compose.material3.IconButton(onClick = { searchOpen = !searchOpen }) {
+                        androidx.compose.material3.IconButton(onClick = {
+                            searchOpen = !searchOpen
+                            requestSearchFocus = searchOpen
+                        }) {
                             Icon(
                                 imageVector = if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
                                 contentDescription = if (searchOpen) composeStringResource(R.string.cd_close_search) else composeStringResource(R.string.cd_search),
@@ -1591,7 +1597,15 @@ private fun KomgaMainScreen(
                         } else {
                             val searchScope = KomgaSearchScope(client.readerScope, if (inLibrary) selectedLibraryId else null)
                             androidx.compose.runtime.key(searchScope) {
-                                EmbeddedSearch(client, Modifier.fillMaxSize(), displayMode, columns, searchScope) { id ->
+                                EmbeddedSearch(
+                                    client = client,
+                                    modifier = Modifier.fillMaxSize(),
+                                    displayMode = displayMode,
+                                    columns = columns,
+                                    searchScope = searchScope,
+                                    requestFocus = requestSearchFocus,
+                                    onFocusRequested = { requestSearchFocus = false },
+                                ) { id ->
                                     context.startActivity(Intent(context, KomgaSeriesActivity::class.java)
                                         .putExtra("seriesId", id)
                                         .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, searchScope.account))
@@ -1613,10 +1627,16 @@ private fun KomgaMainScreen(
                             scrollState = dashboardScroll,
                             refreshTick = revision(MainTab.Sources),
                             onOpenSource = ::openSourceFromDashboard,
-                            onResumeReading = { mangaId, chapterId, page ->
-                                context.startActivity(
-                                    ReaderActivity.newIntent(context, mangaId, chapterId, page, returnToCaller = true),
-                                )
+                            onResumeReading = { mangaId, chapterId, page, komgaTitle ->
+                                val openedAt = SystemClock.uptimeMillis()
+                                val reader = ReaderActivity.newIntent(context, mangaId, chapterId, page, returnToCaller = true)
+                                if (komgaTitle != null) {
+                                    KomgaReaderLauncher.recordOpeningStage(openedAt, "open-click")
+                                    reader.putExtra(KomgaReaderLauncher.OPENED_AT, openedAt)
+                                        .putExtra(KomgaReaderLauncher.OPENING_TITLE, komgaTitle)
+                                    KomgaReaderLauncher.recordOpeningStage(openedAt, "open-launch")
+                                }
+                                context.startActivity(reader)
                             },
                             onOpenLocation = { openLocationInApp(it) },
                         )
@@ -3093,6 +3113,7 @@ fun LibrarySeriesListRow(
     series: SeriesDto,
     onClick: () -> Unit,
     selected: Boolean = false,
+    subtitle: String? = null,
     onLongClick: () -> Unit = {},
 ) {
     Surface(
@@ -3115,6 +3136,15 @@ fun LibrarySeriesListRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(KomgaTitles.series(series), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     text = composeStringResource(R.string.series_books_summary, series.booksCount, series.booksReadCount, series.booksUnreadCount),
                     style = MaterialTheme.typography.bodySmall,
@@ -3148,6 +3178,7 @@ fun LibrarySeriesCard(
     selected: Boolean = false,
     onLongClick: () -> Unit = {},
     titleInside: Boolean = false,
+    subtitle: String? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -3220,6 +3251,15 @@ fun LibrarySeriesCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (subtitle != null) {
+                            Text(
+                                text = subtitle,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -3231,6 +3271,15 @@ fun LibrarySeriesCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -3774,6 +3823,13 @@ private val SearchAuthorsSaver = androidx.compose.runtime.saveable.listSaver<Lis
     restore = { values -> values.chunked(2).map { AuthorDto(it[0], it[1].ifEmpty { null }) } },
 )
 
+@Composable
+private fun SearchSeriesSubtitle.displayText(): String? = when {
+    ordinal == null -> label
+    label == null -> composeStringResource(R.string.komga_search_result_number, ordinal)
+    else -> composeStringResource(R.string.komga_search_result_number_and_folder, ordinal, label)
+}
+
 /** Search owns this tab body until Back or Close restores the browsing state. */
 @Composable
 private fun EmbeddedSearch(
@@ -3782,10 +3838,26 @@ private fun EmbeddedSearch(
     displayMode: LibraryDisplayMode,
     columns: Int,
     searchScope: KomgaSearchScope,
+    requestFocus: Boolean,
+    onFocusRequested: () -> Unit,
     onSeriesClick: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(requestFocus) {
+        if (requestFocus) {
+            searchFocus.requestFocus()
+            onFocusRequested()
+        }
+    }
+    fun openSeries(id: String) {
+        focusManager.clearFocus()
+        keyboard?.hide()
+        onSeriesClick(id)
+    }
     var query by rememberSaveable { mutableStateOf("") }
     // ── Komelia-style filter panel state (Tags / Authors) ──
     var selTags by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -3798,6 +3870,8 @@ private fun EmbeddedSearch(
     val hasFilter = selTags.isNotEmpty() || selAuthors.isNotEmpty()
     val hasCriteria = query.isNotBlank() || hasFilter
     var results by remember(query, selTags, selAuthors) { mutableStateOf<List<SeriesDto>?>(null) }
+    val useMetadata = KomgaTitles.current()
+    val subtitles = remember(results, useMetadata) { searchSeriesSubtitles(results.orEmpty(), useMetadata) }
     var error by remember(query, selTags, selAuthors) { mutableStateOf<String?>(null) }
     var fetching by remember(query, selTags, selAuthors) { mutableStateOf(false) }
     var submit by remember { mutableIntStateOf(0) }
@@ -3836,7 +3910,7 @@ private fun EmbeddedSearch(
                 onValueChange = { query = it },
                 placeholder = { Text(composeStringResource(R.string.search_series_hint)) },
                 singleLine = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(searchFocus),
             )
             TextButton(
                 onClick = { immediate = true; submit++ },
@@ -3949,7 +4023,16 @@ private fun EmbeddedSearch(
                 Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(composeStringResource(R.string.no_match_results), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(composeStringResource(R.string.no_match_results), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (query.isNotBlank()) {
+                        Text(
+                            text = composeStringResource(R.string.komga_search_try_full_title),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
             hasCriteria -> if (displayMode == LibraryDisplayMode.List) {
                 LazyColumn(
@@ -3961,7 +4044,8 @@ private fun EmbeddedSearch(
                         LibrarySeriesListRow(
                             client,
                             s,
-                            onClick = { onSeriesClick(s.id) },
+                            onClick = { openSeries(s.id) },
+                            subtitle = subtitles[s.id]?.displayText(),
                         )
                     }
                 }
@@ -3989,8 +4073,9 @@ private fun EmbeddedSearch(
                         LibrarySeriesCard(
                             client,
                             s,
-                            onClick = { onSeriesClick(s.id) },
+                            onClick = { openSeries(s.id) },
                             titleInside = isCompact,
+                            subtitle = subtitles[s.id]?.displayText(),
                         )
                     }
                 }
@@ -10886,7 +10971,7 @@ private fun SourceDashboardPane(
     scrollState: androidx.compose.foundation.ScrollState,
     refreshTick: Int,
     onOpenSource: (SourceEntry) -> Unit,
-    onResumeReading: (mangaId: Long, chapterId: Long, page: Int) -> Unit,
+    onResumeReading: (mangaId: Long, chapterId: Long, page: Int, komgaTitle: String?) -> Unit,
     /** 「打开文件位置」：切到对应来源的浏览页并定位到该文件所在目录（仅文件型来源可用）。 */
     onOpenLocation: (String) -> Unit,
 ) {
@@ -11004,11 +11089,12 @@ private fun SourceDashboardPane(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     recents.forEachIndexed { index, item ->
                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val openingTitle = item.title.takeIf { entry.kind == SourceKind.Komga }
                         DashboardRecentRow(
                             context = context,
                             item = item,
-                            onClick = { onResumeReading(item.mangaId, item.chapterId, item.page) },
-                            onReadFromStart = { onResumeReading(item.mangaId, item.chapterId, 0) },
+                            onClick = { onResumeReading(item.mangaId, item.chapterId, item.page, openingTitle) },
+                            onReadFromStart = { onResumeReading(item.mangaId, item.chapterId, 0, openingTitle) },
                             onDelete = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {

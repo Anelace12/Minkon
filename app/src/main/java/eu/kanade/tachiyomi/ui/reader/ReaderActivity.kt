@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import android.graphics.ColorMatrix
@@ -17,12 +18,14 @@ import android.graphics.RuntimeShader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.FrameLayout
 import android.view.View.LAYER_TYPE_HARDWARE
 import android.view.WindowManager
 import android.widget.Toast
@@ -93,10 +96,12 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import app.mihonsy.komga.ui.KomgaMainActivity
+import app.mihonsy.komga.ui.KomgaReaderLauncher
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibraryFirst
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
@@ -108,6 +113,7 @@ import mihon.core.common.archive.ArchivePasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderNetworkPanel
 import eu.kanade.tachiyomi.ui.reader.viewer.PaperPageTexture
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
@@ -126,10 +132,12 @@ import eu.kanade.presentation.util.ifSourcesLoaded
 import eu.kanade.tachiyomi.util.defaultReaderType
 import eu.kanade.tachiyomi.util.mangaType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -234,10 +242,16 @@ class ReaderActivity : BaseActivity() {
     private val windowInsetsController by lazy { WindowInsetsControllerCompat(window, window.decorView) }
 
     private var loadingIndicator: ReaderProgressIndicator? = null
+    private var komgaOpeningPanel: ReaderNetworkPanel? = null
 
     // Komiho: 普通打开书籍（首图解码 / 图像增强）期间的纯文字提示，不含进度环，
     // 与缓存进度环（正在缓存）视觉区分，避免混淆。
     private var openingHint: TextView? = null
+    private var komgaOpenedAt = 0L
+    private var openingKomgaChapter: ReaderChapter? = null
+    private var openingResourceWatch: Job? = null
+    private var openingFeedbackDrawn = false
+    internal val isOpeningKomgaReader get() = komgaOpenedAt > 0L
 
     var isScrollingThroughPages = false
         private set
@@ -282,6 +296,8 @@ class ReaderActivity : BaseActivity() {
 
         binding = ReaderActivityBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        komgaOpenedAt = intent.getLongExtra(KomgaReaderLauncher.OPENED_AT, 0L)
+        if (isOpeningKomgaReader) showOpeningHint()
         binding.setComposeOverlay()
 
         if (viewModel.needsInit()) {
@@ -316,6 +332,9 @@ class ReaderActivity : BaseActivity() {
         }
 
         config = ReaderConfig()
+        viewModel.komgaOpeningRecovery
+            .onEach(::showKomgaOpeningRecovery)
+            .launchIn(lifecycleScope)
         setMenuVisibility(viewModel.state.value.menuVisible)
         enableExhAutoScroll()
         // SY --> Komiho (issue #17): 内存吃紧时让出书库封面占用的内存（见函数注释）。
@@ -344,13 +363,17 @@ class ReaderActivity : BaseActivity() {
         viewModel.chapterCaching
             .onEach { caching ->
                 if (caching) loadingIndicator?.setLabel(getString(R.string.loading_caching))
+                if (isOpeningKomgaReader) {
+                    openingHint?.visibility = if (caching) View.INVISIBLE else View.VISIBLE
+                    loadingIndicator?.visibility = if (caching) View.VISIBLE else View.GONE
+                }
             }
             .launchIn(lifecycleScope)
 
         // Komiho: 首图绘制完成（或出错）后收起「正在打开」提示。
         viewModel.chapterOpening
             .onEach { opening ->
-                if (!opening) hideOpeningHint()
+                if (!opening && !isOpeningKomgaReader) hideOpeningHint()
             }
             .launchIn(lifecycleScope)
         // SY <--
@@ -842,6 +865,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        viewModel.setKomgaReaderForeground(false)
         lifecycleScope.launchNonCancellable {
             viewModel.updateHistory()
         }
@@ -857,6 +881,7 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onResume() {
         super.onResume()
+        viewModel.setKomgaReaderForeground(true)
         viewModel.restartReadTimer()
         setMenuVisibility(viewModel.state.value.menuVisible)
         // Komiho: 回到前台时检查一次远端是否已有更靠后的进度（多设备场景：
@@ -1419,8 +1444,11 @@ class ReaderActivity : BaseActivity() {
         // Komiho: 重建指示器时若正处于整本缓存，补上「正在缓存」文案，避免漏帧。
         if (viewModel.chapterCaching.value) {
             loadingIndicator?.setLabel(getString(R.string.loading_caching))
+        } else if (isOpeningKomgaReader) {
+            loadingIndicator?.visibility = View.GONE
         }
         binding.readerContainer.addView(loadingIndicator)
+        komgaOpeningPanel?.bringToFront()
 
         startPostponedEnterTransition()
     }
@@ -1486,7 +1514,9 @@ class ReaderActivity : BaseActivity() {
         // 实际先显示的页（requestedPage，自动翻章时为 0）若已处于 Ready/Error（预加载已解码、缓存命中，
         // 或翻到下一章复用已就绪首页），则无黑屏间隙，直接收起标志、不显示提示——否则 onPageLoaded
         // 因缓存复用不会再次触发，提示会残留在下一章图上很久才消失。
-        if (viewModel.chapterOpening.value && !viewModel.chapterCaching.value) {
+        if (isOpeningKomgaReader) {
+            watchOpeningResource(viewerChapters.currChapter)
+        } else if (viewModel.chapterOpening.value && !viewModel.chapterCaching.value) {
             val firstPage = viewerChapters.currChapter.pages
                 ?.getOrNull(viewerChapters.currChapter.requestedPage)
             val firstPageSettled = firstPage?.statusFlow?.value is Page.State.Ready ||
@@ -1532,20 +1562,111 @@ class ReaderActivity : BaseActivity() {
      */
     private fun showOpeningHint() {
         if (openingHint != null) return
-        openingHint = TextView(this).apply {
-            text = getString(R.string.loading_opening)
-            textSize = 14f
-            // 阅读器背景为深色，用浅灰保证可见；浅色背景下同为可读灰阶。
-            setTextColor(android.graphics.Color.LTGRAY)
+        val openedAt = komgaOpenedAt
+        openingHint = object : TextView(this) {
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                if (openedAt <= 0L || openingFeedbackDrawn) return
+                openingFeedbackDrawn = true
+                recordOpeningFrame(this, openedAt, "open-feedback", "draw")
+            }
+        }.apply {
+            val opening = getString(R.string.loading_opening)
+            val title = if (openedAt > 0L) intent.getStringExtra(KomgaReaderLauncher.OPENING_TITLE) else null
+            text = if (title.isNullOrBlank()) opening else "$opening\n$title"
+            textSize = if (openedAt > 0L) 16f else 14f
             gravity = Gravity.CENTER
             isClickable = false
             isFocusable = false
+            if (openedAt > 0L) {
+                maxLines = 4
+                ellipsize = TextUtils.TruncateAt.END
+                val inset = (24 * resources.displayMetrics.density).toInt()
+                setPadding(inset, inset, inset, inset)
+                updateOpeningHintColors(this, readerPreferences.readerTheme.get())
+            } else {
+                setTextColor(Color.LTGRAY)
+            }
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
         }
         binding.readerContainer.addView(openingHint)
+    }
+
+    private fun updateOpeningHintColors(hint: TextView, theme: Int) {
+        val light = when (theme) {
+            ReaderTheme.WHITE, ReaderTheme.PARCHMENT, ReaderTheme.KRAFT -> true
+            ReaderTheme.AUTOMATIC -> !baseContext.isNightMode()
+            else -> false
+        }
+        hint.setBackgroundColor(if (light) Color.WHITE else Color.BLACK)
+        hint.setTextColor(if (light) Color.BLACK else Color.WHITE)
+    }
+
+    private fun watchOpeningResource(chapter: ReaderChapter) {
+        if (openingKomgaChapter === chapter) return
+        openingKomgaChapter = chapter
+        val openedAt = komgaOpenedAt
+        KomgaReaderLauncher.recordOpeningStage(openedAt, "open-page-list-ready")
+        openingResourceWatch?.cancel()
+        val pages = chapter.pages.orEmpty()
+        if (pages.isEmpty()) return
+        val page = pages[chapter.requestedPage.coerceIn(0, pages.lastIndex)]
+        openingResourceWatch = lifecycleScope.launch {
+            when (page.statusFlow.first { it is Page.State.Ready || it is Page.State.Error }) {
+                is Page.State.Ready -> KomgaReaderLauncher.recordOpeningStage(
+                    openedAt, "open-page-source-ready", " page=${page.number}",
+                )
+                else -> Unit
+            }
+        }
+    }
+
+    private fun recordOpeningFrame(view: View, openedAt: Long, stage: String, fallbackSample: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.isHardwareAccelerated) {
+            view.viewTreeObserver.registerFrameCommitCallback {
+                KomgaReaderLauncher.recordOpeningStage(openedAt, stage, " sample=commit")
+            }
+        } else {
+            KomgaReaderLauncher.recordOpeningStage(openedAt, stage, " sample=$fallbackSample")
+        }
+    }
+
+    /** Called during pre-draw with the visible page's actual image ready to draw. */
+    internal fun onPageDisplayReady(page: ReaderPage): Boolean {
+        if (!isOpeningKomgaReader || page.chapter !== openingKomgaChapter) return false
+        val openedAt = komgaOpenedAt
+        KomgaReaderLauncher.recordOpeningStage(openedAt, "open-image-ready", " page=${page.number}")
+        finishKomgaOpening()
+        recordOpeningFrame(binding.readerContainer, openedAt, "open", "pre-draw")
+        return true
+    }
+
+    internal fun onPageDisplayFailed(page: ReaderPage) {
+        if (!isOpeningKomgaReader || page.chapter !== openingKomgaChapter) return
+        KomgaReaderLauncher.recordOpeningStage(komgaOpenedAt, "open-page-error", " page=${page.number}")
+        finishKomgaOpening()
+    }
+
+    private fun onKomgaOpeningFailed() {
+        if (!isOpeningKomgaReader) return
+        KomgaReaderLauncher.recordOpeningStage(komgaOpenedAt, "open-chapter-error")
+        finishKomgaOpening()
+    }
+
+    private fun finishKomgaOpening() {
+        komgaOpenedAt = 0L
+        openingResourceWatch?.cancel()
+        openingResourceWatch = null
+        openingKomgaChapter = null
+        intent.removeExtra(KomgaReaderLauncher.OPENED_AT)
+        // The listener may run inside traversal. Make the hint disappear in this frame
+        // while leaving removal from the view tree to hideOpeningHint's posted cleanup.
+        openingHint?.visibility = View.INVISIBLE
+        hideOpeningHint()
+        viewModel.notifyFirstPageRendered()
     }
 
     private fun hideOpeningHint() {
@@ -1563,6 +1684,32 @@ class ReaderActivity : BaseActivity() {
      * Called from the presenter if the initial load couldn't load the pages of the chapter. In
      * this case the activity is closed and a toast is shown to the user.
      */
+    private fun showKomgaOpeningRecovery(state: ReaderViewModel.KomgaOpeningRecovery?) {
+        if (state == null) {
+            komgaOpeningPanel?.let { binding.readerContainer.removeView(it) }
+            komgaOpeningPanel = null
+            return
+        }
+        val panel = komgaOpeningPanel ?: ReaderNetworkPanel(this).also {
+            komgaOpeningPanel = it
+            binding.readerContainer.addView(
+                it,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+            )
+        }
+        onKomgaOpeningFailed()
+        val text = when {
+            state.busy -> getString(R.string.komga_reader_loading_page, state.page)
+            state.failure is KomgaTransportException -> getString(
+                if (viewModel.isKomgaNetworkConnected) R.string.komga_reader_failed_page else R.string.komga_reader_waiting_page,
+                state.page,
+            )
+            else -> state.failure?.localizedMessage ?: getString(R.string.komga_reader_failed_page, state.page)
+        }
+        panel.show(text, if (state.busy) null else viewModel::retryKomgaOpening)
+        panel.bringToFront()
+    }
+
     private fun setInitialChapterError(error: Throwable) {
         logcat(LogPriority.ERROR, error)
         finish()
@@ -1621,7 +1768,7 @@ class ReaderActivity : BaseActivity() {
      * bottom menu and delegates the change to the presenter.
      */
     @SuppressLint("SetTextI18n")
-    fun onPageSelected(page: ReaderPage, hasExtraPage: Boolean = false) {
+    fun onPageSelected(page: ReaderPage, hasExtraPage: Boolean = false, extraPage: ReaderPage? = null) {
         // SY -->
         val currentPageText = if (hasExtraPage) {
             val invertDoublePage = (viewModel.state.value.viewer as? PagerViewer)?.config?.invertDoublePages ?: false
@@ -1635,7 +1782,7 @@ class ReaderActivity : BaseActivity() {
         } else {
             "${page.number}"
         }
-        viewModel.onPageSelected(page, currentPageText, hasExtraPage)
+        viewModel.onPageSelected(page, currentPageText, hasExtraPage, extraPage)
         // SY <--
     }
 
@@ -1650,7 +1797,7 @@ class ReaderActivity : BaseActivity() {
         viewModel.maybeAutoWebtoonByAspectRatio(page)
         // Komiho: 触发「正在打开」窗口的章节首图绘制完成 → 收起提示。用 openingChapterId 而非
         // currentChapter 守卫，避免条漫自动追加 / 跨章切换时 currentChapter 切换滞后导致提示残留。
-        if (viewModel.chapterOpening.value &&
+        if (!isOpeningKomgaReader && viewModel.chapterOpening.value &&
             page.chapter.chapter.id != null &&
             page.chapter.chapter.id == viewModel.openingChapterId
         ) {
@@ -1912,6 +2059,7 @@ class ReaderActivity : BaseActivity() {
             readerPreferences.readerThemeChanges()
                 .onEach { theme ->
                     applyReaderBackground(theme)
+                    if (isOpeningKomgaReader) openingHint?.let { updateOpeningHintColors(it, theme) }
                     // Komiho: 页面纸纹随档位切换（纸档才叠，非纸档内部关闭）
                     PaperPageTexture.update(this@ReaderActivity, theme)
                 }

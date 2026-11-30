@@ -36,11 +36,10 @@ android {
     defaultConfig {
         applicationId = "app.minkon.reader"
 
-        // Komiho: 正式版按 `chore: 版本号 x.y.z 并同步 changelog [release]` 发 ——
-        // 工作流用这里的 versionName 组 tag（v{versionName}）并从 CHANGELOG*.md 抽该版本段落当说明，所以两者必须一致。
+        // 发布时同步 versionName、Git 标签、内置更新日志和 release-notes/ 中的版本说明。
         buildConfigField("boolean", "HAS_MODEL_ENGINE", includeNcnn.toString())
-        versionCode = 14
-        versionName = "0.2.3"
+        versionCode = 15
+        versionName = "0.2.4"
 
         buildConfigField("String", "UPSTREAM_VERSION", """"0.20.1"""")
 

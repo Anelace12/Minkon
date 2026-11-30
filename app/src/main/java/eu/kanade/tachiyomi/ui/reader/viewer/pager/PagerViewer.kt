@@ -1,13 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.os.SystemClock
-import app.mihonsy.komga.ui.KomgaReaderLauncher
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.drawable.BitmapDrawable
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -24,6 +22,7 @@ import eu.kanade.tachiyomi.util.system.IReaderPageRipple
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.source.model.Page
@@ -31,6 +30,7 @@ import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderItem
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderNetworkPanel
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
 import eu.kanade.tachiyomi.util.EnhanceBurst
@@ -137,7 +137,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     var currentPage: ReaderItem? = null
 
     private val uiPreferences: UiPreferences by injectLazy()
-    private var heldFrame: BitmapDrawable? = null
+    private var heldFrame: FrameLayout? = null
+    private var heldStatus: ReaderNetworkPanel? = null
     private var rippleTarget: ReaderPage? = null
     private var rippleForward = true
     private var pendingTiming: ReaderPage? = null
@@ -145,8 +146,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private var wasPrepared = false
 
     private fun clearHeldFrame() {
-        heldFrame?.let { pagerFrame.overlay.remove(it) }
+        heldFrame?.let { pagerFrame.removeView(it) }
         heldFrame = null
+        heldStatus = null
     }
 
     private fun beginDisplayChange(previous: ReaderItem?, next: ReaderItem, forward: Boolean) {
@@ -156,35 +158,25 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val target = (next as? ReaderPage)?.let(::getPageHolder)
         wasPrepared = target?.displayReady == true
         if (wasPrepared && target != null) onDisplayStateChanged(target)
-        if (!uiPreferences.isEinkModeActive || previous !is ReaderPage || next !is ReaderPage) {
+        if (previous !is ReaderPage || next !is ReaderPage ||
+            (!uiPreferences.isEinkModeActive && next.chapter.pageLoader !is KomgaPageLoader)
+        ) {
             clearHeldFrame()
             return
         }
         rippleTarget = next
         rippleForward = forward
-        if (target != null && (target.displayReady || target.displayFailed)) {
-            if (target.displayFailed) onDisplayStateChanged(target)
+        if (target?.displayFailed == true) pagerFrame.post { onDisplayStateChanged(target) }
+        if (target?.displayReady == true || (target?.displayFailed == true && target.transportFailurePage == null)) return
+        if (heldFrame != null) {
+            showHeldStatus(next)
             return
         }
-        if (heldFrame != null) return
         val old = getPageHolder(previous) ?: return
         if (!old.displayReady || old.width <= 0 || old.height <= 0) return
-        // Keep a single viewport-sized frame only on a cache miss. Hardware-only bitmaps
-        // cannot be drawn into a software canvas; those pages use the normal loading view.
+        // Hardware-only pages fall back to the normal loading view.
         val bitmap = try {
-            Bitmap.createBitmap(old.width, old.height, Bitmap.Config.RGB_565).also {
-                val canvas = Canvas(it)
-                old.draw(canvas)
-                val label = activity.getString(R.string.loading_opening)
-                val gap = 8 * activity.resources.displayMetrics.density
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    textSize = 14 * activity.resources.displayMetrics.scaledDensity
-                    color = Color.WHITE
-                }
-                canvas.drawRect(0f, 0f, paint.measureText(label) + 2 * gap, 2 * gap + paint.fontSpacing, paint)
-                paint.color = Color.BLACK
-                canvas.drawText(label, gap, gap - paint.ascent(), paint)
-            }
+            Bitmap.createBitmap(old.width, old.height, Bitmap.Config.RGB_565).also { old.draw(Canvas(it)) }
         } catch (_: IllegalArgumentException) {
             return
         } catch (_: IllegalStateException) {
@@ -192,36 +184,67 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         } catch (_: OutOfMemoryError) {
             return
         }
-        heldFrame = BitmapDrawable(activity.resources, bitmap).also {
-            it.setBounds(0, 0, pagerFrame.width, pagerFrame.height)
-            pagerFrame.overlay.add(it)
+        heldFrame = FrameLayout(activity).also { layer ->
+            layer.background = BitmapDrawable(activity.resources, bitmap)
+            heldStatus = ReaderNetworkPanel(activity).also {
+                layer.addView(
+                    it,
+                    FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+                )
+            }
+            pagerFrame.addView(layer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
+        showHeldStatus(next)
+    }
+
+    private fun showHeldStatus(page: ReaderPage, onRetry: (() -> Unit)? = null) {
+        val message = when {
+            onRetry == null -> R.string.komga_reader_loading_page
+            activity.viewModel.isKomgaNetworkConnected -> R.string.komga_reader_failed_page
+            else -> R.string.komga_reader_waiting_page
+        }
+        heldStatus?.show(activity.getString(message, page.number), onRetry)
+    }
+
+    internal fun onDisplayLoading(holder: PagerPageHolder, page: ReaderPage) {
+        if (isCurrentItem(holder.item)) showHeldStatus(page)
     }
 
     internal fun onDisplayStateChanged(holder: PagerPageHolder) {
         if (!isCurrentItem(holder.item)) return
         if (holder.displayFailed) {
-            clearHeldFrame()
-            rippleTarget = null
+            val failedPage = holder.transportFailurePage
+            if (failedPage != null && heldFrame != null) {
+                showHeldStatus(failedPage) { failedPage.chapter.pageLoader?.retryPage(failedPage) }
+            } else {
+                clearHeldFrame()
+                rippleTarget = null
+                activity.onPageDisplayFailed(holder.page)
+            }
             return
         }
         pagerFrame.doOnPreDraw {
             if (!isCurrentItem(holder.item) || !holder.displayReady) return@doOnPreDraw
             clearHeldFrame()
+            val opened = activity.onPageDisplayReady(holder.page)
+            if (opened) {
+                pagerFrame.post {
+                    if (isCurrentItem(holder.item)) prewarmAdjacentPages(forward = true)
+                }
+            }
             if (pendingTiming === holder.page) {
                 pendingTiming = null
-                val intent = activity.intent
-                val openedAt = intent.getLongExtra(KomgaReaderLauncher.OPENED_AT, 0L)
-                intent.removeExtra(KomgaReaderLauncher.OPENED_AT)
-                val start = if (openedAt > 0) openedAt else selectedAt
-                val kind = if (openedAt > 0) "open" else if (wasPrepared) "ready-turn" else "load-turn"
-                val record = Runnable {
-                    android.util.Log.d("MinkonFrame", "$kind elapsedMs=${SystemClock.uptimeMillis() - start}")
-                }
-                if (android.os.Build.VERSION.SDK_INT >= 29 && pagerFrame.isHardwareAccelerated) {
-                    pagerFrame.viewTreeObserver.registerFrameCommitCallback(record)
-                } else {
-                    record.run()
+                if (!opened && !activity.isOpeningKomgaReader) {
+                    val start = selectedAt
+                    val kind = if (wasPrepared) "ready-turn" else "load-turn"
+                    val record = Runnable {
+                        android.util.Log.d("MinkonFrame", "$kind elapsedMs=${SystemClock.uptimeMillis() - start}")
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 29 && pagerFrame.isHardwareAccelerated) {
+                        pagerFrame.viewTreeObserver.registerFrameCommitCallback(record)
+                    } else {
+                        record.run()
+                    }
                 }
             }
             if (rippleTarget !== holder.page) return@doOnPreDraw
@@ -551,9 +574,14 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             // 表现就是「停在某页显示 skip」。这个标记同时是可见页优先与打断守卫的参考值。
             (page as? ReaderPage)?.let { Waifu2x.visiblePageIndex = it.index }
             when (page) {
-                is ReaderPage -> onReaderPageSelected(page, allowPreload, forward, pagePair.second != null)
-                is ChapterTransition -> onTransitionSelected(page)
+                is ReaderPage -> onReaderPageSelected(page, allowPreload, forward, pagePair.second as? ReaderPage)
+                is ChapterTransition -> {
+                    activity.viewModel.clearVisibleKomgaPages()
+                    onTransitionSelected(page)
+                }
             }
+        } else if (page is ReaderPage && page !is InsertPage) {
+            activity.viewModel.refreshVisibleKomgaPages(page, pagePair.second as? ReaderPage)
         }
     }
 
@@ -580,10 +608,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Called when a [ReaderPage] is marked as active. It notifies the
      * activity of the change and requests the preload of the next chapter if this is the last page.
      */
-    private fun onReaderPageSelected(page: ReaderPage, allowPreload: Boolean, forward: Boolean, hasExtraPage: Boolean) {
+    private fun onReaderPageSelected(page: ReaderPage, allowPreload: Boolean, forward: Boolean, extraPage: ReaderPage?) {
         val pages = page.chapter.pages ?: return
         logcat { "onReaderPageSelected: ${page.number}/${pages.size}" }
-        activity.onPageSelected(page, hasExtraPage)
+        activity.onPageSelected(page, extraPage != null, extraPage)
 
         // Notify holder of page change
         getPageHolder(page)?.onPageSelected(forward)
@@ -601,7 +629,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
 
         // SY（A）：相邻页预热（前+后各一页），解码好等用户翻
-        prewarmAdjacentPages(forward)
+        if (!activity.isOpeningKomgaReader) prewarmAdjacentPages(forward)
     }
 
     /**
@@ -885,6 +913,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 activity.onPageSelected(
                     joinedItem?.first as? ReaderPage ?: page,
                     joinedItem?.second != null,
+                    joinedItem?.second as? ReaderPage,
                 )
             }
         } else {

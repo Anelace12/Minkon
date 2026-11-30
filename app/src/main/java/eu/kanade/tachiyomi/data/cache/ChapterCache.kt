@@ -13,9 +13,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okio.buffer
 import okio.sink
 import tachiyomi.core.common.util.system.logcat
@@ -43,16 +46,14 @@ class ChapterCache(
     private val scope = CoroutineScope(Job() + Dispatchers.Main)
 
     /** Cache class used for cache management.  */
-    private var diskCache = setupDiskCache(readerPreferences.cacheSize.get().toLong())
+    private val diskCache = setupDiskCache(readerPreferences.cacheSize.get().toLong())
+    private val imageWrites = mutableMapOf<String, ImageWrite>()
 
     init {
         readerPreferences.cacheSize.changes()
             .drop(1)
             .onEach {
-                // Save old cache for destruction later
-                val oldCache = diskCache
-                diskCache = setupDiskCache(it.toLong())
-                oldCache.close()
+                diskCache.maxSize = it.toLong() * 1024 * 1024
             }
             .launchIn(scope)
     }
@@ -197,6 +198,58 @@ class ChapterCache(
             editor?.abortUnlessCommitted()
         }
     }
+
+    // New loaders can start while previous loaders are still unwinding a cancelled body read.
+    internal suspend fun <T> withImageWrite(imageUrl: String, write: suspend () -> T): T {
+        val entry = synchronized(imageWrites) {
+            imageWrites.getOrPut(imageUrl, ::ImageWrite).also { it.users++ }
+        }
+        try {
+            return entry.mutex.withLock { write() }
+        } finally {
+            synchronized(imageWrites) {
+                if (--entry.users == 0) imageWrites.remove(imageUrl)
+            }
+        }
+    }
+
+    internal fun putReaderImageToCache(
+        imageUrl: String,
+        body: ResponseBody,
+        onReadFailure: (IOException) -> IOException,
+        checkActive: () -> Unit,
+    ) {
+        val editor = diskCache.edit(DiskUtil.hashKeyForDisk(imageUrl))
+            ?: throw IOException("Page cache is busy")
+        try {
+            val source = body.source()
+            val expectedSize = body.contentLength()
+            var size = 0L
+            editor.newOutputStream(0).sink().buffer().use { output ->
+                while (true) {
+                    checkActive()
+                    val count = try {
+                        source.read(output.buffer, DEFAULT_BUFFER_SIZE.toLong())
+                    } catch (e: IOException) {
+                        throw onReadFailure(e)
+                    }
+                    if (count == -1L) break
+                    size += count
+                    output.emitCompleteSegments()
+                }
+            }
+            if (size == 0L || (expectedSize >= 0L && expectedSize != size)) {
+                throw onReadFailure(IOException("Incomplete page image"))
+            }
+            checkActive()
+            editor.commit()
+            if (!isImageInCache(imageUrl)) throw IOException("Page cache write failed")
+        } finally {
+            editor.abortUnlessCommitted()
+        }
+    }
+
+    private class ImageWrite(val mutex: Mutex = Mutex(), var users: Int = 0)
 
     fun clear(): Int {
         var deletedFiles = 0

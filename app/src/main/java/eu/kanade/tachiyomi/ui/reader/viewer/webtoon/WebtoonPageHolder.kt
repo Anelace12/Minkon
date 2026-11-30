@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.content.res.Resources
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -10,6 +11,7 @@ import android.widget.FrameLayout
 import mihon.core.common.archive.ArchivePasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
 import androidx.core.view.isVisible
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updateMargins
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
@@ -106,6 +108,7 @@ class WebtoonPageHolder(
      * 所以「改设置要立刻生效」不受影响；只有设置没变时的重复绑定才会被跳过（画面还在，不需重画）。
      */
     private var renderedPage: ReaderPage? = null
+    private var decodedPage: ReaderPage? = null
     private var renderedEnhancementMode = -1
     private var renderedEnhancementKey = ""
 
@@ -114,6 +117,8 @@ class WebtoonPageHolder(
 
         frame.onImageLoaded = {
             onImageDecoded()
+            decodedPage = page
+            checkOpeningDisplay()
             // MihonSY: with "original resolution" the image is drawn at 1:1 pixels, but the
             // view still measures its height at fit-width ratio (imageWidth * screenWidth),
             // which is taller than the 1:1 image and leaves a large black gap below each
@@ -140,7 +145,10 @@ class WebtoonPageHolder(
             KOMIHA_WEBTOON_TAG,
             "bind page=${page.index} id=${System.identityHashCode(this)}",
         )
-        if (this.page !== page) this.page?.let(viewer.activity.viewModel::onPageInvalidated)
+        if (this.page !== page) {
+            this.page?.let(viewer.activity.viewModel::onPageInvalidated)
+            decodedPage = null
+        }
         this.page = page
         loadJob?.cancel()
         loadJob = scope.launch { loadPageAndProcessStatus() }
@@ -196,6 +204,7 @@ class WebtoonPageHolder(
         // 转圈，表现为「转圈卡死，退出重进才恢复」。100+ 小图时回收/重绑极频繁，最易触发。
         // 清掉后重绑必走完整 setImage 重绘并隐藏转圈；非回收的重绑（适配器通知）不受影响。
         renderedPage = null
+        decodedPage = null
         renderedEnhancementMode = -1
         renderedEnhancementKey = ""
     }
@@ -389,12 +398,31 @@ class WebtoonPageHolder(
      */
     private fun setError(error: Throwable?) {
         page?.let(viewer.activity.viewModel::onPageInvalidated)
+        decodedPage = null
         progressContainer.isVisible = false
         initErrorLayout(error)
+        if (viewer.activity.isOpeningKomgaReader) {
+            checkOpeningDisplay()
+            return
+        }
         // Komiho: 触发「正在打开」窗口的章节首图解码失败 → 收起提示（与条漫页同源）。
         val pg = page
         if (pg != null && pg.chapter.chapter.id == viewer.activity.viewModel.openingChapterId) {
             viewer.activity.viewModel.notifyFirstPageRendered()
+        }
+    }
+
+    internal fun checkOpeningDisplay() {
+        if (!viewer.activity.isOpeningKomgaReader) return
+        val currentPage = page ?: return
+        if (decodedPage !== currentPage && errorLayout?.root?.isVisible != true) return
+        viewer.recycler.doOnPreDraw {
+            if (page !== currentPage || !frame.isShown || !frame.getGlobalVisibleRect(Rect())) return@doOnPreDraw
+            if (decodedPage === currentPage) {
+                viewer.activity.onPageDisplayReady(currentPage)
+            } else if (errorLayout?.root?.isVisible == true) {
+                viewer.activity.onPageDisplayFailed(currentPage)
+            }
         }
     }
 

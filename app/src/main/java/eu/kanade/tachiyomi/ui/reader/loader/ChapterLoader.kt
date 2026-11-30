@@ -56,6 +56,7 @@ class ChapterLoader(
     private val readerPrefs: ReaderPreferences,
     // SY --> Komiho: 非流化缓存（远程整本下载）进度回调（值域 0f..1f），挂接到 ViewModel 进度通道。
     private val onCacheProgress: (Float) -> Unit = {},
+    private val komgaNetworkGeneration: () -> Long = { 0L },
     // SY <--
 ) {
 
@@ -71,6 +72,8 @@ class ChapterLoader(
             return
         }
 
+        val failedKomgaLoader = (chapter.pageLoader as? KomgaPageLoader)
+            ?.takeIf { chapter.state is ReaderChapter.State.Error }
         chapter.state = ReaderChapter.State.Loading
         withIOContext {
             // Komiho (2026-10-04): 计时起点。判断「打开了却什么都没发生」时，只有起始行、
@@ -81,6 +84,7 @@ class ChapterLoader(
             logcat { "Loading pages for ${chapter.chapter.name} url=${chapter.chapter.url}" }
             // SY <--
             try {
+                failedKomgaLoader?.recycle()
                 val loader = getPageLoader(chapter)
                 chapter.pageLoader = loader
                 // SY --> Komiho: 记录实际选用的 PageLoader（EpubPageLoader / PdfPageLoader / 归档 / 散图目录）。
@@ -218,7 +222,7 @@ class ChapterLoader(
                         cbzFile.indexedArchiveHandle(context.applicationContext),
                     )
                 } else {
-                    KomgaPageLoader(chapter, pinned)
+                    KomgaPageLoader(chapter, pinned, networkGeneration = komgaNetworkGeneration)
                 }
             }
             // SY <--

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="komga_search_try_full_title">试试输入完整标题。</string>
+    <string name="komga_search_result_number" translatable="false">#%1$d</string>
+    <string name="komga_search_result_number_and_folder" translatable="false">#%1$d · %2$s</string>
+</resources>

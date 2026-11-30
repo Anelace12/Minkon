@@ -2,6 +2,8 @@ package app.mihonsy.komga.ui
 
 import android.app.AlertDialog
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaDbBridge
 import app.mihonsy.komga.data.KomgaNameCache
@@ -26,6 +28,11 @@ import kotlin.coroutines.resume
 
 object KomgaReaderLauncher {
     const val OPENED_AT = "app.minkon.reader.KOMGA_OPEN_UPTIME"
+    const val OPENING_TITLE = "app.minkon.reader.KOMGA_OPEN_TITLE"
+
+    internal fun recordOpeningStage(openedAt: Long, stage: String, details: String = "") {
+        Log.d("MinkonFrame", "$stage elapsedMs=${SystemClock.uptimeMillis() - openedAt} trace=$openedAt$details")
+    }
 
     suspend fun open(
         context: Context,
@@ -35,7 +42,8 @@ object KomgaReaderLauncher {
         knownSeries: SeriesDto? = null,
         localSummary: Boolean = false,
     ) {
-        val openedAt = android.os.SystemClock.uptimeMillis()
+        val openedAt = SystemClock.uptimeMillis()
+        recordOpeningStage(openedAt, "open-click")
         val key = client.bookUrl(bookId)
         val chapters = Injekt.get<ChapterRepository>()
         val journal = ProgressJournal(context)
@@ -97,10 +105,17 @@ object KomgaReaderLauncher {
         if (position != null) {
             chapters.update(ChapterUpdate(chapter.id, read = position.completed, lastPageRead = (position.page - 1).coerceAtLeast(0).toLong()))
         }
+        val titleBook = summary?.takeIf { it.id == bookId } ?: book
+        val seriesTitle = knownSeries?.takeIf { it.id == titleBook.seriesId }?.let(KomgaTitles::series)
+            ?: titleBook.seriesTitle.orEmpty()
+        val openingTitle = KomgaTitles.seriesVolumeLabel(seriesTitle, titleBook, KomgaTitles.current())
+            .ifBlank { KomgaTitles.book(titleBook) }
         withContext(Dispatchers.Main.immediate) {
+            recordOpeningStage(openedAt, "open-launch")
             context.startActivity(
                 ReaderActivity.newIntent(context, manga.id, chapter.id, page)
                     .putExtra(OPENED_AT, openedAt)
+                    .putExtra(OPENING_TITLE, openingTitle)
                     .putExtra(ReaderActivity.EXTRA_KOMGA_SERIES_ID, manga.url.substringAfterLast('/')),
             )
         }

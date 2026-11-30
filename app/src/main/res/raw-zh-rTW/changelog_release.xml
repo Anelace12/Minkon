@@ -5,6 +5,11 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.4" changeDate="November 30,2026">
+        <changelogtext>Komga 閱讀時，連線恢復後會自動重試目前因斷線載入失敗的頁面。等待時保留上一張可讀頁，並顯示目標頁碼。</changelogtext>
+        <changelogtext>修正快速翻頁時取消預載可能造成的當機。</changelogtext>
+        <changelogtext>開卷時顯示書名與卷號，直到第一張頁圖出現。同名搜尋結果附上可區別的版本資訊，返回後保留搜尋。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.3" changeDate="November 30,2026">
         <changelogtext>冷啟動會先恢復起始頁（「最近」、主頁或書庫）的本機內容，其他書架和伺服器請求可在首個畫面顯示後處理。</changelogtext>
         <changelogtext>閱讀器標題、章節列表和閱讀設定中的書名依所選命名方式保持一致，減少重複的系列名、卷號和掃描標籤。</changelogtext>

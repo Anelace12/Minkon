@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="komga_reader_loading_page">正在加载第 %1$d 页</string>
+    <string name="komga_reader_failed_page">第 %1$d 页加载失败</string>
+    <string name="komga_reader_waiting_page">等待网络以加载第 %1$d 页</string>
+</resources>

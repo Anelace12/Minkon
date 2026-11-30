@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.4" changeDate="November 30,2026">
+        <changelogtext>Komga 阅读时，连接恢复后会自动重试当前因断网加载失败的页。等待时保留上一张可读页并显示目标页码。</changelogtext>
+        <changelogtext>修复快速翻页时取消预加载可能导致的崩溃。</changelogtext>
+        <changelogtext>开卷时显示书名和卷号，直到首张页图出现。同名搜索结果附上可区分的版本信息，返回后保留搜索。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.3" changeDate="November 30,2026">
         <changelogtext>冷启动会先恢复起始页（「最近」、主页或书库）的本地内容，其他书架和服务器请求可在首屏显示后处理。</changelogtext>
         <changelogtext>阅读器标题、章节列表和阅读设置中的书名按所选命名方式保持一致，减少重复的系列名、卷号和扫描标签。</changelogtext>
