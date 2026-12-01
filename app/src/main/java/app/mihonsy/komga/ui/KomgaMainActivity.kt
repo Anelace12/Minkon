@@ -298,7 +298,6 @@ import eu.kanade.domain.ui.model.ThemeMode
 import eu.kanade.domain.ui.model.AppTheme
 // SY --> Komiho: E-Ink 模式（应用级设置入口）
 import eu.kanade.domain.ui.UiPreferences
-import eu.kanade.tachiyomi.util.system.RippleSpeed
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 // SY <--
@@ -4987,7 +4986,6 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
     // SY --> Komiho: E-Ink 模式。应用级设置，不在阅读器设置里。
     // 皮肤那部分在开启时一次性切到 AppTheme.EINK_PURE（见下方 item）。
     val uiPrefs = remember { Injekt.get<UiPreferences>() }
-    var rippleEnabled by remember { mutableStateOf(uiPrefs.einkPageRipple.get()) }
     val einkModeSel by remember { uiPrefs.einkMode.changes() }.collectAsState(initial = uiPrefs.einkMode.get())
     val colorEink by remember { uiPrefs.einkColorDisplay.changes() }.collectAsState(initial = uiPrefs.einkColorDisplay.get())
     var showScreenType by rememberSaveable { mutableStateOf(false) }
@@ -5003,12 +5001,6 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
         if (modeChanged) activity?.recreate()
     }
     var einkDisableAnimSel by remember { mutableStateOf(uiPrefs.einkDisableAnimation.get()) }
-    var einkGrayRenderSel by remember { mutableStateOf(uiPrefs.einkRenderGrayscale.get()) }
-    var einkKeepColorSel by remember { mutableStateOf(uiPrefs.einkKeepColorPages.get()) }
-    var einkLevelsSel by remember { mutableStateOf(uiPrefs.einkGrayLevelsOrDefault()) }
-    var monochromeQuantization by remember { mutableStateOf(uiPrefs.einkMonochromeQuantization.get()) }
-    val selectedEinkLevel = einkLevelsSel.takeIf { colorEink || monochromeQuantization }
-    var showEinkLevels by remember { mutableStateOf(false) }
 
     val currentLangLabel = when (prefs.appLanguage) {
         "zh-CN" -> composeStringResource(R.string.lang_zh_cn)
@@ -5089,39 +5081,6 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
                     onPreferenceClick = { showScreenType = true },
                 )
             }
-            if (eu.kanade.tachiyomi.util.system.IReaderPageRipple.isIReader) item {
-                SwitchPreferenceWidget(
-                    title = composeStringResource(R.string.eink_native_ripple),
-                    subtitle = composeStringResource(R.string.eink_native_ripple_desc),
-                    checked = rippleEnabled,
-                    onCheckedChanged = {
-                        rippleEnabled = it
-                        uiPrefs.einkPageRipple.set(it)
-                    },
-                )
-            }
-            if (rippleEnabled && eu.kanade.tachiyomi.util.system.IReaderPageRipple.isIReader) item {
-                val speed by remember { uiPrefs.einkRippleSpeed.changes() }
-                    .collectAsState(initial = uiPrefs.einkRippleSpeed.get())
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Text(composeStringResource(R.string.eink_ripple_speed), style = MaterialTheme.typography.titleSmall)
-                    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (choice in RippleSpeed.entries) {
-                            val label = when (choice) {
-                                RippleSpeed.SLOW -> R.string.eink_ripple_slow
-                                RippleSpeed.STANDARD -> R.string.eink_ripple_standard
-                                RippleSpeed.FAST -> R.string.eink_ripple_fast
-                            }
-                            FilterChip(
-                                selected = speed == choice,
-                                onClick = { uiPrefs.einkRippleSpeed.set(choice) },
-                                label = { Text(composeStringResource(label)) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            )
-                        }
-                    }
-                }
-            }
             item {
                 SwitchPreferenceWidget(
                     title = composeStringResource(R.string.settings_eink_disable_animation),
@@ -5134,38 +5093,6 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
                         // 口径也跟着变（见 EinkReaderDefaults）。
                         EinkReaderDefaults.sync()
                     },
-                )
-            }
-            if (colorEink) {
-                item {
-                    SwitchPreferenceWidget(
-                        title = composeStringResource(R.string.settings_eink_render_grayscale),
-                        subtitle = composeStringResource(R.string.settings_eink_render_grayscale_summary),
-                        checked = einkGrayRenderSel,
-                        onCheckedChanged = {
-                            einkGrayRenderSel = it
-                            uiPrefs.einkRenderGrayscale.set(it)
-                        },
-                    )
-                }
-                item {
-                    SwitchPreferenceWidget(
-                        title = composeStringResource(R.string.settings_eink_keep_color_pages),
-                        subtitle = composeStringResource(R.string.settings_eink_keep_color_pages_summary),
-                        checked = einkKeepColorSel,
-                        onCheckedChanged = {
-                            einkKeepColorSel = it
-                            uiPrefs.einkKeepColorPages.set(it)
-                        },
-                    )
-                }
-            }
-            item {
-                TextPreferenceWidget(
-                    title = composeStringResource(R.string.settings_eink_gray_levels),
-                    subtitle = selectedEinkLevel?.toString()
-                        ?: composeStringResource(R.string.settings_eink_gray_levels_unquantized),
-                    onPreferenceClick = { showEinkLevels = true },
                 )
             }
         }
@@ -5309,50 +5236,6 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
         )
     }
     // SY <--
-
-    if (showEinkLevels) {
-        val levels = UiPreferences.EINK_GRAY_LEVELS.toList()
-        val options = if (colorEink) levels else listOf(null) + levels
-        AlertDialog(
-            onDismissRequest = { showEinkLevels = false },
-            title = { Text(composeStringResource(R.string.settings_eink_gray_levels)) },
-            text = {
-                Column {
-                    options.forEach { level ->
-                        val label = level?.toString()
-                            ?: composeStringResource(R.string.settings_eink_gray_levels_unquantized)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (level != null) {
-                                        einkLevelsSel = level
-                                        uiPrefs.einkGrayLevels.set(level)
-                                    }
-                                    if (!colorEink) {
-                                        monochromeQuantization = level != null
-                                        uiPrefs.einkMonochromeQuantization.set(monochromeQuantization)
-                                    }
-                                    showEinkLevels = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(label, modifier = Modifier.weight(1f))
-                            if (selectedEinkLevel == level) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
-    }
 }
 
 private const val HOME_SECTION_DIVIDER = "__HOME_SECTION_DIVIDER__"

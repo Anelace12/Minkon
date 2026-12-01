@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
     <changelogversion versionName="0.2.7" changeDate="December 1,2026">
-        <changelogtext>黑白墨水屏模式下，「设置 → 外观 → 灰阶级数」新增「不量化」。该选项保留灰度转换，并保留更多灰阶细节。仍可选 4、8 或 16 级，默认 16 级。</changelogtext>
+        <changelogtext>灰阶级数、掌阅水波纹翻页与速度移至「设置 → 阅读 → E-Ink」，也可以在阅读器的「设置 → 常规」中调整。</changelogtext>
+        <changelogtext>黑白墨水屏新增「不量化」，漫画和 PDF 以黑白显示并保留更多灰阶细节。默认 16 级。</changelogtext>
         <changelogtext>修复部分 PNG 页面未应用所选灰阶级数的问题。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.2.6" changeDate="December 1,2026">

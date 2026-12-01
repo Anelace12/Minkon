@@ -14,6 +14,7 @@ import eu.kanade.presentation.reader.settings.MonochromeReaderFilter
 import eu.kanade.presentation.reader.settings.monochromeEinkActive
 import eu.kanade.presentation.reader.settings.UpscaleBenchmarkEntry
 import eu.kanade.presentation.reader.settings.ReaderHudEditorButton
+import eu.kanade.presentation.reader.settings.ReaderEinkSettings
 import eu.kanade.presentation.reader.settings.ImageEnhancementSection
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderBottomButton
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
@@ -90,7 +91,7 @@ object SettingsReaderScreen : SearchableSettings {
             ),
             SY <-- */
             getDisplayGroup(readerPreferences = readerPref),
-            getEInkGroup(readerPreferences = readerPref),
+            getEInkGroup(readerPreferences = readerPref, einkMode = einkMode),
             getReadingGroup(readerPreferences = readerPref),
             getPagedGroup(readerPreferences = readerPref),
             getWebtoonGroup(readerPreferences = readerPref),
@@ -173,7 +174,7 @@ object SettingsReaderScreen : SearchableSettings {
     }
 
     @Composable
-    private fun getEInkGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
+    private fun getEInkGroup(readerPreferences: ReaderPreferences, einkMode: Boolean): Preference.PreferenceGroup {
         val flashPageState by readerPreferences.flashOnPageChange.collectAsState()
 
         val flashMillisPref = readerPreferences.flashDurationMillis
@@ -186,7 +187,15 @@ object SettingsReaderScreen : SearchableSettings {
 
         return Preference.PreferenceGroup(
             title = "E-Ink",
-            preferenceItems = listOf(
+            preferenceItems = listOfNotNull(
+                if (einkMode) {
+                    Preference.PreferenceItem.CustomPreference(
+                        title = androidStringResource(R.string.settings_eink_gray_levels),
+                        content = { ReaderEinkSettings() },
+                    )
+                } else {
+                    null
+                },
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.flashOnPageChange,
                     title = stringResource(MR.strings.pref_flash_page),

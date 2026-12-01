@@ -114,16 +114,28 @@ abstract class ViewerConfig(
 
     init {
         val ui = Injekt.get<UiPreferences>()
-        combine(
+        val freezeAnimation = combine(
             ui.einkMode.changes(),
             ui.einkColorDisplay.changes(),
             ui.einkDisableAnimation.changes(),
+            ::freezeAnimatedPages,
+        )
+        val grayRendering = combine(
+            ui.einkMode.changes(),
+            ui.einkColorDisplay.changes(),
+            ui.einkRenderGrayscale.changes(),
             ui.einkMonochromeQuantization.changes(),
+            ui.einkKeepColorPages.changes(),
+        ) { einkMode, colorDisplay, colorGrayscale, monochromeQuantization, keepColorPages ->
+            val active = einkMode && if (colorDisplay) colorGrayscale else monochromeQuantization
+            (colorDisplay && keepColorPages).takeIf { active }
+        }
+        combine(
+            freezeAnimation,
+            grayRendering,
             ui.einkGrayLevels.changes(),
-        ) { einkMode, colorDisplay, disableAnimation, quantize, levels ->
-            val freeze = freezeAnimatedPages(einkMode, colorDisplay, disableAnimation)
-            val monochromeLevels = levels.takeIf { einkMode && !colorDisplay && quantize }
-            freeze to monochromeLevels
+        ) { freeze, keepColorPages, levels ->
+            freeze to keepColorPages?.let { keepColor -> levels to keepColor }
         }.distinctUntilChanged().drop(1).onEach { imagePropertyChangedListener?.invoke() }.launchIn(scope)
 
         readerPreferences.readWithLongTap

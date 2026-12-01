@@ -41,6 +41,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.util.lang.launchIO
@@ -345,8 +347,14 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     }
 
     init {
-        if (uiPreferences.isEinkModeActive && uiPreferences.einkPageRipple.get()) {
-            scope.launch(kotlinx.coroutines.Dispatchers.IO) { IReaderPageRipple.detect() }
+        if (IReaderPageRipple.isIReader) {
+            scope.launchIO {
+                combine(uiPreferences.einkMode.changes(), uiPreferences.einkPageRipple.changes()) { einkMode, ripple ->
+                    einkMode && ripple
+                }.distinctUntilChanged().collect { enabled ->
+                    if (enabled) IReaderPageRipple.detect()
+                }
+            }
         }
         pager.isVisible = false // Don't layout the pager yet
         pager.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)

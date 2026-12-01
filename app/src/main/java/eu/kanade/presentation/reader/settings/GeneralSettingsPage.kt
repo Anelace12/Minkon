@@ -44,6 +44,8 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     val einkMode by uiPreferences.einkMode.collectAsState()
 
+    ReaderEinkSettings()
+
     val flashPageState by screenModel.preferences.flashOnPageChange.collectAsState()
 
     val flashMillisPref = screenModel.preferences.flashDurationMillis

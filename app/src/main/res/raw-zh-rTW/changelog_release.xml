@@ -6,7 +6,8 @@
 -->
 <changelog bulletedList="true">
     <changelogversion versionName="0.2.7" changeDate="December 1,2026">
-        <changelogtext>黑白墨水屏模式下，「設定 → 外觀 → 灰階級數」新增「不量化」。此選項保留灰階轉換，並保留更多灰階細節。仍可選擇 4、8 或 16 級，預設為 16 級。</changelogtext>
+        <changelogtext>灰階級數、掌閱水波紋翻頁與速度移至「設定 → 閱讀 → E-Ink」，也可以在閱讀器的「設定 → 一般」中調整。</changelogtext>
+        <changelogtext>黑白墨水屏新增「不量化」，漫畫和 PDF 以黑白顯示並保留更多灰階細節。預設 16 級。</changelogtext>
         <changelogtext>修正部分 PNG 頁面未套用所選灰階級數的問題。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.2.6" changeDate="December 1,2026">

@@ -7,7 +7,8 @@
 -->
 <changelog bulletedList="true">
     <changelogversion versionName="0.2.7" changeDate="December 1,2026">
-        <changelogtext>In monochrome E Ink mode, Settings → Appearance → Gray levels now offers No quantization. It keeps grayscale conversion and preserves more tonal detail. The 4-, 8- and 16-level options are still available, with 16 as the default.</changelogtext>
+        <changelogtext>Gray levels, iReader ripple page turns and ripple speed are available under Settings → Reader → E-Ink and under Settings → General in the reader.</changelogtext>
+        <changelogtext>Monochrome E Ink now offers No quantization, which preserves more tonal detail while displaying comics and PDFs in grayscale. The default is 16 levels.</changelogtext>
         <changelogtext>Fixed an issue where some PNG pages skipped the selected gray-level quantization.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.2.6" changeDate="December 1,2026">
