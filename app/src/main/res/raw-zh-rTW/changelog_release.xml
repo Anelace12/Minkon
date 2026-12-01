@@ -5,6 +5,11 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.3.1" changeDate="December 2,2026">
+        <changelogtext>閱讀時依頁數與時間合併 Komga 進度更新，離開閱讀器時補傳。</changelogtext>
+        <changelogtext>墨水螢幕可從閱讀工具列手動全刷；頁首與頁尾預設隨翻頁更新，可切回即時更新。</changelogtext>
+        <changelogtext>改善大圖縮放、Komga 預取與快取頁面重新載入。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>灰階級數只套用於閱讀頁面，書架封面繼續使用各自的顯示和快取。</changelogtext>
         <changelogtext>修正部分 PNG、PDF 等頁面無法套用灰階級數的問題。調整後，準備中的頁面也會使用新的級數。</changelogtext>

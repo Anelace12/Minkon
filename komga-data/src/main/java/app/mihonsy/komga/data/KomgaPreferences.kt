@@ -237,15 +237,31 @@ class KomgaPreferences(context: Context) {
 
     private var migrated = false
 
-    fun hasConnection(): Boolean = connections().isNotEmpty()
+    private class ConnectionSnapshot(val raw: String, val connections: List<KomgaConnection>)
+
+    @Volatile
+    private var connectionSnapshot: ConnectionSnapshot? = null
+
+    fun hasConnection(): Boolean {
+        ensureMigrated()
+        val raw = prefs.getString(KEY_CONNECTIONS, null)
+        if (raw.isNullOrBlank() || raw == "[]") return false
+        return connections().isNotEmpty()
+    }
 
     fun connections(): List<KomgaConnection> {
         ensureMigrated()
         val raw = prefs.getString(KEY_CONNECTIONS, null)
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<KomgaConnection>>(raw) }
+        if (raw.isNullOrBlank()) {
+            connectionSnapshot = null
+            return emptyList()
+        }
+        connectionSnapshot?.let { if (it.raw == raw) return it.connections }
+        val decoded = runCatching { json.decodeFromString<List<KomgaConnection>>(raw) }
             .getOrDefault(emptyList())
             .map { it.decryptCredentials() }
+        connectionSnapshot = ConnectionSnapshot(raw, decoded)
+        return decoded
     }
 
     var activeConnectionId: String
@@ -290,6 +306,7 @@ class KomgaPreferences(context: Context) {
 
     /** 仅清除连接数据，保留显示/主题/语言等其他偏好（修旧 clear() 误清全部的 bug）。 */
     fun clearConnections() {
+        connectionSnapshot = null
         prefs.edit()
             .remove(KEY_CONNECTIONS)
             .remove(KEY_ACTIVE_CONNECTION_ID)
@@ -302,9 +319,12 @@ class KomgaPreferences(context: Context) {
     }
 
     private fun persist(list: List<KomgaConnection>) {
-        prefs.edit().putString(KEY_CONNECTIONS, json.encodeToString(list.map { it.encryptCredentials() })).apply()
+        val encoded = json.encodeToString(list.map { it.encryptCredentials() })
+        connectionSnapshot = ConnectionSnapshot(encoded, list.toList())
+        prefs.edit().putString(KEY_CONNECTIONS, encoded).apply()
     }
 
+    @Synchronized
     private fun ensureMigrated() {
         if (migrated) return
         migrated = true
@@ -356,6 +376,7 @@ class KomgaPreferences(context: Context) {
         )
 
     fun clear() {
+        connectionSnapshot = null
         prefs.edit().clear().apply()
     }
 

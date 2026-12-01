@@ -10,7 +10,8 @@ class SetupLibraryUpdateMigration : Migration {
 
     override suspend fun invoke(migrationContext: MigrationContext): Boolean {
         val context = migrationContext.get<Application>() ?: return false
-        LibraryUpdateJob.setupTask(context)
+        // Minkon does not use Mihon's extension-based library update job.
+        LibraryUpdateJob.setupTask(context, 0)
         return true
     }
 }

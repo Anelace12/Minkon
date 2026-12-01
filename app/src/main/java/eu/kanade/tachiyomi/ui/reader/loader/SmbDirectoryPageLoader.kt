@@ -54,6 +54,16 @@ internal class SmbDirectoryPageLoader(
         // smbj 的 File 是句柄不是 InputStream：getInputStream() 取实时流再读全量。
         // issue #16：readBytes() 的 ByteArrayOutputStream 反复 copyOf 扩容峰值可达 3～4 倍，
         // 多页预取叠加撑爆 512MB heap。这里按已知文件大小一次精确分配（峰值 1 倍）。
+        return try {
+            readPageBytesOnce(path, listedSize)
+        } catch (e: IOException) {
+            if (isRecycled) throw e
+            SmbSessionManager.invalidateShare(conn, path)
+            readPageBytesOnce(path, listedSize)
+        }
+    }
+
+    private fun readPageBytesOnce(path: String, listedSize: Long): ByteArray {
         return SmbSessionManager.openFile(conn, password, path).use { f ->
             val size = if (listedSize >= 0) listedSize else f.getFileInformation().standardInformation.endOfFile
             if (size > Int.MAX_VALUE) throw IOException("图片大小异常（$size 字节）：$path")

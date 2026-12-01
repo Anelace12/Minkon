@@ -34,9 +34,18 @@ object KomgaCredentialCrypto {
         KeyStore.getInstance(KEYSTORE).apply { load(null) }
     }
 
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     private fun getKey(): SecretKey {
-        val entry = keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry
-        return entry?.secretKey ?: generateKey()
+        cachedKey?.let { return it }
+        synchronized(this) {
+            cachedKey?.let { return it }
+            val entry = keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry
+            val key = entry?.secretKey ?: generateKey()
+            cachedKey = key
+            return key
+        }
     }
 
     private fun generateKey(): SecretKey {
@@ -86,6 +95,7 @@ object KomgaCredentialCrypto {
             }
             String(cipher.doFinal(data, IV_SIZE, data.size - IV_SIZE), Charsets.UTF_8)
         } catch (e: Exception) {
+            cachedKey = null
             logcat(LogPriority.WARN, e) { "[Komga] 凭据解密失败（Keystore 密钥丢失？），按空凭据处理" }
             ""
         }

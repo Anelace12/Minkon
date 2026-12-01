@@ -72,6 +72,7 @@ class SmbRandomAccessSource(
             } catch (e: Exception) {
                 // B：读失败先在本源内重开 file 重试一次（走 ensureOpen 重连）；
                 //    仅当重开也失败才精准作废该共享（不动同连接其它源），交由调用方重试自愈。
+                runCatching { f.close() }
                 file = null
                 total = -1L
                 val reopened = runCatching { ensureOpen() }.isSuccess

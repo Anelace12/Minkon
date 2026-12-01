@@ -269,8 +269,8 @@ object PagerPagePreparer {
         return withIOContext {
             try {
                 // C：整图一次性物化进内存 Buffer（共享分段），后续所有 peek/回放零重复 IO
-                val source1 = streamFn().buffered(16).use { Buffer().readFrom(it) }
-                val source2 = extraPage?.stream?.invoke()?.buffered(16)?.use { Buffer().readFrom(it) }
+                val source1 = streamFn().use { Buffer().readFrom(it) }
+                val source2 = extraPage?.stream?.invoke()?.use { Buffer().readFrom(it) }
                 // C：动图标志只嗅探一次，handleWideImage 等下游直接复用（旧实现会重复嗅探）
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source1) ||
                     (source2 != null && ImageUtil.isAnimatedAndSupported(source2))
@@ -363,7 +363,7 @@ object PagerPagePreparer {
         val retryable = bitmap != null && !enhancedOk &&
             EnhanceTimings.hasInterrupted(pageIndex) && !EnhanceTimings.hasSkipped(pageIndex)
         return PagerPreparedPage(
-            source = itemSource,
+            source = if (bitmap != null && !retryable) Buffer() else itemSource,
             source2 = null,
             isAnimated = isAnimated,
             background = background,
@@ -507,7 +507,7 @@ object PagerPagePreparer {
                 .diskCachePolicy(CachePolicy.DISABLED)
                 // Komiho: 只在真增强时置 true。E-Ink 灰阶化单独走灰阶化分支，
                 // 不该因此把解码目标抬到 2048 再回缩（白跑一趟高分辨率解码）。
-                .enhanced(enhancementMode != 0)
+                .enhanced(enhancementMode != 0 && !skipEnhance)
                 .customDecoder(true)
                 // Komiho 诊断：标出「这是预载请求」+ 页号，便于与 holder 侧请求区分。
                 .prewarm(true)

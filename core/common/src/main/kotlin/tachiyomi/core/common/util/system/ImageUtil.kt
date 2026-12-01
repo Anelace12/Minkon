@@ -135,9 +135,11 @@ object ImageUtil {
     // ⚠️ 绝对不能把 Java 流交给 BitmapFactory.decodeStream（原因见下方常量区的说明）。
     fun readImageSize(open: () -> InputStream?): Pair<Int, Int>? {
         val bounds = runCatching {
-            val head = readHead(open, BOUNDS_HEAD_BYTES) ?: return@runCatching null
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(head, 0, head.size, options)
+            readHeadBounds(open, INITIAL_BOUNDS_HEAD_BYTES, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) {
+                readHeadBounds(open, BOUNDS_HEAD_BYTES, options)
+            }
             options.outWidth to options.outHeight
         }.getOrNull()
         if (bounds != null && bounds.first > 0 && bounds.second > 0) return bounds
@@ -151,26 +153,7 @@ object ImageUtil {
         }.getOrNull()
     }
 
-    /*
-     * Komiho (2026-11-03): 为什么这里宁可多读一次字节，也不直接 BitmapFactory.decodeStream(stream)。
-     *
-     * 现场：OPPO PKJ110 / Android 17 上打开一本 EPUB，进程必崩 SIGSEGV（开不开图像增强都一样）。
-     * 系统给的 native 栈：
-     * ```
-     * __memmove_aarch64_nt
-     * art::JNI<false>::GetByteArrayRegion
-     * JavaInputStreamAdaptor::read          (libhwui.so)
-     * FrontBufferedStream::peek / SkCodec::MakeFromStream
-     * BitmapFactory.nativeDecodeStream
-     * android.graphics.BitmapFactory.decodeStream
-     * ImageUtil.readImageSize
-     * ReaderViewModel.measurePageAspectRatio   ← 自动条漫检测
-     * ```
-     * 崩点在框架「Java 流 → native」的适配层（GetByteArrayRegion 的 memmove 越界），与图片数据
-     * 本身无关；decodeByteArray 直接吃字节数组，完全不走那条适配层。
-     *
-     * 代价：只读尺寸时多读一次头部（BOUNDS_HEAD_BYTES，远小于一页图），换掉一处必崩的系统调用。
-     */
+    private const val INITIAL_BOUNDS_HEAD_BYTES = 32 * 1024
 
     /** 探测尺寸只读这么多字节：JPEG 的 SOF、PNG 的 IHDR、WebP 的 VP8X 都在这个范围内。 */
     private const val BOUNDS_HEAD_BYTES = 1024 * 1024
@@ -178,8 +161,8 @@ object ImageUtil {
     /** 整图解码的字节上限：超过按「解不了」处理，绝不为了解一张图把内存吃穿。 */
     private const val MAX_DECODE_BYTES = 64 * 1024 * 1024
 
-    /** 读流的前 [maxBytes] 字节（读到 EOF 就提前停）。 */
-    private fun readHead(open: () -> InputStream?, maxBytes: Int): ByteArray? = runCatching {
+    /** 读流的前 [maxBytes] 字节（读到 EOF 就提前停），直接原地解 bounds 不做额外 copyOf。 */
+    private fun readHeadBounds(open: () -> InputStream?, maxBytes: Int, options: BitmapFactory.Options) {
         open()?.use { stream ->
             val buf = ByteArray(maxBytes)
             var n = 0
@@ -188,9 +171,11 @@ object ImageUtil {
                 if (read <= 0) break
                 n += read
             }
-            if (n == 0) null else buf.copyOf(n)
+            if (n > 0) {
+                BitmapFactory.decodeByteArray(buf, 0, n, options)
+            }
         }
-    }.getOrNull()
+    }
 
     /** 读入整段图片字节（超过 [MAX_DECODE_BYTES] 直接放弃，返回 null）。 */
     private fun readAllBytes(open: () -> InputStream?): ByteArray? = runCatching {
@@ -328,7 +313,12 @@ object ImageUtil {
             drawBitmap(imageBitmap, part, singlePage, null)
         }
         val output = Buffer()
-        half.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        try {
+            half.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        } finally {
+            half.recycle()
+            imageBitmap.recycle()
+        }
 
         return output
     }
@@ -337,11 +327,17 @@ object ImageUtil {
         // Komiho: 解不出就原样返回，旋转失败不该变成错误页。
         val imageBitmap = decodeFullBitmap(imageSource) ?: return imageSource
         val rotated = rotateBitMap(imageBitmap, degrees)
+        if (rotated !== imageBitmap) imageBitmap.recycle()
 
         // 输出 JPEG，同样先压白底（透明区否则变黑）。
         val flattened = flattenOnWhite(rotated) ?: rotated
+        if (flattened !== rotated) rotated.recycle()
         val output = Buffer()
-        flattened.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        try {
+            flattened.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        } finally {
+            flattened.recycle()
+        }
 
         return output
     }
@@ -382,7 +378,12 @@ object ImageUtil {
         }
 
         val output = Buffer()
-        result.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        try {
+            result.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        } finally {
+            result.recycle()
+            imageBitmap.recycle()
+        }
         return output
     }
 
@@ -431,7 +432,12 @@ object ImageUtil {
         }
 
         val output = Buffer()
-        result.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        try {
+            result.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        } finally {
+            result.recycle()
+            imageBitmap.recycle()
+        }
         return output
     }
     // SY <--
@@ -1097,7 +1103,11 @@ object ImageUtil {
         progressCallback?.invoke(99)
 
         val output = Buffer()
-        result.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        try {
+            result.compress(Bitmap.CompressFormat.JPEG, 100, output.outputStream())
+        } finally {
+            result.recycle()
+        }
         progressCallback?.invoke(100)
         return output
     }

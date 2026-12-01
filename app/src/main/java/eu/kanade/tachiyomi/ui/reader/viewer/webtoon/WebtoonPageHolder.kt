@@ -359,6 +359,8 @@ class WebtoonPageHolder(
                 "render page=${currentPage.index} mode=$enhancementMode " +
                     "id=${System.identityHashCode(this)}",
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
             withUIContext {
@@ -431,6 +433,7 @@ class WebtoonPageHolder(
      */
     private fun onImageDecoded() {
         progressContainer.isVisible = false
+        progressIndicator.hide()
         removeErrorLayout()
     }
 

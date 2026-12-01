@@ -167,11 +167,17 @@ object EinkMotion {
                 // 冲掉，表现就是「只有第一个动画瞬时，之后照旧」（真机踩过）。所以先主动
                 // 调一次 getter 让监听拉起、初始发射落地，再延迟两拍重写目标值赢下竞争。
                 runCatching { getter?.invoke(scale) }
-                val view = activity.window.decorView
+                // Apply immediately on frame 0 so launch/resume animations don't ghost for the first 300ms.
+                runCatching { setter.invoke(scale, target) }
+                val weakView = java.lang.ref.WeakReference(activity.window.decorView)
+                val weakScale = java.lang.ref.WeakReference(scale)
                 listOf(300L, 1500L).forEach { delayMs ->
-                    view.postDelayed({
+                    weakView.get()?.postDelayed({
+                        val view = weakView.get() ?: return@postDelayed
+                        if (!view.isAttachedToWindow) return@postDelayed
+                        val s = weakScale.get() ?: return@postDelayed
                         runCatching {
-                            setter.invoke(scale, target)
+                            setter.invoke(s, target)
                             android.util.Log.i("EinkMotion", "compose durationScale → $target (+${delayMs}ms)")
                         }
                     }, delayMs)

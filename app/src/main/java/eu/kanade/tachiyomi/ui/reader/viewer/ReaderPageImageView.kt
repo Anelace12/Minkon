@@ -581,32 +581,47 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     ) &&
                     isStandardImageStream(data)
                 if (!enhancementOn) {
-                    setHardwareConfig(ImageUtil.canUseHardwareBitmap(data))
-                    // Komiho: 这里不能再用 `ImageSource.inputStream(data.inputStream())` ——
-                    // SSIV 的 OpenStreamProvider 明确标注「not reusable」，每次 openStream() 都返回
-                    // 同一个流实例。只要 SSIV 二次打开（View 复用换页 / 尺寸变化重建 / 首帧失败
-                    // 重试），拿到的就是已读空的流 → 它的 Decoder.init 里 newInstance 返回 null →
-                    // 抛 "Image decoder failed to initialize and get image size"。
-                    // 开「拆分双页」时一页被拆成两半、View 复用与重建最频繁，最先暴露。
-                    // 改为「字节物化一次 + 每次 openStream 给一条新流」，彻底消掉这个失效模式。
-                    val bytes = runCatching { data.readByteArray() }.getOrNull()
-                    eu.kanade.tachiyomi.diagnostic.DiagLog.d(
-                        "KomihoPageShow",
-                        "page=$pageIndex engine=ssiv type=$detectedType bytes=${bytes?.size ?: 0}",
-                    )
-                    if (bytes == null || bytes.isEmpty()) {
-                        onImageLoadError(
-                            IllegalStateException("页面数据为空，无法交给查看器解码（page=$pageIndex）"),
+                    val einkActive = Injekt.get<UiPreferences>().isEinkModeActive
+                    setHardwareConfig(!einkActive && ImageUtil.canUseHardwareBitmap(data))
+                    if (data is okio.Buffer) {
+                        val hasBytes = runCatching { data.peek().request(1) }.getOrDefault(false)
+                        if (!hasBytes) {
+                            onImageLoadError(
+                                IllegalStateException("页面数据为空，无法交给查看器解码（page=$pageIndex）"),
+                            )
+                            return@apply
+                        }
+                        eu.kanade.tachiyomi.diagnostic.DiagLog.d(
+                            "KomihoPageShow",
+                            "page=$pageIndex engine=ssiv type=$detectedType bytes=${data.size}",
                         )
-                        return@apply
+                        setImage(
+                            ImageSource.provider(
+                                object : InputProvider {
+                                    override fun openStream(): InputStream = data.peek().inputStream()
+                                },
+                            ),
+                        )
+                    } else {
+                        val bytes = runCatching { data.readByteArray() }.getOrNull()
+                        eu.kanade.tachiyomi.diagnostic.DiagLog.d(
+                            "KomihoPageShow",
+                            "page=$pageIndex engine=ssiv type=$detectedType bytes=${bytes?.size ?: 0}",
+                        )
+                        if (bytes == null || bytes.isEmpty()) {
+                            onImageLoadError(
+                                IllegalStateException("页面数据为空，无法交给查看器解码（page=$pageIndex）"),
+                            )
+                            return@apply
+                        }
+                        setImage(
+                            ImageSource.provider(
+                                object : InputProvider {
+                                    override fun openStream(): InputStream = ByteArrayInputStream(bytes)
+                                },
+                            ),
+                        )
                     }
-                    setImage(
-                        ImageSource.provider(
-                            object : InputProvider {
-                                override fun openStream(): InputStream = ByteArrayInputStream(bytes)
-                            },
-                        ),
-                    )
                     isVisible = true
                     return@apply
                 }

@@ -112,6 +112,10 @@ class UiPreferences(
     val einkBackupPageTransitionsWebtoonV2: Preference<Boolean> =
         preferenceStore.getBoolean("pref_eink_backup_page_transitions_webtoon_v2", false)
 
+    /** E-Ink 前的「音量键翻页」（`ReaderPreferences.readWithVolumeKeys`）。 */
+    val einkBackupReadWithVolumeKeys: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_eink_backup_read_with_volume_keys", false)
+
     /**
      * E-Ink 前的**皮肤**（`app.mihonsy.komga.data.KomgaPreferences.appTheme` 的 `AppTheme`
      * 枚举名字符串；空串 = 没有备份）。

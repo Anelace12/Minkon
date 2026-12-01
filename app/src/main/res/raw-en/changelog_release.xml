@@ -6,6 +6,11 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.3.1" changeDate="December 2,2026">
+        <changelogtext>Komga progress updates are batched while reading and flushed when leaving the reader.</changelogtext>
+        <changelogtext>Refresh the E Ink screen from the reader toolbar. The header and footer update on page turns by default, with a setting for live updates.</changelogtext>
+        <changelogtext>Improved large-image resizing, Komga prefetching and reopening evicted pages.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>Gray-level quantization applies to reading pages. Book covers use their own rendering and cache.</changelogtext>
         <changelogtext>Fixed gray-level quantization for some PNG, PDF and other pages. Pages still loading now use the updated gray level after you change it.</changelogtext>

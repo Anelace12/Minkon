@@ -24,6 +24,10 @@ import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.AndroidSourceManager
 import eu.kanade.tachiyomi.util.storage.CbzCrypto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -173,18 +177,11 @@ class AppModule(val app: Application) : InjektModule {
 }
 
 fun initExpensiveComponents(app: Application) {
-    // Asynchronously init expensive components for a faster cold start
-    ContextCompat.getMainExecutor(app).execute {
+    // Asynchronously warm core singletons off the main thread for a faster cold start;
+    // legacy DownloadManager and GetCustomMangaInfo are initialized lazily on demand.
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
         Injekt.get<NetworkHelper>()
-
         Injekt.get<SourceManager>()
-
         Injekt.get<Database>()
-
-        Injekt.get<DownloadManager>()
-
-        // SY -->
-        Injekt.get<GetCustomMangaInfo>()
-        // SY <--
     }
 }

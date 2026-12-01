@@ -18,12 +18,13 @@ class StartupArtworkTest {
     }.newDocumentBuilder().parse(File(src, relative)).documentElement
 
     @Test
-    fun launcherAndSystemSplashUseTheSameStaticMark() {
+    fun launcherMarksDistinguishDebugWhileSplashUsesTheStaticMark() {
         for (variant in listOf("main", "debug")) {
             for (icon in listOf("ic_launcher", "ic_launcher_round")) {
                 val doc = xml("$variant/res/mipmap-anydpi-v26/$icon.xml")
                 val foreground = doc.getElementsByTagName("foreground").item(0) as Element
-                assertEquals("@drawable/minkon_splash_mark", foreground.getAttributeNS(android, "drawable"))
+                val expected = if (variant == "debug") "@drawable/ic_launcher_debug_foreground" else "@drawable/minkon_splash_mark"
+                assertEquals(expected, foreground.getAttributeNS(android, "drawable"))
             }
         }
         val day = xml("main/res/drawable/minkon_splash_mark.xml")

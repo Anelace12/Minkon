@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.3.1" changeDate="December 2,2026">
+        <changelogtext>阅读时按页数和时间合并 Komga 进度更新，离开阅读器时补传。</changelogtext>
+        <changelogtext>墨水屏可从阅读工具栏手动全刷；页眉页脚默认随翻页更新，可切回实时刷新。</changelogtext>
+        <changelogtext>改进大图缩放、Komga 预取及缓存页回读。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>灰阶级数只应用于阅读页面，书架封面继续使用各自的显示和缓存。</changelogtext>
         <changelogtext>修复部分 PNG、PDF 等页面无法应用灰阶级数的问题。调整后，正在准备的页面也会使用新的级数。</changelogtext>

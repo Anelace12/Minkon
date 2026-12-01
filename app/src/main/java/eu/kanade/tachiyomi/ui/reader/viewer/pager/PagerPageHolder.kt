@@ -585,7 +585,7 @@ class PagerPageHolder(
     private class PhysicalPageReadException(val physicalPage: ReaderPage, cause: Exception) : Exception(cause)
 
     private fun readPhysicalPage(physicalPage: ReaderPage): Buffer = try {
-        requireNotNull(physicalPage.stream) { "Missing page stream" }.invoke().buffered(16).use { Buffer().readFrom(it) }
+        requireNotNull(physicalPage.stream) { "Missing page stream" }.invoke().use { Buffer().readFrom(it) }
     } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
         throw cancelled
     } catch (e: Exception) {

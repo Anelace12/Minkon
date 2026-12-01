@@ -105,6 +105,14 @@ object MihonSyEnhancer {
      * 侧钳回源尺寸（绝不放大）；任何失败返回入参本身。
      */
     private external fun nativeAreaDownscaleTo(bitmap: Bitmap, dstWidth: Int, dstHeight: Int, strength: Float): Bitmap
+    private external fun nativeAreaDownscaleToMode(
+        bitmap: Bitmap,
+        dstWidth: Int,
+        dstHeight: Int,
+        strength: Float,
+        kernel: Int,
+        hasAlpha: Boolean,
+    ): Bitmap
 
     /**
      * Komiho: CPU Guided Filter 漫画降噪（亮度引导强度缩放：只平滑亮度、三通道同乘一因子，
@@ -348,20 +356,20 @@ object MihonSyEnhancer {
             //  3 = Mitchell-Netravali（GPU/AI 路线降采样用）native side.)
             in 2..3 -> {
                 val scale = preferences.lanczosScale.get() / 100f
-                val argb = ensureArgb(src) ?: run {
+                val argb = ensureReadableArgb(src) ?: run {
                     onComplete?.invoke(false, SystemClock.uptimeMillis() - start, 0L)
                     return null
                 }
-                if (scale > 1f) {
+                val resampled = if (scale > 1f) {
                     when (mode) {
                         3 -> nativeResample(argb, scale, 1)
-                        // MihonSY: Spline36 (4) disabled.
-                        // 4 -> nativeResample(argb, scale, 2)
                         else -> nativeLanczosProcess(argb, scale)
                     }.takeUnless { it === argb }
                 } else {
                     null
                 }
+                if (argb !== src && argb !== resampled) argb.recycle()
+                resampled
             }
 
             // Komiho: GPU AI upscale (ncnn + Vulkan). Scale is fixed by the model (2x).
@@ -689,6 +697,7 @@ object MihonSyEnhancer {
         viewHeight: Int,
         isTallStrip: Boolean,
         strength: Float = 1f,
+        fastDownscale: Boolean = false,
     ): Bitmap {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
         if (viewWidth <= 0 || viewWidth == Int.MAX_VALUE) return bitmap
@@ -708,21 +717,18 @@ object MihonSyEnhancer {
         val targetH = maxOf(1, (bitmap.height * fit).roundToInt()).coerceAtMost(bitmap.height)
         if (targetW == bitmap.width && targetH == bitmap.height) return bitmap
 
-        // native 只读输入像素（输出是它自建的位图），无需 mutable —— 与 [ensureArgb] 的
-        // 可变要求不同，避免为一次降采样做整图拷贝。AI/重采样输出恒为 ARGB_8888，
-        // copy 路径纯防御。
-        val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) {
-            bitmap
-        } else {
-            try {
-                bitmap.copy(Bitmap.Config.ARGB_8888, false)
-            } catch (t: Throwable) {
-                null
-            }
-        } ?: return bitmap
+        val argb = ensureReadableArgb(bitmap) ?: return bitmap
 
+        val kernel = if (fastDownscale) 4 else 5
         val out: Bitmap? = try {
-            nativeAreaDownscaleTo(argb, targetW, targetH, strength.coerceIn(0.5f, 3f)).takeIf { it !== argb }
+            nativeAreaDownscaleToMode(
+                argb,
+                targetW,
+                targetH,
+                strength.coerceIn(0.5f, 3f),
+                kernel,
+                argb.hasAlpha(),
+            ).takeIf { it !== argb }
         } catch (t: Throwable) {
             logcat(LogPriority.WARN, t) { "Area downscale failed; keeping full size" }
             null
@@ -780,7 +786,7 @@ object MihonSyEnhancer {
         if (grayCount == 0) {
             // 整页彩色：钳位无效果，掩膜也不必建。
             if (argb !== src) {
-                src.recycle()
+                argb.recycle()
             }
             return src to null
         }
@@ -824,6 +830,19 @@ object MihonSyEnhancer {
             result.setPixels(pixels, 0, w, 0, 0, w, h)
         } catch (t: Throwable) {
             logcat(LogPriority.WARN, t) { "Chroma neutralize failed; keeping output" }
+        }
+    }
+
+    private fun ensureReadableArgb(input: Bitmap): Bitmap? {
+        if (input.config == Bitmap.Config.ARGB_8888) {
+            return input
+        }
+        return try {
+            val copied = input.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            copied.setHasAlpha(false)
+            copied
+        } catch (_: Throwable) {
+            null
         }
     }
 

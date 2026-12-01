@@ -173,13 +173,23 @@ actual class LocalSource(
         val existingFile = mangaDirFiles
             .firstOrNull { it.name == COMIC_INFO_FILE }
         val comicInfoArchiveFile = mangaDirFiles.firstOrNull { it.name == COMIC_INFO_ARCHIVE }
-        val comicInfoArchiveReader = comicInfoArchiveFile?.archiveReader(context)
-        val existingComicInfo =
-            (existingFile?.openInputStream() ?: comicInfoArchiveReader?.getInputStream(COMIC_INFO_FILE))?.use {
+        var isEncryptedArchive = false
+        val existingComicInfo = if (existingFile != null) {
+            existingFile.openInputStream().use {
                 AndroidXmlReader(it, StandardCharsets.UTF_8.name()).use { xmlReader ->
                     xml.decodeFromReader<ComicInfo>(xmlReader)
                 }
             }
+        } else {
+            comicInfoArchiveFile?.archiveReader(context)?.use { archiveReader ->
+                isEncryptedArchive = archiveReader.encrypted
+                archiveReader.getInputStream(COMIC_INFO_FILE)?.use {
+                    AndroidXmlReader(it, StandardCharsets.UTF_8.name()).use { xmlReader ->
+                        xml.decodeFromReader<ComicInfo>(xmlReader)
+                    }
+                }
+            }
+        }
         val newComicInfo = if (existingComicInfo != null) {
             manga.run {
                 existingComicInfo.copy(
@@ -201,7 +211,7 @@ actual class LocalSource(
             copyComicInfoFile(
                 xml.encodeToString(ComicInfo.serializer(), newComicInfo).byteInputStream(),
                 it,
-                comicInfoArchiveReader?.encrypted ?: false,
+                isEncryptedArchive,
             )
         }
     }

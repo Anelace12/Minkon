@@ -3,7 +3,7 @@
 Minkon 是面向 Android 手机、平板和墨水屏的漫画阅读器，以 Komiho 为直接源码基线。它支持 Komga、本地文件、SMB 和 WebDAV，产品重点是掌阅 Air 3 Pro 上的书架浏览、阅读首图、翻页和断网恢复。`Komga`、`MihonSY`、`tachiyomi` 等包名和 Gradle 属性保留了上游命名，定位入口以源码和 Manifest 为准。[项目介绍](README.md) · [源码沿革与许可证](THIRD_PARTY.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.3.0`（`versionCode 19`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.3.0 版本说明](release-notes/v0.3.0.md)
+当前构建版本为 Minkon `0.3.1`（`versionCode 20`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.3.1 版本说明](release-notes/v0.3.1.md)
 <!-- project-versions:end -->
 
 接手本轮先读 [Air 3 Pro 当前交接](docs/air3pro-optimization-plan.md)，认领、验证与交接结果随阶段提交更新。接手时先运行 `git status --short --branch` 和 `git log -5 --oneline`，确认当前改动、对照提交和测试 APK 来自哪次构建。保留其他人正在进行的修改。发行对照使用相应 Git 标签及其提交，工作区的构建版本取自 Gradle。

@@ -1,9 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.assist.AssistContent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -18,6 +20,7 @@ import android.graphics.RuntimeShader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Debug
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -27,6 +30,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.FrameLayout
 import android.view.View.LAYER_TYPE_HARDWARE
+import android.view.View.LAYER_TYPE_NONE
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
@@ -48,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -243,6 +248,8 @@ class ReaderActivity : BaseActivity() {
 
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var komgaOpeningPanel: ReaderNetworkPanel? = null
+    private var hudRefreshTrigger by mutableIntStateOf(0)
+    private var customBrightnessJob: Job? = null
 
     // Komiho: 普通打开书籍（首图解码 / 图像增强）期间的纯文字提示，不含进度环，
     // 与缓存进度环（正在缓存）视觉区分，避免混淆。
@@ -293,6 +300,12 @@ class ReaderActivity : BaseActivity() {
         windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
         super.onCreate(savedInstanceState)
+
+        if (eu.kanade.tachiyomi.util.system.IReaderPageRipple.isIReader) {
+            lifecycleScope.launchIO {
+                eu.kanade.tachiyomi.util.system.IReaderPageRipple.detect()
+            }
+        }
 
         binding = ReaderActivityBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -417,7 +430,7 @@ class ReaderActivity : BaseActivity() {
                     }
 
                     ReaderViewModel.Event.PageChanged -> {
-                        displayRefreshHost.flash()
+                        displayRefreshHost.flash(this@ReaderActivity)
                     }
 
                     // Komiho: 同步拉到更靠后的进度 → 跟随跳页（是否该跳由 ViewModel 判断）。
@@ -471,16 +484,18 @@ class ReaderActivity : BaseActivity() {
         // 走 IO 线程：`MemoryCache.clear()` 要逐个释放位图，条目多时在主线程上会有可见卡顿。
         lifecycleScope.launchIO {
             delay(READER_TRIM_DELAY_MS)
-            val runtime = Runtime.getRuntime()
-            val max = runtime.maxMemory()
-            val free = max - (runtime.totalMemory() - runtime.freeMemory())
-            // 余量还有 1/4 以上就不动：清缓存本身会让书库下次重新解码，不能白付这个代价。
-            if (free >= max / 4) return@launchIO
+            val activityManager = getSystemService<ActivityManager>() ?: return@launchIO
+            val memInfo = ActivityManager.MemoryInfo()
+            activityManager.getMemoryInfo(memInfo)
+            val nativeAllocatedMb = Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+            val availMb = memInfo.availMem / (1024L * 1024L)
+            // 位图在 Android 8.0+ 位于 native 堆，用系统可用内存 + native 堆判定真实余量。
+            if (!memInfo.lowMemory && availMb >= 384L && nativeAllocatedMb < 320L) return@launchIO
             val cache = applicationContext.imageLoader.memoryCache ?: return@launchIO
             cache.clear()
             DiagLog.i(
                 "ReaderMem",
-                "堆余量 ${free / 1024 / 1024}MB/${max / 1024 / 1024}MB，已清理 Coil 内存缓存",
+                "avail=${availMb}MB native=${nativeAllocatedMb}MB low=${memInfo.lowMemory}，已清理 Coil 内存缓存",
             )
         }
     }
@@ -506,6 +521,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         val useMetadata by readerPreferences.readerTitleUseMetadata.collectAsState()
+        val liveUpdatesOnEink by readerPreferences.readerHudLiveUpdatesOnEink.collectAsState()
         val manga = state.manga
         val chapter = state.currentChapter?.chapter
         val names = eu.kanade.presentation.reader.rememberReaderTitles(manga, chapter?.name, chapter?.url, chapter?.memo, useMetadata)
@@ -521,6 +537,9 @@ class ReaderActivity : BaseActivity() {
                 fullscreen = fullscreen,
                 drawUnderCutout = drawUnderCutout,
                 show = !state.menuVisible && state.currentPage > 0,
+                eink = einkMode,
+                liveUpdatesOnEink = liveUpdatesOnEink,
+                refreshTrigger = hudRefreshTrigger,
                 onBandsChanged = { top, bottom ->
                     if (top != hudTop || bottom != hudBottom) {
                         hudTop = top
@@ -532,7 +551,7 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(state = state, names = names, onEditHud = { hudEditorOpen = true })
+            AppBars(state = state, names = names, einkMode = einkMode, onEditHud = { hudEditorOpen = true })
         }
 
         if (hudEditorOpen) {
@@ -858,10 +877,41 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onDestroy() {
         super.onDestroy()
-        viewModel.state.value.viewer?.destroy()
+        customBrightnessJob?.cancel()
+        customBrightnessJob = null
+        val viewer = viewModel.state.value.viewer
+        viewer?.destroy()
+        viewModel.clearViewerReference(viewer)
+        if (this::binding.isInitialized) {
+            binding.viewerContainer.setLayerType(LAYER_TYPE_NONE, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                binding.viewerContainer.setRenderEffect(null)
+            }
+            binding.viewerContainer.removeAllViews()
+        }
+        config?.clearGamma()
         config = null
         menuToggleToast?.cancel()
         readingModeToast?.cancel()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setReaderPrefetchPaused(false)
+    }
+
+    override fun onStop() {
+        viewModel.setReaderPrefetchPaused(true)
+        super.onStop()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            (viewModel.state.value.viewer as? PagerViewer)?.preparedCache?.clear()
+            (viewModel.state.value.viewer as? PagerViewer)?.clearWidePageCache()
+        }
     }
 
     override fun onPause() {
@@ -881,6 +931,7 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onResume() {
         super.onResume()
+        hudRefreshTrigger++
         viewModel.setKomgaReaderForeground(true)
         viewModel.restartReadTimer()
         setMenuVisibility(viewModel.state.value.menuVisible)
@@ -991,13 +1042,18 @@ class ReaderActivity : BaseActivity() {
             colorBlendMode = colorOverlayBlendMode,
         )
 
-        if (flashOnPageChange) {
+        if (flashOnPageChange || displayRefreshHost.currentDisplayRefresh) {
             DisplayRefreshHost(hostState = displayRefreshHost)
         }
     }
 
     @Composable
-    private fun AppBars(state: ReaderViewModel.State, names: KomgaNameCache.ReaderTitles, onEditHud: () -> Unit) {
+    private fun AppBars(
+        state: ReaderViewModel.State,
+        names: KomgaNameCache.ReaderTitles,
+        einkMode: Boolean,
+        onEditHud: () -> Unit,
+    ) {
         if (!ifSourcesLoaded()) {
             return
         }
@@ -1135,6 +1191,7 @@ class ReaderActivity : BaseActivity() {
             },
             onClickSettings = viewModel::openSettingsDialog,
             onEditHud = onEditHud,
+            onFullRefresh = { displayRefreshHost.flashNow(this@ReaderActivity) }.takeIf { einkMode },
             // SY -->
             isExhToolsVisible = state.ehUtilsVisible,
             onSetExhUtilsVisibility = viewModel::showEhUtils,
@@ -1346,6 +1403,7 @@ class ReaderActivity : BaseActivity() {
      * Sets the visibility of the menu according to [visible].
      */
     private fun setMenuVisibility(visible: Boolean) {
+        hudRefreshTrigger++
         viewModel.showMenus(visible)
         (viewModel.state.value.viewer as? PagerViewer)?.onReaderMenuVisibilityChanged(visible)
         if (visible) {
@@ -2163,8 +2221,10 @@ class ReaderActivity : BaseActivity() {
          * Sets the custom brightness overlay according to [enabled].
          */
         private fun setCustomBrightness(enabled: Boolean) {
+            customBrightnessJob?.cancel()
+            customBrightnessJob = null
             if (enabled) {
-                readerPreferences.customBrightnessValue.changes()
+                customBrightnessJob = readerPreferences.customBrightnessValue.changes()
                     .sample(0.1.seconds)
                     .onEach(::setCustomBrightnessValue)
                     .launchIn(lifecycleScope)
@@ -2180,13 +2240,14 @@ class ReaderActivity : BaseActivity() {
          * 0 sets system brightness and hides the overlay.
          */
         private fun setCustomBrightnessValue(value: Int) {
+            val effectiveValue = if (value < 0 && Injekt.get<UiPreferences>().isEinkModeActive) 0 else value
             // Calculate and set reader brightness.
             val readerBrightness = when {
-                value > 0 -> {
-                    value / 100f
+                effectiveValue > 0 -> {
+                    effectiveValue / 100f
                 }
 
-                value < 0 -> {
+                effectiveValue < 0 -> {
                     0.01f
                 }
 
@@ -2194,7 +2255,7 @@ class ReaderActivity : BaseActivity() {
             }
             window.attributes = window.attributes.apply { screenBrightness = readerBrightness }
 
-            viewModel.setBrightnessOverlayValue(value)
+            viewModel.setBrightnessOverlayValue(effectiveValue)
         }
 
         /** Komiho: 伽马 shader / effect（只创建一次，之后只改 uniform；用 Any 存避免低版本加载 API 31 类）。 */
@@ -2217,9 +2278,9 @@ class ReaderActivity : BaseActivity() {
          */
         private fun setLayerPaint() {
             // Animated pages, decoded tiles and previews may bypass the bitmap quantizer.
-            // A final saturation matrix also keeps those surfaces neutral on monochrome panels.
+            // A final saturation matrix also keeps those surfaces neutral when quantization is off.
             val ui = Injekt.get<UiPreferences>()
-            val effectiveGrayscale = ui.isMonochromeEink || readerPreferences.grayscale.get() && !ui.isEinkGrayscaleActive
+            val effectiveGrayscale = (ui.isMonochromeEink || readerPreferences.grayscale.get()) && !ui.isEinkGrayscaleActive
             val invertedColors = readerPreferences.invertedColors.get()
             // Komiho: 图像亮度 / 对比度（线性，所有 Android 版本可用）。
             // 滑杆 −100…100 映射为：亮度 ±[BRIGHTNESS_MAX_OFFSET]、对比度 0.5…2.0 倍。
@@ -2249,8 +2310,13 @@ class ReaderActivity : BaseActivity() {
             } else {
                 null
             }
-            binding.viewerContainer.setLayerType(LAYER_TYPE_HARDWARE, paint)
+            binding.viewerContainer.setLayerType(if (paint != null) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, paint)
             applyGammaEffect()
+        }
+
+        fun clearGamma() {
+            gammaShader = null
+            gammaRenderEffect = null
         }
 
         /**

@@ -111,7 +111,12 @@ internal fun Context.komgaReaderRoutes() = callbackFlow<Long?> {
             trySend(connectivity.activeNetwork?.takeUnless { it == network }?.networkHandle)
         }
     }
-    connectivity.registerDefaultNetworkCallback(callback)
+    val registered = runCatching {
+        connectivity.registerDefaultNetworkCallback(callback)
+    }.onFailure {
+        channel.close()
+    }.isSuccess
+    if (!registered) return@callbackFlow
     trySend(connectivity.activeNetwork?.networkHandle)
-    awaitClose { connectivity.unregisterNetworkCallback(callback) }
+    awaitClose { runCatching { connectivity.unregisterNetworkCallback(callback) } }
 }.distinctUntilChanged()

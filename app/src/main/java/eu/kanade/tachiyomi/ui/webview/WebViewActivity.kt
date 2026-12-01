@@ -82,6 +82,16 @@ class WebViewActivity : BaseActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        eu.kanade.tachiyomi.App.webViewActive = true
+    }
+
+    override fun onStop() {
+        eu.kanade.tachiyomi.App.webViewActive = false
+        super.onStop()
+    }
+
     override fun onProvideAssistContent(outContent: AssistContent) {
         super.onProvideAssistContent(outContent)
         assistUrl?.let { outContent.webUri = it.toUri() }

@@ -25,6 +25,7 @@ import rx.Observable
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Komiho V2 (R-1): app-internal Komga data source.
@@ -49,12 +50,18 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
         KomgaPreferences(context.applicationContext)
     }
 
+    private val scopedSources = ConcurrentHashMap<KomgaConnection, KomgaSource>()
+
     fun forUrl(url: String): KomgaSource {
         val connections = prefs.connections()
         val partition = url.substringAfter("://").substringAfter('/').substringBefore('/', "")
-        val connection = if (partition.isEmpty()) connections.singleOrNull()
-            else connections.firstOrNull { it.readerScope() == partition }
-        return KomgaSource(context, requireNotNull(connection) { "Komga connection unavailable" })
+        val connection = requireNotNull(
+            if (partition.isEmpty()) connections.singleOrNull()
+            else connections.firstOrNull { it.readerScope() == partition },
+        ) { "Komga connection unavailable" }
+        if (pinned == connection) return this
+        if (scopedSources.size > 16) scopedSources.clear()
+        return scopedSources.getOrPut(connection) { KomgaSource(context.applicationContext, connection) }
     }
 
     val readerPartition get() = connection().readerScope()
@@ -62,6 +69,10 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
 
     override val client: okhttp3.OkHttpClient by lazy {
         network.client.newBuilder().addNetworkInterceptor(app.mihonsy.komga.data.KomgaRedirectHeaders).build()
+    }
+
+    internal val noRedirectClient: okhttp3.OkHttpClient by lazy {
+        client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     }
 
     override val id: Long = ID

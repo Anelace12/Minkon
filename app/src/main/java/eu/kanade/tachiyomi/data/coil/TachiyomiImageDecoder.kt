@@ -61,8 +61,15 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         // `resources.source()` 只能拿到 EOF/已关闭的流：isPng 检测恒为 false（异常被
         // runCatching 吞掉），平台解码永远走不到，透明底照旧被 image-decoder 的 tRNS
         // 缺陷画成不透明黑 —— 这就是「加了平台解码还是一片黑」的真正原因。
-        if (coverStream == null) {
-            readPngBytes()?.let { return decodePng(it) }
+        val detectedType = if (coverStream == null) {
+            runCatching {
+                resources.sourceOrNull()?.peek()?.use { ImageUtil.findImageType(it.inputStream()) }
+            }.getOrNull()
+        } else {
+            null
+        }
+        if (detectedType == ImageUtil.ImageType.PNG) {
+            runCatching { resources.sourceOrNull()?.readByteArray() }.getOrNull()?.let { return decodePng(it) }
         }
 
         val decoder = resources.sourceOrNull()?.use {
@@ -90,23 +97,16 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         }
 
         val dec = decoder!!
-        return decodeWith(dec.width, dec.height) { sampleSize ->
+        return decodeWith(
+            dec.width,
+            dec.height,
+            skipTransparentCheck = detectedType == ImageUtil.ImageType.JPEG,
+        ) { sampleSize ->
             try {
                 dec.decode(sampleSize = sampleSize)
             } finally {
                 dec.recycle()
             }
-        }
-    }
-
-    /** 若当前页是 PNG，返回整份字节（peek 判型不消耗流）；其它格式/读取失败返回 null。 */
-    private fun readPngBytes(): ByteArray? {
-        return try {
-            val source = resources.sourceOrNull() ?: return null
-            val type = source.peek().use { ImageUtil.findImageType(it.inputStream()) }
-            if (type == ImageUtil.ImageType.PNG) source.readByteArray() else null
-        } catch (e: Throwable) {
-            null
         }
     }
 
@@ -147,6 +147,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         srcWidth: Int,
         srcHeight: Int,
         formatCarriesAlpha: Boolean = false,
+        skipTransparentCheck: Boolean = false,
         decode: (sampleSize: Int) -> Bitmap?,
     ): DecodeResult {
         // Komiho:「从 0 开始解码」的计时起点 —— 角标显示的实际计算耗时从这里算起，
@@ -210,8 +211,11 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         // 抽样是网格，透明区很窄时可能漏检；PNG 这边 `hasAlpha()` 为 true 就说明文件本身
         // 带 alpha 通道（BitmapFactory 按 PNG 的 alpha 类型置位），这种情况一律压白底，
         // 代价只是一次位图拷贝，换来的是「不会再黑」。
-        val srcTransparent = ImageUtil.hasTransparentPixels(bitmap) ||
-            (formatCarriesAlpha && bitmap.hasAlpha())
+        val srcTransparent = if (skipTransparentCheck || !bitmap.hasAlpha()) {
+            false
+        } else {
+            ImageUtil.hasTransparentPixels(bitmap) || (formatCarriesAlpha && bitmap.hasAlpha())
+        }
         if (srcTransparent) {
             val flattened = ImageUtil.flattenOnWhite(bitmap)
             if (flattened != null && flattened !== bitmap) {
@@ -382,6 +386,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                         viewHeight = viewH,
                         isTallStrip = isTallStrip,
                         strength = preferences.aiAreaDownscaleStrength.get() / 100f,
+                        fastDownscale = preferences.enhancementMode.get() == 0,
                     )
                     if (downscaled !== bitmap) {
                         bitmap.recycle()

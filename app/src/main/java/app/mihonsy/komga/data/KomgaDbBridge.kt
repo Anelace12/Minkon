@@ -187,7 +187,7 @@ object KomgaDbBridge {
         if (updates.isNotEmpty()) chapterRepository.updateAll(updates)
         if (!catalogAvailable) return
         val journal = ProgressJournal(Injekt.get<Application>())
-        books.forEach { journal.seed(client.bookUrl(it.id), Position.from(it)) }
+        journal.seedAll(books.associate { client.bookUrl(it.id) to Position.from(it) })
     }
 
     /**

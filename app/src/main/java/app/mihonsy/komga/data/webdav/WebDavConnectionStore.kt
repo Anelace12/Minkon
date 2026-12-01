@@ -174,7 +174,7 @@ object WebDavConnectionStore {
      * connId 失配时按 baseUrl 兜底，是为了兼容**同步/恢复把连接 id 换掉**之后的存量历史：
      * 章节 URL 里内嵌的旧 connId 已不在库里，旧实现会直接落到 `list.first()` → 凭据错 → 401。
      */
-    private fun <T> pickConn(
+    internal fun <T> pickConn(
         conns: List<T>,
         id: (T) -> String,
         baseUrl: (T) -> String,
@@ -185,10 +185,11 @@ object WebDavConnectionStore {
             val connId = chapterUrl.removePrefix(CONN_URL_PREFIX).substringBefore('/')
             conns.firstOrNull { id(it) == connId }?.let { return it }
         }
-        val fullUrl = extractFullUrl(chapterUrl)
-        return conns.filter { fullUrl.startsWith(baseUrl(it)) }
-            .maxByOrNull { baseUrl(it).length }
-            ?: conns.firstOrNull()
+        val fullUrl = extractFullUrl(chapterUrl).trimEnd('/')
+        return conns.filter {
+            val base = baseUrl(it).trimEnd('/')
+            base.isNotEmpty() && (fullUrl == base || fullUrl.startsWith("$base/"))
+        }.maxByOrNull { baseUrl(it).trimEnd('/').length }
     }
 
     /** 把手输的文件路径解析成完整 URL：绝对 http(s) 原样；`/` 开头或裸路径拼到 base 后。 */

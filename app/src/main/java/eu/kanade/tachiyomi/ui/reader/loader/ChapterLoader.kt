@@ -144,14 +144,18 @@ class ChapterLoader(
      */
     private fun getPageLoader(chapter: ReaderChapter): PageLoader {
         val dbChapter = chapter.chapter
-        val isDownloaded = downloadManager.isChapterDownloaded(
-            dbChapter.name,
-            dbChapter.scanlator,
-            dbChapter.url,
-            /* SY --> */ manga.ogTitle, /* SY <-- */
-            manga.source,
-            skipCache = true,
-        )
+        val isDownloaded = if (source is KomgaSource || source is LocalSource) {
+            false
+        } else {
+            downloadManager.isChapterDownloaded(
+                dbChapter.name,
+                dbChapter.scanlator,
+                dbChapter.url,
+                /* SY --> */ manga.ogTitle, /* SY <-- */
+                manga.source,
+                skipCache = true,
+            )
+        }
         return when {
             isDownloaded -> DownloadPageLoader(
                 chapter,

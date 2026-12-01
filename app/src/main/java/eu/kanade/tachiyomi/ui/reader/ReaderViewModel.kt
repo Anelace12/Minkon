@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.ColorInt
 import androidx.annotation.IntRange
 import androidx.compose.runtime.Immutable
@@ -122,15 +123,9 @@ import eu.kanade.tachiyomi.ui.reader.loader.KomgaRecovery
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.loader.komgaReaderRoute
 import eu.kanade.tachiyomi.ui.reader.loader.komgaReaderRoutes
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Komiho 诊断：自动条漫切换 / viewer 重建的日志 tag（与条漫 holder 的 `Waifu2xWebtoon` 同名，
@@ -178,6 +173,12 @@ class ReaderViewModel @JvmOverloads constructor(
     private val _komgaOpeningRecovery = MutableStateFlow<KomgaOpeningRecovery?>(null)
     internal val komgaOpeningRecovery = _komgaOpeningRecovery.asStateFlow()
     internal val isKomgaNetworkConnected get() = komgaRecovery.state.value.network != null
+    private var komgaFlushTimer: Job? = null
+    private var komgaPagesSinceSync = 0
+    @Volatile
+    private var lastKomgaSyncElapsedMs = 0L
+    @Volatile
+    private var lastPendingKomgaBookKey: String? = null
 
     internal data class KomgaOpeningRecovery(val page: Int, val busy: Boolean, val failure: Throwable?)
 
@@ -187,6 +188,11 @@ class ReaderViewModel @JvmOverloads constructor(
         }
         komgaRecovery.setForeground(foreground)
         if (!foreground) visibleKomgaLoader?.cancelAutomaticRetries(retainVisibility = true)
+    }
+
+    internal fun setReaderPrefetchPaused(paused: Boolean) {
+        visibleKomgaLoader?.setPrefetchPaused(paused)
+        (state.value.viewer as? PagerViewer)?.setPrefetchPaused(paused)
     }
 
     internal fun retryKomgaOpening() {
@@ -469,6 +475,18 @@ class ReaderViewModel @JvmOverloads constructor(
         syncReadingProgress()
     }
 
+    private fun flushKomgaProgress() {
+        val pendingKomgaKey = lastPendingKomgaBookKey
+        if (pendingKomgaKey != null) {
+            komgaFlushTimer?.cancel()
+            komgaFlushTimer = null
+            lastPendingKomgaBookKey = null
+            komgaPagesSinceSync = 0
+            lastKomgaSyncElapsedMs = SystemClock.elapsedRealtime()
+            runCatching { ProgressJournal(Injekt.get<Application>()).flushPending(pendingKomgaKey) }
+        }
+    }
+
     /**
      * Komiho: 触发条件「章节阅读后」——把当前章节的进度推去 WebDAV 同步备份。
      *
@@ -479,6 +497,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * 换台设备打开还是旧页。内部有节流/串行，重复调用不会重复上传。
      */
     fun syncReadingProgress() {
+        progressWrites.submit { flushKomgaProgress() }
         val readUrl = state.value.viewerChapters?.currChapter?.chapter?.url ?: return
         if (!KomihoSync.syncableSourceUrl(readUrl)) return
         runCatching { KomihoSync.autoSync(Injekt.get<Application>(), KomihoSync.TRIGGER_CHAPTER_READ) }
@@ -794,6 +813,7 @@ class ReaderViewModel @JvmOverloads constructor(
         viewModelScope.launchIO {
             logcat { "Loading ${chapter.chapter.url}" }
 
+            syncReadingProgress()
             updateHistory()
             restartReadTimer()
 
@@ -943,6 +963,12 @@ class ReaderViewModel @JvmOverloads constructor(
     fun onViewerLoaded(viewer: Viewer?) {
         mutableState.update {
             it.copy(viewer = viewer)
+        }
+    }
+
+    fun clearViewerReference(viewer: Viewer?) {
+        mutableState.update { state ->
+            if (viewer == null || state.viewer === viewer) state.copy(viewer = null) else state
         }
     }
 
@@ -1381,7 +1407,7 @@ class ReaderViewModel @JvmOverloads constructor(
          * 剩下的交给 [maybeAutoWebtoonByAspectRatio] 兜底 —— 首屏不等慢源。
          */
         const val PRE_RESOLVE_BUDGET_MS = 150L
-
+        const val KOMGA_SYNC_PAGE_INTERVAL = 10
     }
     // MihonSY <--
 
@@ -1490,7 +1516,32 @@ class ReaderViewModel @JvmOverloads constructor(
                 // Komga tracks the page being read now, including when a finished book is reopened.
                 val lastPageIndex = readerChapter.pages?.lastIndex
                 val completed = lastPageIndex != null && pageIndex >= lastPageIndex
-                ProgressJournal(Injekt.get<Application>()).record(bookUrl, Position(pageIndex + 1, completed))
+                if (lastPendingKomgaBookKey != null && lastPendingKomgaBookKey != bookUrl) flushKomgaProgress()
+                val now = SystemClock.elapsedRealtime()
+                val nextCount = komgaPagesSinceSync + 1
+                val shouldSyncNow = completed ||
+                    nextCount >= KOMGA_SYNC_PAGE_INTERVAL ||
+                    lastKomgaSyncElapsedMs == 0L ||
+                    (now - lastKomgaSyncElapsedMs) >= KOMGA_SYNC_TIME_INTERVAL_MS
+                ProgressJournal(Injekt.get<Application>()).record(
+                    bookUrl,
+                    Position(pageIndex + 1, completed),
+                    scheduleNow = shouldSyncNow,
+                )
+                if (shouldSyncNow) {
+                    komgaFlushTimer?.cancel()
+                    komgaFlushTimer = null
+                    komgaPagesSinceSync = 0
+                    lastKomgaSyncElapsedMs = now
+                    lastPendingKomgaBookKey = null
+                } else {
+                    komgaPagesSinceSync = nextCount
+                    lastPendingKomgaBookKey = bookUrl
+                    if (komgaFlushTimer == null) {
+                        val remaining = KOMGA_SYNC_TIME_INTERVAL_MS - (now - lastKomgaSyncElapsedMs)
+                        komgaFlushTimer = progressWrites.after(remaining) { flushKomgaProgress() }
+                    }
+                }
             }
 
             updateChapter.await(
@@ -2258,7 +2309,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private var selectedPage: ReaderPage? = null
     private var selectedHasExtra = false
     private val renderedPages = java.util.Collections.newSetFromMap(java.util.WeakHashMap<ReaderPage, Boolean>())
-    private val progressLock = Mutex()
+    private val progressWrites = ReaderProgressWrites(viewModelScope)
     private var lastCommitted: ReaderPage? = null
     @Volatile private var directoryRequested = false
 
@@ -2276,13 +2327,7 @@ class ReaderViewModel @JvmOverloads constructor(
         lastCommitted = page
         val extra = selectedHasExtra
         // Take the lock in selection order before dispatching disk IO.
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) {
-                progressLock.withLock {
-                    withIOContext { updateChapterProgress(page.chapter, page, extra) }
-                }
-            }
-        }
+        progressWrites.submit { updateChapterProgress(page.chapter, page, extra) }
         val m = manga ?: return
         if (directoryRequested || page.chapter.pageLoader !is KomgaPageLoader) return
         directoryRequested = true

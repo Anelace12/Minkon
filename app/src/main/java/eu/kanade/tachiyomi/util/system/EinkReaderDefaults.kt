@@ -81,6 +81,14 @@ object EinkReaderDefaults {
 
         // 4) 明暗模式（Komga 侧）：E-Ink 生效 → 锁定浅色；关闭 → 还原原值。
         syncThemeMode(ui)
+
+        // 5) 音量键/侧边物理翻页键：E-Ink 默认开启，关闭 E-Ink 时还原原值。
+        restoreOrApply(
+            backup = ui.einkBackupReadWithVolumeKeys,
+            target = reader.readWithVolumeKeys,
+            active = ui.isEinkModeActive,
+            einkValue = true,
+        )
     }
 
     /**

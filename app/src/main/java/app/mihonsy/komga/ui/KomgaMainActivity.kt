@@ -3610,7 +3610,7 @@ private fun ListsTab(
                     ) {
                         // SY: 分段后由顶部 tab 表明是哪一类，段内不再重复标题。
                         if (segment == 2) {
-                            items(readlists) { rl ->
+                            items(readlists, key = { it.id }) { rl ->
                                 var menuOpen by remember { mutableStateOf(false) }
                                 Box {
                                     Surface(
@@ -3684,7 +3684,7 @@ private fun ListsTab(
                             }
                         }
                         if (segment == 1) {
-                            items(collections) { c ->
+                            items(collections, key = { it.id }) { c ->
                                 var menuOpen by remember { mutableStateOf(false) }
                                 Box {
                                     Surface(

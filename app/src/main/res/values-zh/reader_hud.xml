@@ -76,4 +76,6 @@
     <string name="reader_hud_order">同位置顺序：%1$s</string>
     <string name="reader_hud_preview">阅读预览</string>
     <string name="reader_hud_reset_profile">恢复当前模式的页眉与页脚默认设置？</string>
+    <string name="reader_hud_live_updates_eink">实时刷新时间与电量（墨水屏）</string>
+    <string name="reader_hud_live_updates_eink_summary">关闭时仅在翻页或开关菜单时更新，避免静置阅读时频繁刷屏耗电</string>
 </resources>

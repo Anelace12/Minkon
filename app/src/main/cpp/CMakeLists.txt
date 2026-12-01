@@ -11,9 +11,11 @@ option(MINKON_ENABLE_NCNN "Build the optional Vulkan enhancement backend and bun
 add_library(mihonsy-enhance SHARED
     lanczos3.cpp
     guided.cpp
+    eink_gray.cpp
 )
 
 target_include_directories(mihonsy-enhance PRIVATE ${CMAKE_SOURCE_DIR})
+target_compile_options(mihonsy-enhance PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
 
 target_link_libraries(mihonsy-enhance
     android

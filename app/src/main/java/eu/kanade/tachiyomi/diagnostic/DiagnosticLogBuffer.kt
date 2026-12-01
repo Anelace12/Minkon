@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.diagnostic
 
 import android.content.Context
+import eu.kanade.tachiyomi.BuildConfig
 import logcat.LogPriority
 import logcat.LogcatLogger
 import java.io.BufferedWriter
@@ -8,8 +9,12 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
+import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 诊断日志缓冲：从冷启动起记录所有 [logcat] 调用（不受 Release 包下 XLog 级别过滤影响，
@@ -42,35 +47,115 @@ object DiagnosticLogBuffer {
 
     /** 每写这么多行才查一次文件大小（原先每行一次 `length()` 系统调用）。 */
     private const val SIZE_CHECK_EVERY = 256
+    private const val QUEUE_CAPACITY = 2048
+    private const val RING_CAPACITY = 512
 
     private val lock = Any()
+    private val queue = LinkedBlockingQueue<String>(QUEUE_CAPACITY)
+    private val ringBuffer = ArrayDeque<String>(RING_CAPACITY)
+    private val workerStarted = AtomicBoolean(false)
+    @Volatile
+    private var installed = false
     private lateinit var logFile: File
     private var writer: BufferedWriter? = null
     private var linesSinceSizeCheck = 0
 
     fun install(context: Context) {
         logFile = File(context.filesDir, "komiho_diagnostic_log.txt")
-        // 不清空旧文件：崩溃自动重启后仍需上一会话的日志（见类注释）。
-        openWriter()
+        installed = true
+        ensureWorkerStarted()
         // 注册为 logcat 的 Logger —— 这是 logcat() 调用进入本缓冲的唯一入口
         // （DiagLog 走 record() 直接进来，不依赖这里）。漏注册会让导出整段为空。
-        LogcatLogger.loggers += Logger
+        if (Logger !in LogcatLogger.loggers) {
+            LogcatLogger.loggers += Logger
+        }
     }
 
-    private fun openWriter() {
-        synchronized(lock) {
-            try {
-                writer?.close()
-            } catch (_: Throwable) {
-            }
-            // 追加模式：绝不能截断，否则冷启动会清掉上一会话（崩溃前）的日志。
-            writer = FileOutputStream(logFile, /* append = */ true).bufferedWriter()
+    private fun ensureWorkerStarted() {
+        if (!workerStarted.compareAndSet(false, true)) return
+        Thread(
+            {
+                var lastFlushMs = System.currentTimeMillis()
+                while (true) {
+                    try {
+                        val first = queue.poll(1500, TimeUnit.MILLISECONDS)
+                        if (first != null) {
+                            synchronized(lock) {
+                                ensureWriterLocked()
+                                writeLineLocked(first)
+                                var batch = 1
+                                while (batch < 128) {
+                                    val next = queue.poll() ?: break
+                                    writeLineLocked(next)
+                                    batch++
+                                }
+                                val now = System.currentTimeMillis()
+                                if (queue.isEmpty() || now - lastFlushMs >= 1500L) {
+                                    writer?.flush()
+                                    lastFlushMs = now
+                                }
+                            }
+                        } else {
+                            synchronized(lock) {
+                                writer?.flush()
+                                lastFlushMs = System.currentTimeMillis()
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
+            "diagnostic-log-writer",
+        ).apply { isDaemon = true }.start()
+    }
+
+    private fun ensureWriterLocked() {
+        if (writer == null && this::logFile.isInitialized) {
+            openWriterLocked()
         }
+    }
+
+    private fun writeLineLocked(line: String) {
+        writer?.append(line)?.append('\n')
+        if (++linesSinceSizeCheck >= SIZE_CHECK_EVERY) {
+            linesSinceSizeCheck = 0
+            if (this::logFile.isInitialized && logFile.length() > MAX_FILE_BYTES) trimLocked()
+        }
+    }
+
+    private fun openWriterLocked() {
+        try {
+            writer?.close()
+        } catch (_: Throwable) {
+        }
+        // 追加模式：绝不能截断，否则冷启动会清掉上一会话（崩溃前）的日志。
+        writer = FileOutputStream(logFile, /* append = */ true).bufferedWriter()
     }
 
     /** 供 [DiagLog] 把 `android.util.Log` 那批诊断行也记进来。 */
     fun record(priority: LogPriority, tag: String, message: String) {
         Logger.log(priority, tag, message)
+    }
+
+    /** Synchronously drain queued lines and buffered ring entries to disk (used on crash/export). */
+    fun flushBlocking(includeMemoryRing: Boolean = false) {
+        if (!installed) return
+        synchronized(lock) {
+            try {
+                ensureWriterLocked()
+                if (includeMemoryRing) {
+                    while (ringBuffer.isNotEmpty()) {
+                        writeLineLocked(ringBuffer.removeFirst())
+                    }
+                }
+                while (true) {
+                    val line = queue.poll() ?: break
+                    writeLineLocked(line)
+                }
+                writer?.flush()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     /**
@@ -79,12 +164,7 @@ object DiagnosticLogBuffer {
      * 磁盘缓冲在进程死亡（闪退/自动重启）后依然存在，因此崩溃证据可跨重启导出。
      */
     fun getLogsMerged(nativeLogs: String?): String {
-        synchronized(lock) {
-            try {
-                writer?.flush()
-            } catch (_: Throwable) {
-            }
-        }
+        flushBlocking(includeMemoryRing = true)
         val sb = StringBuilder()
         if (this::logFile.isInitialized && logFile.exists()) {
             sb.append(logFile.readText())
@@ -126,7 +206,9 @@ object DiagnosticLogBuffer {
     }
 
     fun clear() {
+        queue.clear()
         synchronized(lock) {
+            ringBuffer.clear()
             try {
                 writer?.close()
             } catch (_: Throwable) {
@@ -134,7 +216,7 @@ object DiagnosticLogBuffer {
             writer = null
             linesSinceSizeCheck = 0
             if (this::logFile.isInitialized && logFile.exists()) logFile.delete()
-            openWriter()
+            if (this::logFile.isInitialized) openWriterLocked()
         }
     }
 
@@ -150,6 +232,7 @@ object DiagnosticLogBuffer {
 
     private object Logger : LogcatLogger {
         override fun log(priority: LogPriority, tag: String, message: String) {
+            if (!installed) return
             // 写入失败绝不应影响业务（包括让 app 再崩一次）。
             try {
                 val line = buildString {
@@ -162,13 +245,21 @@ object DiagnosticLogBuffer {
                     // 消息里可能含换行，压成单行保证「一行一条」便于按行解析
                     append(message.replace('\n', ' ').replace('\r', ' '))
                 }
-                synchronized(lock) {
-                    // flush 只把 Java 缓冲交给内核（不 fsync）：进程崩掉数据仍在，
-                    // 这正是崩溃日志要的效果，所以保留每行 flush。
-                    writer?.append(line)?.append('\n')?.flush()
-                    if (++linesSinceSizeCheck >= SIZE_CHECK_EVERY) {
-                        linesSinceSizeCheck = 0
-                        if (logFile.length() > MAX_FILE_BYTES) trimLocked()
+                // Release builds only persist WARN/ERROR/ASSERT continuously; DEBUG/INFO stay in
+                // an in-memory ring buffer flushed on crash or explicit diagnostic export.
+                val persistImmediately = BuildConfig.DEBUG ||
+                    priority == LogPriority.WARN ||
+                    priority == LogPriority.ERROR ||
+                    priority == LogPriority.ASSERT
+                if (persistImmediately) {
+                    if (!queue.offer(line)) {
+                        queue.poll()
+                        queue.offer(line)
+                    }
+                } else {
+                    synchronized(lock) {
+                        if (ringBuffer.size >= RING_CAPACITY) ringBuffer.removeFirst()
+                        ringBuffer.addLast(line)
                     }
                 }
             } catch (_: Throwable) {
@@ -193,7 +284,7 @@ object DiagnosticLogBuffer {
             val keepBytes = MAX_FILE_BYTES * 3 / 4
             val length = logFile.length()
             if (length <= keepBytes) {
-                openWriter()
+                openWriterLocked()
                 return
             }
             val tmp = File(logFile.parentFile, logFile.name + ".tmp")
@@ -218,7 +309,7 @@ object DiagnosticLogBuffer {
         } catch (_: Throwable) {
             // 裁剪失败绝不能影响后续日志写入
         }
-        openWriter()
+        openWriterLocked()
     }
 
     data class Entry(

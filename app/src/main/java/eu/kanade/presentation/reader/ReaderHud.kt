@@ -25,7 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +55,45 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderHudLayout
 import java.util.Date
 import kotlinx.coroutines.awaitCancellation
 
+@Stable
+private class HudState {
+    var time by mutableStateOf("")
+    var chargePct by mutableIntStateOf(-1)
+    var series by mutableStateOf("")
+    var book by mutableStateOf("")
+    var pageText by mutableStateOf("—")
+    var percentText by mutableStateOf("—")
+
+    fun valueOf(field: HudField): String = when (field) {
+        HudField.CLOCK -> time
+        HudField.BATTERY -> if (chargePct in 0..100) "$chargePct%" else "—"
+        HudField.SERIES -> series
+        HudField.BOOK -> book
+        HudField.PAGE -> pageText
+        HudField.PERCENT -> percentText
+    }
+}
+
+private fun readBatteryPercent(context: Context, intent: Intent? = null): Int {
+    if (intent != null) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 0)
+        if (level >= 0 && scale > 0) return (level * 100 / scale).coerceIn(0, 100)
+    }
+    val bm = context.getSystemService(BatteryManager::class.java)
+    val prop = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+    if (prop in 0..100) return prop
+    val sticky = ContextCompat.registerReceiver(
+        context,
+        null,
+        IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
+    val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+    val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
+    return if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else -1
+}
+
 @Composable
 internal fun ReaderHud(
     layout: ReaderHudLayout,
@@ -63,37 +104,39 @@ internal fun ReaderHud(
     fullscreen: Boolean,
     drawUnderCutout: Boolean,
     show: Boolean,
+    eink: Boolean = false,
+    liveUpdatesOnEink: Boolean = false,
+    refreshTrigger: Int = 0,
     onBandsChanged: (Int, Int) -> Unit,
 ) {
-    val visible = layout.items.filter { it.visible }
+    val visible = remember(layout) { layout.items.filter { it.visible } }
     val density = LocalDensity.current
     val top = hudBandHeight(layout, 0)
     val bottom = hudBandHeight(layout, 1)
     val topPx = with(density) { top.roundToPx() }
     val bottomPx = with(density) { bottom.roundToPx() }
     SideEffect { onBandsChanged(if (layout.reserve) topPx else 0, if (layout.reserve) bottomPx else 0) }
-    if (!show || visible.isEmpty()) return
 
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val clock = visible.any { it.field == HudField.CLOCK }
     val battery = visible.any { it.field == HudField.BATTERY }
-    var time by remember { mutableStateOf("") }
-    var charge by remember { mutableStateOf("—") }
-    LaunchedEffect(lifecycle, context, clock, battery) {
-        if (!clock && !battery) return@LaunchedEffect
+    val liveUpdates = !eink || liveUpdatesOnEink
+    val hudState = remember { HudState() }
+    hudState.series = series
+    hudState.book = book
+    hudState.pageText = if (page > 0 && total > 0) "$page / $total" else "—"
+    hudState.percentText = if (page > 0 && total > 0) "${(page.toLong() * 100 / total).coerceIn(0L, 100L)}%" else "—"
+
+    LaunchedEffect(lifecycle, context, clock, battery, liveUpdates) {
+        if (!liveUpdates || (!clock && !battery)) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             fun updateClock() {
-                time = DateFormat.getTimeFormat(context).format(Date())
+                hudState.time = DateFormat.getTimeFormat(context).format(Date())
             }
             fun updateBattery(intent: Intent?) {
-                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
-                charge = if (level >= 0 && scale > 0) {
-                    "${(level * 100 / scale).coerceIn(0, 100)}%"
-                } else {
-                    "—"
-                }
+                val pct = readBatteryPercent(context, intent)
+                if (pct != hudState.chargePct) hudState.chargePct = pct
             }
             val filter = IntentFilter().apply {
                 if (clock) {
@@ -118,22 +161,26 @@ internal fun ReaderHud(
             }
         }
     }
+
+    LaunchedEffect(context, clock, battery, liveUpdates, page, refreshTrigger, show) {
+        if (liveUpdates || (!clock && !battery)) return@LaunchedEffect
+        if (clock) hudState.time = DateFormat.getTimeFormat(context).format(Date())
+        if (battery) {
+            val pct = readBatteryPercent(context)
+            if (pct != hudState.chargePct) hudState.chargePct = pct
+        }
+    }
+
+    if (!show || visible.isEmpty()) return
+
     val safe = when {
         !fullscreen -> WindowInsets.systemBars.union(WindowInsets.displayCutout)
         !drawUnderCutout -> WindowInsets.displayCutout
         else -> WindowInsets(0)
     }
-    val values = mapOf(
-        HudField.CLOCK to time,
-        HudField.BATTERY to charge,
-        HudField.SERIES to series,
-        HudField.BOOK to book,
-        HudField.PAGE to if (page > 0 && total > 0) "$page / $total" else "—",
-        HudField.PERCENT to if (page > 0 && total > 0) "${(page.toLong() * 100 / total).coerceIn(0L, 100L)}%" else "—",
-    )
     Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
-        if (top > 0.dp) HudBand(layout, 0, values, Modifier.align(Alignment.TopCenter).height(top))
-        if (bottom > 0.dp) HudBand(layout, 1, values, Modifier.align(Alignment.BottomCenter).height(bottom))
+        if (top > 0.dp) HudBand(layout, 0, hudState::valueOf, Modifier.align(Alignment.TopCenter).height(top))
+        if (bottom > 0.dp) HudBand(layout, 1, hudState::valueOf, Modifier.align(Alignment.BottomCenter).height(bottom))
     }
 }
 
@@ -148,7 +195,7 @@ internal fun hudBandHeight(layout: ReaderHudLayout, row: Int): androidx.compose.
 internal fun HudBand(
     layout: ReaderHudLayout,
     row: Int,
-    values: Map<HudField, String>,
+    values: (HudField) -> String,
     modifier: Modifier = Modifier,
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -177,13 +224,13 @@ internal fun HudBand(
 internal fun hudColor(rgb: Int) = Color(rgb or 0xFF000000.toInt())
 
 @Composable
-private fun HudContents(items: List<HudItem>, values: Map<HudField, String>, outline: Boolean) {
+private fun HudContents(items: List<HudItem>, values: (HudField) -> String, outline: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         for (item in items) {
             val title = item.field == HudField.SERIES || item.field == HudField.BOOK
             val cell = if (title && items.size > 1) Modifier.weight(1f, fill = false) else Modifier
             val ink = hudColor(item.color)
-            val text = values[item.field].orEmpty()
+            val text = values(item.field)
             val style = LocalTextStyle.current.copy(
                 color = ink,
                 fontSize = item.size.sp,

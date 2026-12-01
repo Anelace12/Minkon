@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.util.system
 
+import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.view.Surface
 import java.lang.reflect.Method
 
@@ -10,7 +12,15 @@ internal enum class RippleSpeed(val commandBits: Int) {
 
 /** Arm the next panel update on compatible SmartOS devices. Normal drawing always continues. */
 internal object IReaderPageRipple {
-    private data class Driver(val post: Method, val forceNext: Method)
+    private data class Driver(
+        val post: Method,
+        val forceNext: Method,
+        val forceRefresh: Method?,
+        val applyFullScreenRefresh: Method?,
+    )
+
+    private const val FULL_REFRESH_MODE_GC16 = 0x22
+    private const val SUPPRESS_WINDOW_MS = 350L
 
     val isIReader get() = listOf(Build.BRAND, Build.MANUFACTURER).any { it.equals("iReader", ignoreCase = true) }
 
@@ -28,21 +38,48 @@ internal object IReaderPageRipple {
                 .start().inputStream.bufferedReader().use { it.readLine().orEmpty() }
             if ((version.substringBefore('.').toIntOrNull() ?: 0) < 4) return@lazy null
             val type = Class.forName("android.eink.EPDCDevice")
+            val forceRefresh = runCatching { type.getMethod("forceRefresh", Integer.TYPE) }.getOrNull()
+            val applyFullScreenRefresh = runCatching {
+                Class.forName("android.eink.api.EinkAPI")
+                    .getMethod("applyFullScreenRefresh", Context::class.java)
+            }.getOrNull()
             Driver(
                 type.getMethod("nativePostCommand", String::class.java),
                 type.getMethod("setForceNextPostMode", Integer.TYPE),
+                forceRefresh,
+                applyFullScreenRefresh,
             )
         }.getOrNull()
     }
+
     fun detect(): Boolean {
         driver = detected
         return driver != null
     }
 
+    @Volatile
     private var failed = false
+
+    @Volatile
+    private var fullRefreshFailed = false
+
+    @Volatile
+    private var suppressRippleUntilMs = 0L
+
+    internal fun suppressNextRipple(nowMs: Long = SystemClock.uptimeMillis()) {
+        suppressRippleUntilMs = nowMs + SUPPRESS_WINDOW_MS
+    }
+
+    internal fun consumeRippleSuppression(nowMs: Long = SystemClock.uptimeMillis()): Boolean {
+        val until = suppressRippleUntilMs
+        if (until <= 0L) return false
+        suppressRippleUntilMs = 0L
+        return nowMs <= until
+    }
 
     fun prepare(forward: Boolean, rtl: Boolean, rotation: Int, speed: RippleSpeed) {
         if (failed) return
+        if (consumeRippleSuppression()) return
         val epdc = driver ?: return
         runCatching {
             epdc.post.invoke(null, "next-effect-type ${effectCode(forward, rtl, rotation, speed)}")
@@ -51,6 +88,29 @@ internal object IReaderPageRipple {
             failed = true
             android.util.Log.w("Minkon", "SmartOS page effect unavailable", it)
         }
+    }
+
+    fun triggerFullRefresh(context: Context): Boolean {
+        if (fullRefreshFailed) return false
+        val epdc = driver ?: return false
+        return runCatching {
+            when {
+                epdc.forceRefresh != null -> {
+                    epdc.forceRefresh.invoke(null, FULL_REFRESH_MODE_GC16)
+                    true
+                }
+                epdc.applyFullScreenRefresh != null -> {
+                    epdc.applyFullScreenRefresh.invoke(null, context.applicationContext)
+                    true
+                }
+                else -> false
+            }
+        }.onSuccess { triggered ->
+            if (triggered) suppressNextRipple()
+        }.onFailure {
+            fullRefreshFailed = true
+            android.util.Log.w("Minkon", "SmartOS full refresh unavailable", it)
+        }.getOrDefault(false)
     }
 
     internal fun effectCode(forward: Boolean, rtl: Boolean, rotation: Int, speed: RippleSpeed): Int =

@@ -116,6 +116,29 @@ object EinkGray {
     var lastLevelHistogram: IntArray = IntArray(16)
         private set
 
+    private val nativeAvailable: Boolean by lazy {
+        runCatching {
+            System.loadLibrary("mihonsy-enhance")
+            true
+        }.getOrDefault(false)
+    }
+
+    private external fun nativeAnalyze(
+        bitmap: Bitmap,
+        needColor: Boolean,
+        needRange: Boolean,
+        sampleRows: Int,
+        outStats: IntArray,
+    ): Boolean
+
+    private external fun nativeQuantize(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        lumaToGray: ByteArray,
+        lumaToBin: ByteArray,
+        outHist: IntArray,
+    ): Boolean
+
     /**
      * 对 [bitmap] 做灰阶化。可写位图直接修改，只读软件位图返回处理后的副本。
      *
@@ -130,8 +153,14 @@ object EinkGray {
         val height = bitmap.height
         if (width <= 0 || height <= 0) return null
 
-        // 预扫：一次抽样同时得到「是否彩色页」与「动态范围」，两件事共用同一趟数据。
-        val analysis = analyze(bitmap)
+        val needColor = config.keepColorPages
+        val needRange = config.curve != Curve.NONE
+        val useNative = nativeAvailable && bitmap.config == Bitmap.Config.ARGB_8888
+        val analysis = if (needColor || needRange) {
+            analyze(bitmap, needColor = needColor, needRange = needRange, tryNative = useNative)
+        } else {
+            Analysis(isColorPage = false, dynamicRange = 255)
+        }
         if (config.keepColorPages && analysis.isColorPage) return null
 
         val levels = config.levels.coerceIn(2, 16)
@@ -144,10 +173,28 @@ object EinkGray {
 
         val step = 255f / (levels - 1)
         val histogram = IntArray(16)
-        val rowsPerChunk = (CHUNK_PIXELS / width).coerceIn(1, height)
-        val chunkPixels = IntArray(width * rowsPerChunk)
         val palette = IntArray(levels) { (it * step).roundToInt() * 0x010101 }
         val bins = IntArray(256) { (curve[it] / step + 0.5f).toInt().coerceIn(0, levels - 1) }
+
+        if (useNative && !config.dither) {
+            val lumaToGray = ByteArray(256) { (palette[bins[it]] and 0xFF).toByte() }
+            val lumaToBin = ByteArray(256) { bins[it].toByte() }
+            val target = if (bitmap.isMutable) {
+                bitmap
+            } else {
+                runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }.getOrNull()
+            }
+            if (target != null) {
+                if (nativeQuantize(bitmap, target, lumaToGray, lumaToBin, histogram)) {
+                    lastLevelHistogram = histogram
+                    return target
+                }
+                if (target !== bitmap) runCatching { target.recycle() }
+            }
+        }
+
+        val rowsPerChunk = (CHUNK_PIXELS / width).coerceIn(1, height)
+        val chunkPixels = IntArray(width * rowsPerChunk)
         val prevRow = if (config.dither) IntArray(width) else null
         val output = if (bitmap.isMutable) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: return null
 
@@ -165,7 +212,8 @@ object EinkGray {
                         val pixel = chunkPixels[base + x]
                         val yValue = curve[luminance(pixel)]
                         var value = yValue.toFloat()
-                        if (abs(yValue - prevRow[x]) <= FLAT_GRADIENT_LIMIT) {
+                        val prevY = if (y0 == 0 && row == 0) yValue else prevRow[x]
+                        if (abs(yValue - prevY) <= FLAT_GRADIENT_LIMIT) {
                             val threshold = bayer8[bayerRow or (x and 7)] - 128
                             value += threshold * DITHER_STRENGTH * step / 128f
                         }
@@ -211,34 +259,62 @@ object EinkGray {
      * 而我们只想判断「是不是刻意的低对比」与「有没有明显彩色」，抽样足够稳定。
      * 一次 [Bitmap.getPixels] 取一整行，256 次 JNI 调用约 1~2ms。
      */
-    private fun analyze(bitmap: Bitmap): Analysis {
+    private fun analyze(bitmap: Bitmap, needColor: Boolean, needRange: Boolean, tryNative: Boolean): Analysis {
+        if (tryNative) {
+            val stats = IntArray(if (needColor) 515 else 3)
+            if (nativeAnalyze(bitmap, needColor, needRange, SAMPLE_ROWS, stats)) {
+                return if (needColor) {
+                    val cb = stats.copyOfRange(0, 256)
+                    val cr = stats.copyOfRange(256, 512)
+                    Analysis(
+                        isColorPage = EinkColorDetect.isColorPage(cb, cr, stats[514]),
+                        dynamicRange = if (needRange) stats[513] - stats[512] else 255,
+                    )
+                } else {
+                    Analysis(
+                        isColorPage = false,
+                        dynamicRange = if (needRange) stats[1] - stats[0] else 255,
+                    )
+                }
+            }
+        }
         val width = bitmap.width
         val height = bitmap.height
-        val cbHistogram = IntArray(256)
-        val crHistogram = IntArray(256)
+        val cbHistogram = if (needColor) IntArray(256) else null
+        val crHistogram = if (needColor) IntArray(256) else null
         val row = IntArray(width)
         var minLuma = 255
         var maxLuma = 0
 
         val stepY = (height / SAMPLE_ROWS).coerceAtLeast(1)
         var y = 0
+        var sampledRows = 0
         while (y < height) {
             bitmap.getPixels(row, 0, width, 0, y, width, 1)
+            sampledRows++
             for (p in row) {
                 val r = (p shr 16) and 0xFF
                 val g = (p shr 8) and 0xFF
                 val b = p and 0xFF
-                val luma = (77 * r + 150 * g + 29 * b) shr 8
-                if (luma < minLuma) minLuma = luma
-                if (luma > maxLuma) maxLuma = luma
-                cbHistogram[((-43 * r - 85 * g + 128 * b) shr 8) + 128]++
-                crHistogram[((128 * r - 107 * g - 21 * b) shr 8) + 128]++
+                if (needRange) {
+                    val luma = (77 * r + 150 * g + 29 * b) shr 8
+                    if (luma < minLuma) minLuma = luma
+                    if (luma > maxLuma) maxLuma = luma
+                }
+                if (cbHistogram != null && crHistogram != null) {
+                    cbHistogram[((-43 * r - 85 * g + 128 * b) shr 8) + 128]++
+                    crHistogram[((128 * r - 107 * g - 21 * b) shr 8) + 128]++
+                }
             }
             y += stepY
         }
         return Analysis(
-            isColorPage = EinkColorDetect.isColorPage(cbHistogram, crHistogram, width * (height / stepY)),
-            dynamicRange = maxLuma - minLuma,
+            isColorPage = if (cbHistogram != null && crHistogram != null) {
+                EinkColorDetect.isColorPage(cbHistogram, crHistogram, width * sampledRows)
+            } else {
+                false
+            },
+            dynamicRange = if (needRange) maxLuma - minLuma else 255,
         )
     }
 
@@ -272,7 +348,7 @@ object EinkGray {
             val clamped = v.coerceIn(black, white)
             val normalized = (clamped - black).toDouble() / span
             val shaped = if (gamma == 1.0) normalized else normalized.pow(gamma)
-            (black + shaped * span).roundToInt().coerceIn(0, 255)
+            (shaped * 255.0).roundToInt().coerceIn(0, 255)
         }
     }
 

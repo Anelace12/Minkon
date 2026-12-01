@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer
 import android.content.Context
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import androidx.annotation.IntRange
@@ -23,9 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.isVisible
 import com.google.android.material.progressindicator.CircularProgressIndicator
+import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.util.system.EinkMotion
 import tachiyomi.presentation.core.components.CombinedCircularProgressIndicator
+import tachiyomi.presentation.core.util.collectAsState
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 /**
  * A wrapper for [CircularProgressIndicator] that always rotates.
@@ -43,6 +48,8 @@ class ReaderProgressIndicator @JvmOverloads constructor(
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
     }
 
+    private var showing by mutableStateOf(true)
+
     private var progress by mutableFloatStateOf(0f)
 
     // 命名为 labelText：避免与下方显式 setLabel() 产生 JVM 签名冲突（private var 也会生成合成 setter）。
@@ -50,11 +57,16 @@ class ReaderProgressIndicator @JvmOverloads constructor(
 
     @Composable
     override fun Content() {
+        if (!showing) return
+        val uiPrefs = androidx.compose.runtime.remember { Injekt.get<UiPreferences>() }
+        val einkMode by uiPrefs.einkMode.collectAsState()
+        val einkDisableAnim by uiPrefs.einkDisableAnimation.collectAsState()
+        val reducedMotion = (einkMode && einkDisableAnim) || EinkMotion.isAnimationOff
         TachiyomiTheme {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CombinedCircularProgressIndicator(
                     progress = { progress },
-                    reducedMotion = EinkMotion.isAnimationOff,
+                    reducedMotion = reducedMotion,
                 )
                 labelText?.let {
                     Spacer(Modifier.height(12.dp))
@@ -68,12 +80,31 @@ class ReaderProgressIndicator @JvmOverloads constructor(
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        showing = isShown
+    }
+
+    override fun onDetachedFromWindow() {
+        showing = false
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (isAttachedToWindow) {
+            showing = isShown
+        }
+    }
+
     fun show() {
         isVisible = true
+        showing = true
     }
 
     fun hide() {
         isVisible = false
+        showing = false
     }
 
     fun setProgress(@IntRange(from = 0, to = 100) progress: Int) {

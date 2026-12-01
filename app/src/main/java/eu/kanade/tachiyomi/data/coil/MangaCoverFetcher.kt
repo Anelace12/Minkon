@@ -180,7 +180,7 @@ class MangaCoverFetcher(
         // OkHttp removes Authorization on a cross-origin redirect but can forward X-API-Key.
         // Komga thumbnail endpoints return the image directly. Never redirect an authenticated request.
         val client = when (source) {
-            is KomgaSource -> source.client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+            is KomgaSource -> source.noRedirectClient
             null -> callFactoryLazy.value
             else -> source.client
         }

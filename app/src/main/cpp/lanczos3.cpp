@@ -3,10 +3,15 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
-#include <array>
+#include <limits>
+#include <stdexcept>
+#include <system_error>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -19,6 +24,16 @@ constexpr int LANCZOS_A = 3;
 constexpr int KERNEL_LUT_N = 2048;
 constexpr int KQ = 14;
 constexpr int KQ_ONE = 1 << KQ;
+
+// Bound native scratch and use checked products on both Android ABIs.
+constexpr size_t MAX_BUFFER_BYTES = 128u * 1024u * 1024u;
+
+size_t checkedCount(size_t count, size_t bytesPerElement) {
+  if (count > MAX_BUFFER_BYTES / bytesPerElement) {
+    throw std::length_error("resampler buffer exceeds allocation limit");
+  }
+  return count * bytesPerElement;
+}
 
 inline float lanczosKernel(float x) {
   if (x == 0.0f) return 1.0f;
@@ -154,9 +169,17 @@ struct ResamplePlan {
     const float support = downscaling ? radius * scale : radius;
     const float kscale = downscaling ? scale : 1.0f;
 
-    taps = 2 * static_cast<int>(std::ceil(support)) + 2;
-    indices.assign(static_cast<size_t>(dstSize_) * taps, 0);
-    weights.assign(static_cast<size_t>(dstSize_) * taps, 0);
+    const double tapCount = 2.0 * std::ceil(support) + 2.0;
+    if (!std::isfinite(tapCount) || tapCount > MAX_BUFFER_BYTES ||
+        static_cast<double>(srcSize) + support >= std::numeric_limits<int>::max()) {
+      throw std::length_error("resampler support exceeds index range");
+    }
+    taps = static_cast<int>(tapCount);
+    const size_t planBytes = checkedCount(dstSize_, sizeof(int32_t) + sizeof(int16_t));
+    checkedCount(taps, planBytes);
+    const size_t entries = static_cast<size_t>(dstSize_) * taps;
+    indices.assign(entries, 0);
+    weights.assign(entries, 0);
     weightSums.assign(dstSize_, 0);
 
     for (int d = 0; d < dstSize_; ++d) {
@@ -165,7 +188,7 @@ struct ResamplePlan {
       const int last = static_cast<int>(std::ceil(center + support));
       const int base = d * taps;
 
-      int sum = 0;
+      int64_t sum = 0;
       int k = 0;
       for (int i = first; i <= last && k < taps; ++i, ++k) {
         const int clamped = std::max(0, std::min(srcSize - 1, i));
@@ -180,31 +203,168 @@ struct ResamplePlan {
         indices[base + k] = indices[base + (k ? k - 1 : 0)];
         weights[base + k] = 0;
       }
-      weightSums[d] = sum;
+      // Normalize tap weights to exact fixed-point sum KQ_ONE so the opaque path uses >> KQ
+      // with zero per-pixel integer divisions.
+      if (sum != 0 && sum != KQ_ONE) {
+        int64_t scaledSum = 0;
+        int maxIdx = 0;
+        int maxAbs = -1;
+        for (int j = 0; j < k; ++j) {
+          const int w = weights[base + j];
+          const int aw = w < 0 ? -w : w;
+          if (aw > maxAbs) {
+            maxAbs = aw;
+            maxIdx = j;
+          }
+          const int scaled = static_cast<int>(std::llround(static_cast<double>(w) * KQ_ONE / sum));
+          weights[base + j] = static_cast<int16_t>(std::clamp(scaled, -32768, 32767));
+          scaledSum += weights[base + j];
+        }
+        const int64_t diff = KQ_ONE - scaledSum;
+        weights[base + maxIdx] = static_cast<int16_t>(
+            std::clamp<int64_t>(weights[base + maxIdx] + diff, -32768, 32767));
+        sum = KQ_ONE;
+      }
+      // Check the alpha and RGB accumulators before any worker uses this plan.
+      int64_t magnitude = 0;
+      for (int j = 0; j < taps; ++j) {
+        magnitude += std::abs(static_cast<int>(weights[base + j]));
+      }
+      if (magnitude * 255 + KQ_ONE > std::numeric_limits<int32_t>::max()) {
+        throw std::length_error("resampler weights exceed accumulator range");
+      }
+      weightSums[d] = static_cast<int32_t>(sum);
     }
   }
 };
 
-template <typename F>
-void parallelRows(int n, F&& fn) {
-  unsigned int hw = std::thread::hardware_concurrency();
-  int threads = static_cast<int>(std::max(1u, std::min(hw, 4u)));
-  if (n <= threads * 2) threads = 1;
-  if (threads <= 1) {
-    fn(0, n);
-    return;
+class PersistentPool {
+ public:
+  static PersistentPool &instance() {
+    static PersistentPool pool;
+    return pool;
   }
 
-  std::vector<std::thread> pool;
-  pool.reserve(static_cast<size_t>(threads));
-  const int chunk = (n + threads - 1) / threads;
-  for (int t = 0; t < threads; ++t) {
-    const int s = t * chunk;
-    const int e = std::min(n, s + chunk);
-    if (s >= e) break;
-    pool.emplace_back(fn, s, e);
+  template <typename Prepare, typename F>
+  void parallelFor(int n, Prepare &&prepare, F &&fn) {
+    if (n <= 8 || workerCount_ == 0) {
+      prepare(1);
+      fn(0, n, 0);
+      return;
+    }
+    std::unique_lock<std::mutex> runLock(runMutex_, std::try_to_lock);
+    if (!runLock.owns_lock()) {
+      prepare(1);
+      fn(0, n, 0);
+      return;
+    }
+    const int totalStripes = workerCount_ + 1;
+    if (n <= totalStripes * 2) {
+      prepare(1);
+      fn(0, n, 0);
+      return;
+    }
+    const int chunk = (n + totalStripes - 1) / totalStripes;
+    prepare((n - 1) / chunk + 1);
+    // Publish the task only after the caller has allocated every active stripe.
+    std::function<void(int, int, int)> taskFn = fn;
+    {
+      std::lock_guard<std::mutex> lk(stateMutex_);
+      task_ = &taskFn;
+      total_ = n;
+      chunk_ = chunk;
+      activeWorkers_ = 0;
+      ++generation_;
+      for (int i = 0; i < workerCount_; ++i) {
+        const int s = (i + 1) * chunk;
+        if (s < n) ++activeWorkers_;
+      }
+    }
+    cvStart_.notify_all();
+
+    // Calling thread executes stripe 0.
+    fn(0, std::min(n, chunk), 0);
+
+    std::unique_lock<std::mutex> lk(stateMutex_);
+    cvDone_.wait(lk, [&] { return activeWorkers_ == 0; });
+    task_ = nullptr;
   }
-  for (auto &th : pool) th.join();
+
+ private:
+  PersistentPool() {
+    unsigned int hw = std::thread::hardware_concurrency();
+    int threads = static_cast<int>(std::max(1u, std::min(hw, 4u)));
+    workerCount_ = std::max(0, threads - 1);
+    try {
+      workers_.reserve(workerCount_);
+      for (int i = 0; i < workerCount_; ++i) {
+        workers_.emplace_back([this, i]() { workerLoop(i + 1); });
+      }
+    } catch (...) {
+      // A failed thread launch must join threads already created before unwinding.
+      stopWorkers();
+      throw;
+    }
+  }
+
+  ~PersistentPool() { stopWorkers(); }
+
+  void stopWorkers() {
+    {
+      std::lock_guard<std::mutex> lk(stateMutex_);
+      stop_ = true;
+      ++generation_;
+    }
+    cvStart_.notify_all();
+    for (auto &w : workers_) {
+      if (w.joinable()) w.join();
+    }
+  }
+
+  void workerLoop(int stripeIdx) {
+    uint64_t seenGen = 0;
+    while (true) {
+      std::function<void(int, int, int)> *fn = nullptr;
+      int s = 0;
+      int e = 0;
+      {
+        std::unique_lock<std::mutex> lk(stateMutex_);
+        cvStart_.wait(lk, [&] { return stop_ || generation_ != seenGen; });
+        if (stop_) return;
+        seenGen = generation_;
+        s = stripeIdx * chunk_;
+        e = std::min(total_, s + chunk_);
+        fn = task_;
+      }
+      if (fn && s < e) {
+        (*fn)(s, e, stripeIdx);
+        std::lock_guard<std::mutex> lk(stateMutex_);
+        if (--activeWorkers_ == 0) {
+          cvDone_.notify_one();
+        }
+      }
+    }
+  }
+
+  int workerCount_ = 0;
+  std::vector<std::thread> workers_;
+  std::mutex runMutex_;
+  std::mutex stateMutex_;
+  std::condition_variable cvStart_;
+  std::condition_variable cvDone_;
+  std::function<void(int, int, int)> *task_ = nullptr;
+  int total_ = 0;
+  int chunk_ = 0;
+  int activeWorkers_ = 0;
+  uint64_t generation_ = 0;
+  bool stop_ = false;
+};
+
+template <typename F>
+void parallelRows(int n, F &&fn) {
+  PersistentPool::instance().parallelFor(n, [](int) {}, [&](int start, int end, int) noexcept {
+    fn(start, end);
+  });
 }
 
 inline unsigned char clampByte(int v) {
@@ -213,72 +373,119 @@ inline unsigned char clampByte(int v) {
   return static_cast<unsigned char>(v);
 }
 
-// Fast path for the overwhelmingly common manga case: fully opaque RGBA_8888.
-// This removes alphaQ8(), premultiplication and unpremultiplication from every tap.
-// The final division by the precomputed kernel sum preserves the same normalization
-// principle as the straight-alpha path.
+inline void resampleHorizRowOpaque(const unsigned char *srow, unsigned char *trow, int dw,
+                                   const ResamplePlan &xPlan) {
+  for (int x = 0; x < dw; ++x) {
+    const int base = x * xPlan.taps;
+    int32_t r = 0, g = 0, b = 0;
+    for (int k = 0; k < xPlan.taps; ++k) {
+      const int16_t w = xPlan.weights[base + k];
+      if (w == 0) continue;
+      const unsigned char *p = srow + static_cast<size_t>(xPlan.indices[base + k]) * 4;
+      r += static_cast<int32_t>(p[0]) * w;
+      g += static_cast<int32_t>(p[1]) * w;
+      b += static_cast<int32_t>(p[2]) * w;
+    }
+    const int32_t denom = xPlan.weightSums[x];
+    unsigned char *t = trow + static_cast<size_t>(x) * 4;
+    if (denom == 0) {
+      t[0] = t[1] = t[2] = t[3] = 0;
+    } else if (denom == KQ_ONE) {
+      constexpr int32_t half = KQ_ONE >> 1;
+      t[0] = clampByte((r + half) >> KQ);
+      t[1] = clampByte((g + half) >> KQ);
+      t[2] = clampByte((b + half) >> KQ);
+      t[3] = 255;
+    } else {
+      const int32_t half = denom / 2;
+      t[0] = clampByte((r + half) / denom);
+      t[1] = clampByte((g + half) / denom);
+      t[2] = clampByte((b + half) / denom);
+      t[3] = 255;
+    }
+  }
+}
+
+// Fast path for fully opaque RGBA_8888 using a per-stripe sliding horizontal ring buffer
+// and row-major vertical accumulation (eliminates multi-MB intermediate allocation & L1 thrashing).
 void resizeOpaque(const unsigned char *src, int sw, int sh, unsigned char *dst, int dw,
                   int dh, const ResamplePlan &xPlan, const ResamplePlan &yPlan) {
-  std::vector<unsigned char> tmp(static_cast<size_t>(dw) * sh * 4);
+  const int ringSize = std::min(sh, yPlan.taps);
+  struct StripeScratch {
+    std::vector<unsigned char> ring;
+    std::vector<int> ringRowId;
+    std::vector<int32_t> accR, accG, accB;
 
-  parallelRows(sh, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y) {
-      const unsigned char *srow = src + static_cast<size_t>(y) * sw * 4;
-      unsigned char *trow = tmp.data() + static_cast<size_t>(y) * dw * 4;
+    StripeScratch(size_t ringBytes, int ringSize, int width)
+        : ring(ringBytes), ringRowId(ringSize, -1),
+          accR(width), accG(width), accB(width) {}
+  };
 
-      for (int x = 0; x < dw; ++x) {
-        const int base = x * xPlan.taps;
-        int32_t r = 0, g = 0, b = 0;
-        for (int k = 0; k < xPlan.taps; ++k) {
-          const int16_t w = xPlan.weights[base + k];
-          if (w == 0) continue;
-          const unsigned char *p = srow + static_cast<size_t>(xPlan.indices[base + k]) * 4;
-          r += static_cast<int32_t>(p[0]) * w;
-          g += static_cast<int32_t>(p[1]) * w;
-          b += static_cast<int32_t>(p[2]) * w;
-        }
-        const int32_t denom = xPlan.weightSums[x];
-        unsigned char *t = trow + static_cast<size_t>(x) * 4;
-        if (denom == 0) {
-          t[0] = t[1] = t[2] = t[3] = 0;
-        } else {
-          const int32_t half = denom / 2;
-          t[0] = clampByte((r + half) / denom);
-          t[1] = clampByte((g + half) / denom);
-          t[2] = clampByte((b + half) / denom);
-          t[3] = 255;
-        }
-      }
+  std::vector<StripeScratch> scratch;
+  PersistentPool::instance().parallelFor(dh, [&](int stripes) {
+    const size_t ringBytes = checkedCount(ringSize, static_cast<size_t>(dw) * 4);
+    const size_t stripeBytes = ringBytes + static_cast<size_t>(ringSize) * sizeof(int) +
+        static_cast<size_t>(dw) * 3 * sizeof(int32_t);
+    checkedCount(stripes, stripeBytes);
+    scratch.reserve(stripes);
+    for (int stripe = 0; stripe < stripes; ++stripe) {
+      scratch.emplace_back(ringBytes, ringSize, dw);
     }
-  });
+  }, [&](int y0, int y1, int stripe) noexcept {
+    auto &[ring, ringRowId, accR, accG, accB] = scratch[stripe];
 
-  parallelRows(dh, [&](int y0, int y1) {
     for (int y = y0; y < y1; ++y) {
       const int baseY = y * yPlan.taps;
       unsigned char *drow = dst + static_cast<size_t>(y) * dw * 4;
+      const int32_t denom = yPlan.weightSums[y];
+      if (denom == 0) {
+        std::fill_n(drow, static_cast<size_t>(dw) * 4, 0);
+        continue;
+      }
 
-      for (int x = 0; x < dw; ++x) {
-        int32_t r = 0, g = 0, b = 0;
-        const size_t xOffset = static_cast<size_t>(x) * 4;
-        for (int k = 0; k < yPlan.taps; ++k) {
-          const int16_t w = yPlan.weights[baseY + k];
-          if (w == 0) continue;
-          const int sy = yPlan.indices[baseY + k];
-          const unsigned char *p = tmp.data() +
-              (static_cast<size_t>(sy) * dw * 4) + xOffset;
-          r += static_cast<int32_t>(p[0]) * w;
-          g += static_cast<int32_t>(p[1]) * w;
-          b += static_cast<int32_t>(p[2]) * w;
+      std::fill(accR.begin(), accR.end(), 0);
+      std::fill(accG.begin(), accG.end(), 0);
+      std::fill(accB.begin(), accB.end(), 0);
+
+      for (int k = 0; k < yPlan.taps; ++k) {
+        const int16_t w = yPlan.weights[baseY + k];
+        if (w == 0) continue;
+        const int sy = yPlan.indices[baseY + k];
+        const int slot = sy % ringSize;
+        unsigned char *ringRow = ring.data() + static_cast<size_t>(slot) * dw * 4;
+        if (ringRowId[slot] != sy) {
+          const unsigned char *srow = src + static_cast<size_t>(sy) * sw * 4;
+          resampleHorizRowOpaque(srow, ringRow, dw, xPlan);
+          ringRowId[slot] = sy;
         }
-        const int32_t denom = yPlan.weightSums[y];
-        unsigned char *d = drow + xOffset;
-        if (denom == 0) {
-          d[0] = d[1] = d[2] = d[3] = 0;
-        } else {
-          const int32_t half = denom / 2;
-          d[0] = clampByte((r + half) / denom);
-          d[1] = clampByte((g + half) / denom);
-          d[2] = clampByte((b + half) / denom);
+        const int32_t wi = static_cast<int32_t>(w);
+        int32_t *ar = accR.data();
+        int32_t *ag = accG.data();
+        int32_t *ab = accB.data();
+        for (int x = 0; x < dw; ++x) {
+          const unsigned char *p = ringRow + static_cast<size_t>(x) * 4;
+          ar[x] += static_cast<int32_t>(p[0]) * wi;
+          ag[x] += static_cast<int32_t>(p[1]) * wi;
+          ab[x] += static_cast<int32_t>(p[2]) * wi;
+        }
+      }
+
+      if (denom == KQ_ONE) {
+        constexpr int32_t half = KQ_ONE >> 1;
+        for (int x = 0; x < dw; ++x) {
+          unsigned char *d = drow + static_cast<size_t>(x) * 4;
+          d[0] = clampByte((accR[x] + half) >> KQ);
+          d[1] = clampByte((accG[x] + half) >> KQ);
+          d[2] = clampByte((accB[x] + half) >> KQ);
+          d[3] = 255;
+        }
+      } else {
+        const int32_t half = denom / 2;
+        for (int x = 0; x < dw; ++x) {
+          unsigned char *d = drow + static_cast<size_t>(x) * 4;
+          d[0] = clampByte((accR[x] + half) / denom);
+          d[1] = clampByte((accG[x] + half) / denom);
+          d[2] = clampByte((accB[x] + half) / denom);
           d[3] = 255;
         }
       }
@@ -288,7 +495,7 @@ void resizeOpaque(const unsigned char *src, int sw, int sh, unsigned char *dst, 
 
 void resizeAlpha(const unsigned char *src, int sw, int sh, unsigned char *dst, int dw, int dh,
                  const ResamplePlan &xPlan, const ResamplePlan &yPlan) {
-  std::vector<unsigned char> tmp(static_cast<size_t>(dw) * sh * 4);
+  std::vector<unsigned char> tmp(checkedCount(sh, static_cast<size_t>(dw) * 4));
 
   parallelRows(sh, [&](int y0, int y1) {
     for (int y = y0; y < y1; ++y) {
@@ -359,12 +566,8 @@ void resizeAlpha(const unsigned char *src, int sw, int sh, unsigned char *dst, i
   });
 }
 
-void resizeGeneric(const unsigned char *src, int sw, int sh, unsigned char *dst, int dw,
-                   int dh, KernelFn kernel, float radius, bool opaque) {
-  // Kernel generation remains outside the pixel loops. The important additional
-  // optimization here is that all per-destination coordinate math, clamping and
-  // LUT interpolation are also moved into these two plans.
-  const KernelLUT lut(kernel, radius);
+void resizeGenericWithLut(const unsigned char *src, int sw, int sh, unsigned char *dst, int dw,
+                          int dh, const KernelLUT &lut, float radius, bool opaque) {
   const ResamplePlan xPlan(sw, dw, radius, lut);
   const ResamplePlan yPlan(sh, dh, radius, lut);
 
@@ -373,6 +576,12 @@ void resizeGeneric(const unsigned char *src, int sw, int sh, unsigned char *dst,
   } else {
     resizeAlpha(src, sw, sh, dst, dw, dh, xPlan, yPlan);
   }
+}
+
+void resizeGeneric(const unsigned char *src, int sw, int sh, unsigned char *dst, int dw,
+                   int dh, KernelFn kernel, float radius, bool opaque) {
+  const KernelLUT lut(kernel, radius);
+  resizeGenericWithLut(src, sw, sh, dst, dw, dh, lut, radius, opaque);
 }
 
 bool isFullyOpaque(const unsigned char *src, int width, int height) {
@@ -387,47 +596,38 @@ bool isFullyOpaque(const unsigned char *src, int width, int height) {
 }
 
 void resizeWithKernel(const unsigned char *src, int sw, int sh, unsigned char *dst, int dw,
-                      int dh, int kernel, float kparam) {
+                      int dh, int kernel, float kparam, bool checkAlpha = true) {
+  const bool opaque = !checkAlpha || isFullyOpaque(src, sw, sh);
   switch (kernel) {
     case 1: {
-      const bool opaque = isFullyOpaque(src, sw, sh);
-      resizeGeneric(src, sw, sh, dst, dw, dh, catmullRomKernel, 2, opaque);
+      static const KernelLUT lut(catmullRomKernel, 2.0f);
+      resizeGenericWithLut(src, sw, sh, dst, dw, dh, lut, 2.0f, opaque);
       break;
     }
     // Komiho: Mitchell-Netravali (kernel id 3) — GPU/AI 路线的降采样用。
     case 3: {
-      const bool opaque = isFullyOpaque(src, sw, sh);
-      resizeGeneric(src, sw, sh, dst, dw, dh, mitchellKernel, 2.0f, opaque);
+      static const KernelLUT lut(mitchellKernel, 2.0f);
+      resizeGenericWithLut(src, sw, sh, dst, dw, dh, lut, 2.0f, opaque);
       break;
     }
-    // Komiho: 面积平均（kernel id 4）— 已被高斯核（id 5）取代，保留备用。
+    // Komiho: 面积平均（kernel id 4）— 快速降采样用。
     case 4: {
-      const bool opaque = isFullyOpaque(src, sw, sh);
-      resizeGeneric(src, sw, sh, dst, dw, dh, areaKernel, 0.5f + AREA_KERNEL_EDGE, opaque);
+      static const KernelLUT lut(areaKernel, 0.5f + AREA_KERNEL_EDGE);
+      resizeGenericWithLut(src, sw, sh, dst, dw, dh, lut, 0.5f + AREA_KERNEL_EDGE, opaque);
       break;
     }
-    // Komiho: 高斯核（kernel id 5）— AI 2x 回缩的主用核。σ = kparam（0.5×强度档），
-    // 支撑窗 3σ：缩比 r 下实际积分窗 ≈ 3σ/r 源像素，强度 1.0 时 ~4.6px、1.5 时 ~7px、
-    // 2.0 时 ~9px —— 覆盖网点晶格周期才能积成均匀灰（box 的 ~1.5px 只会留云纹）。
-    // 高斯滚降平滑，无振铃；线稿边缘由 AI 2x 预先锐化，适度模糊可接受。
+    // Komiho: 高斯核（kernel id 5）— AI 2x 回缩的主用核。σ = kparam（0.5×强度档）
     case 5: {
       const float sigma = std::max(0.1f, kparam);
-      const bool opaque = isFullyOpaque(src, sw, sh);
       resizeGeneric(
           src, sw, sh, dst, dw, dh,
           [sigma](float x) { return std::exp(-(x * x) / (2.0f * sigma * sigma)); },
           3.0f * sigma, opaque);
       break;
     }
-    // MihonSY: Spline36 (kernel id 2) disabled — spline36Kernel is commented out above.
-    // case 2: {
-    //   const bool opaque = isFullyOpaque(src, sw, sh);
-    //   resizeGeneric(src, sw, sh, dst, dw, dh, spline36Kernel, 3, opaque);
-    //   break;
-    // }
     default: {
-      const bool opaque = isFullyOpaque(src, sw, sh);
-      resizeGeneric(src, sw, sh, dst, dw, dh, lanczosKernel, static_cast<float>(LANCZOS_A), opaque);
+      static const KernelLUT lut(lanczosKernel, static_cast<float>(LANCZOS_A));
+      resizeGenericWithLut(src, sw, sh, dst, dw, dh, lut, static_cast<float>(LANCZOS_A), opaque);
       break;
     }
   }
@@ -437,7 +637,7 @@ void resizeWithKernel(const unsigned char *src, int sw, int sh, unsigned char *d
 
 static jobject nativeResampleImpl(JNIEnv *env, jobject bitmap, jfloat scale, jint kernel);
 static jobject resampleBitmapTo(JNIEnv *env, jobject bitmap, jint dw, jint dh, jint kernel,
-                                jfloat kparam);
+                                jfloat kparam, bool checkAlpha = true);
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_eu_kanade_tachiyomi_util_MihonSyEnhancer_nativeLanczosProcess(
@@ -474,9 +674,33 @@ Java_eu_kanade_tachiyomi_util_MihonSyEnhancer_nativeAreaDownscaleTo(
   return resampleBitmapTo(env, bitmap, dw, dh, 5, 0.5f * std::max(0.5f, std::min(3.0f, strength)));
 }
 
+extern "C" JNIEXPORT jobject JNICALL
+Java_eu_kanade_tachiyomi_util_MihonSyEnhancer_nativeAreaDownscaleToMode(
+    JNIEnv *env, jobject thiz, jobject bitmap, jint dstWidth, jint dstHeight,
+    jfloat strength, jint kernel, jboolean hasAlpha) {
+  AndroidBitmapInfo info;
+  if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
+    LOGE("AndroidBitmap_getInfo failed");
+    return bitmap;
+  }
+  if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+    LOGE("Unsupported bitmap format %d", info.format);
+    return bitmap;
+  }
+  const int sw = static_cast<int>(info.width);
+  const int sh = static_cast<int>(info.height);
+  const int dw = std::max(1, std::min(sw, dstWidth));
+  const int dh = std::max(1, std::min(sh, dstHeight));
+  if (dw == sw && dh == sh) return bitmap;
+  return resampleBitmapTo(
+      env, bitmap, dw, dh, kernel,
+      0.5f * std::max(0.5f, std::min(3.0f, strength)),
+      hasAlpha == JNI_TRUE);
+}
+
 static jobject nativeResampleImpl(JNIEnv *env, jobject bitmap, jfloat scale, jint kernel) {
   // Komiho: 允许 scale < 1（GPU/AI 路线把 2x 结果缩到显示尺寸靠它）；scale==1 无事可做。
-  if (scale <= 0.0f || scale == 1.0f) return bitmap;
+  if (!std::isfinite(scale) || scale <= 0.0f || scale == 1.0f) return bitmap;
 
   AndroidBitmapInfo info;
   if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
@@ -488,15 +712,15 @@ static jobject nativeResampleImpl(JNIEnv *env, jobject bitmap, jfloat scale, jin
     return bitmap;
   }
 
-  return resampleBitmapTo(
-      env, bitmap,
-      static_cast<int>(info.width * scale),
-      static_cast<int>(info.height * scale),
-      kernel, 0.0f);
+  const float width = info.width * scale;
+  const float height = info.height * scale;
+  if (width > 16384 || height > 65536) return bitmap;
+  return resampleBitmapTo(env, bitmap, static_cast<int>(width), static_cast<int>(height),
+                          kernel, 0.0f);
 }
 
 static jobject resampleBitmapTo(JNIEnv *env, jobject bitmap, jint dw, jint dh, jint kernel,
-                                jfloat kparam) {
+                                jfloat kparam, bool checkAlpha) {
   AndroidBitmapInfo info;
   if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
     LOGE("AndroidBitmap_getInfo failed");
@@ -511,6 +735,12 @@ static jobject resampleBitmapTo(JNIEnv *env, jobject bitmap, jint dw, jint dh, j
   const int sh = static_cast<int>(info.height);
   if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || dw > 16384 || dh > 65536) {
     LOGE("Output size %dx%d out of bounds", dw, dh);
+    return bitmap;
+  }
+
+  if (info.stride / 4 < info.width || info.height > SIZE_MAX / info.stride ||
+      static_cast<size_t>(dh) > MAX_BUFFER_BYTES / (static_cast<size_t>(dw) * 4)) {
+    LOGE("Resample bitmap exceeds supported size");
     return bitmap;
   }
 
@@ -561,54 +791,38 @@ static jobject resampleBitmapTo(JNIEnv *env, jobject bitmap, jint dw, jint dh, j
   const unsigned char *srcPixels = static_cast<const unsigned char *>(pixels);
   unsigned char *dstPixels = static_cast<unsigned char *>(outPixels);
 
-  // The resampler expects tightly packed RGBA rows. Avoid an input copy in the
-  // common case, but make a compact source only when Android supplied padding.
-  std::vector<unsigned char> packedSrc;
-  if (srcStride != static_cast<size_t>(sw) * 4) {
-    packedSrc.resize(static_cast<size_t>(sw) * sh * 4);
-    for (int y = 0; y < sh; ++y) {
-      std::copy_n(srcPixels + static_cast<size_t>(y) * srcStride,
-                  static_cast<size_t>(sw) * 4,
-                  packedSrc.data() + static_cast<size_t>(y) * sw * 4);
-    }
-    srcPixels = packedSrc.data();
-  }
-
-  // createBitmap() normally gives a tightly packed ARGB_8888 bitmap on Android,
-  // but keep the stride-safe path for completeness. If the destination has padding,
-  // render into a compact buffer and copy rows back after the resample.
-  std::vector<unsigned char> packedDst;
-  unsigned char *resampleDst = dstPixels;
-  if (dstStride != static_cast<size_t>(dw) * 4) {
-    packedDst.resize(static_cast<size_t>(dw) * dh * 4);
-    resampleDst = packedDst.data();
-  }
-
-  resizeWithKernel(srcPixels, sw, sh, resampleDst, dw, dh, kernel, kparam);
-
-  // Defensive blank-output check — run against the REAL render target
-  // (resampleDst). When dstStride != dw*4 Android gave a padded output bitmap,
-  // resampleDst points at a compact scratch buffer; the check must not read the
-  // (still unwritten) dstPixels. We copy rows back to dstPixels only after this.
-  {
-    const unsigned char *checkPixels = resampleDst;
-    const size_t rowBytes = static_cast<size_t>(dw) * 4;
-    size_t step = (static_cast<size_t>(dh) * rowBytes) / 256;
-    if (step < 4) step = 4;
-    size_t nonZeroRgb = 0;
-    size_t nonZeroAlpha = 0;
-    size_t pos = 0;
-    const size_t total = static_cast<size_t>(dh) * rowBytes;
-    while (pos + 3 < total && (nonZeroRgb < 8 || nonZeroAlpha < 8)) {
-      const auto *p = checkPixels + pos;
-      if (p[0] != 0 || p[1] != 0 || p[2] != 0) ++nonZeroRgb;
-      if (p[3] != 0) ++nonZeroAlpha;
-      pos += step;
+  try {
+    // The resampler expects tightly packed RGBA rows. Avoid an input copy in the
+    // common case, but make a compact source only when Android supplied padding.
+    std::vector<unsigned char> packedSrc;
+    if (srcStride != static_cast<size_t>(sw) * 4) {
+      packedSrc.resize(checkedCount(sh, static_cast<size_t>(sw) * 4));
+      for (int y = 0; y < sh; ++y) {
+        std::copy_n(srcPixels + static_cast<size_t>(y) * srcStride,
+                    static_cast<size_t>(sw) * 4,
+                    packedSrc.data() + static_cast<size_t>(y) * sw * 4);
+      }
+      srcPixels = packedSrc.data();
     }
 
-    if (nonZeroRgb == 0 || nonZeroAlpha == 0) {
-      LOGE("Resample output is blank (rgb=%zu alpha=%zu), returning original bitmap",
-           nonZeroRgb, nonZeroAlpha);
+    // createBitmap() normally gives a tightly packed ARGB_8888 bitmap on Android,
+    // but keep the stride-safe path for completeness. If the destination has padding,
+    // render into a compact buffer and copy rows back after the resample.
+    std::vector<unsigned char> packedDst;
+    unsigned char *resampleDst = dstPixels;
+    if (dstStride != static_cast<size_t>(dw) * 4) {
+      packedDst.resize(static_cast<size_t>(dw) * dh * 4);
+      resampleDst = packedDst.data();
+    }
+
+    resizeWithKernel(srcPixels, sw, sh, resampleDst, dw, dh, kernel, kparam, checkAlpha);
+
+    // Detect a fully transparent result without sampling RGB or skipping sparse alpha.
+    const size_t total = static_cast<size_t>(dh) * dw * 4;
+    size_t alpha = 3;
+    while (alpha < total && resampleDst[alpha] == 0) alpha += 4;
+    if (alpha >= total) {
+      LOGE("Resample output has zero alpha, returning original bitmap");
       AndroidBitmap_unlockPixels(env, bitmap);
       AndroidBitmap_unlockPixels(env, outBitmap);
 
@@ -616,16 +830,23 @@ static jobject resampleBitmapTo(JNIEnv *env, jobject bitmap, jint dw, jint dh, j
       if (recycleMethod) env->CallVoidMethod(outBitmap, recycleMethod);
       return bitmap;
     }
-  }
 
-  // Only after the blank check: blit the compact result into the (possibly
-  // padded) output bitmap if Android handed us a non-tightly-packed destination.
-  if (!packedDst.empty()) {
-    for (int y = 0; y < dh; ++y) {
-      std::copy_n(packedDst.data() + static_cast<size_t>(y) * dw * 4,
-                  static_cast<size_t>(dw) * 4,
-                  dstPixels + static_cast<size_t>(y) * dstStride);
+    // Only after the blank check: blit the compact result into the (possibly
+    // padded) output bitmap if Android handed us a non-tightly-packed destination.
+    if (!packedDst.empty()) {
+      for (int y = 0; y < dh; ++y) {
+        std::copy_n(packedDst.data() + static_cast<size_t>(y) * dw * 4,
+                    static_cast<size_t>(dw) * 4,
+                    dstPixels + static_cast<size_t>(y) * dstStride);
+      }
     }
+  } catch (const std::exception &error) {
+    LOGE("Resample failed (%dx%d -> %dx%d): %s", sw, sh, dw, dh, error.what());
+    AndroidBitmap_unlockPixels(env, bitmap);
+    AndroidBitmap_unlockPixels(env, outBitmap);
+    jmethodID recycleMethod = env->GetMethodID(bitmapClass, "recycle", "()V");
+    if (recycleMethod) env->CallVoidMethod(outBitmap, recycleMethod);
+    return bitmap;
   }
 
   AndroidBitmap_unlockPixels(env, bitmap);

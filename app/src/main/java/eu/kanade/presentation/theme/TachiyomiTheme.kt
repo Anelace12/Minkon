@@ -70,7 +70,7 @@ private fun BaseTachiyomiTheme(
     monochrome: Boolean = false,
 ) {
     val context = LocalContext.current
-    val isDark = appTheme != AppTheme.EINK_PURE && isSystemInDarkTheme()
+    val isDark = !eink && appTheme != AppTheme.EINK_PURE && isSystemInDarkTheme()
     MaterialExpressiveTheme(
         colorScheme = remember(appTheme, isDark, isAmoled) {
             getThemeColorScheme(
@@ -127,7 +127,7 @@ private val grayscaleColorFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
 @Composable
 internal fun einkArtworkFilter(): ColorFilter? = if (LocalMonochromeEink.current) grayscaleColorFilter else null
 
-/** Desaturate the application UI without modifying source artwork or cached thumbnails. */
+/** Desaturate cover/artwork images via [LocalMonochromeEink] without a full-screen offscreen FBO. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun EinkSurfaceDefaults(eink: Boolean, monochrome: Boolean, content: @Composable () -> Unit) {
@@ -139,10 +139,6 @@ internal fun EinkSurfaceDefaults(eink: Boolean, monochrome: Boolean, content: @C
         LocalMonochromeEink provides monochrome,
         androidx.compose.material3.LocalRippleConfiguration provides null,
         androidx.compose.foundation.LocalOverscrollFactory provides null,
-    ) {
-        Box(
-            modifier = if (monochrome) Modifier.graphicsLayer { colorFilter = grayscaleColorFilter } else Modifier,
-            propagateMinConstraints = true,
-        ) { content() }
-    }
+        content = content,
+    )
 }

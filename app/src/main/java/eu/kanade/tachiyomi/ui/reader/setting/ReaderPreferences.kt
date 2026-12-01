@@ -139,6 +139,11 @@ class ReaderPreferences(
         }
     }
 
+    val readerHudLiveUpdatesOnEink: Preference<Boolean> = preferenceStore.getBoolean(
+        "reader_hud_live_updates_eink",
+        false,
+    )
+
     val verticalNavigator: Preference<Set<ReadingMode>> = preferenceStore.getEnumSet(
         "pref_vertical_navigator",
         emptySet(),

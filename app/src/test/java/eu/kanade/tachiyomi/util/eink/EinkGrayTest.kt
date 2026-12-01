@@ -120,13 +120,25 @@ class EinkGrayTest {
     // ---- 曲线 ---------------------------------------------------------------
 
     @Test
-    fun `soft curve pins the endpoints and stays monotonic`() {
+    fun `soft curve stretches black and white points to full 0 to 255 range`() {
         val curve = EinkGray.buildCurve(EinkGray.Curve.SOFT)
-        assertEquals(6, curve.first())  // 黑点抬升
-        assertEquals(250, curve.last()) // 白点压缩
+        assertEquals(0, curve[0])
+        assertEquals(0, curve[6])
+        assertEquals(255, curve[250])
+        assertEquals(255, curve[255])
         for (v in 1..255) {
             assertTrue(curve[v] >= curve[v - 1], "曲线在 $v 处非单调")
         }
+    }
+
+    @Test
+    fun `contrast curve crushes near-blacks and preserves pure black`() {
+        val contrast = EinkGray.buildCurve(EinkGray.Curve.CONTRAST)
+        assertEquals(0, contrast[0])
+        assertEquals(0, contrast[12])
+        assertEquals(255, contrast[252])
+        assertEquals(255, contrast[255])
+        assertTrue(contrast[64] < 64)
     }
 
     @Test

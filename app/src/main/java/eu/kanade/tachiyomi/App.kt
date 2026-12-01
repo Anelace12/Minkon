@@ -2,10 +2,14 @@ package eu.kanade.tachiyomi
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
+import androidx.core.content.getSystemService
+import coil3.imageLoader
 import java.io.File
 import okio.Path.Companion.toOkioPath
 import android.content.Intent
@@ -104,7 +108,10 @@ import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.security.Security
 
-class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory {
+class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory, Configuration.Provider {
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
 
     /**
      * 当前处于 Resumed 的 Activity。
@@ -286,8 +293,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             .onEach(FirebaseConfig::setCrashlyticsEnabled)
             .launchIn(scope)
 
-        basePreferences.hardwareBitmapThreshold.let { preference ->
-            if (!preference.isSet()) preference.set(GLUtil.DEVICE_TEXTURE_LIMIT)
+        scope.launch(Dispatchers.Default) {
+            basePreferences.hardwareBitmapThreshold.let { preference ->
+                if (!preference.isSet()) preference.set(GLUtil.DEVICE_TEXTURE_LIMIT)
+            }
         }
 
         basePreferences.hardwareBitmapThreshold.changes()
@@ -372,9 +381,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             LogcatLogger.install(AndroidLogcatLogger(LogPriority.VERBOSE))
         }*/
 
-        if (!WorkManager.isInitialized()) {
-            WorkManager.initialize(this, Configuration.Builder().build())
-        }
+        // WorkManager initializes on-demand via Configuration.Provider to keep cold start lean.
 
         scope.launch(Dispatchers.IO) { ProgressJournal(this@App).resumePending() }
 
@@ -437,7 +444,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
             memoryCache(
                 MemoryCache.Builder()
-                    .maxSizePercent(context)
+                    .maxSizePercent(context, if (isCompactMemoryDevice()) 0.12 else 0.20)
                     .build(),
             )
 
@@ -460,7 +467,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             } else {
                 crossfade((300 * this@App.animatorDurationScale).toInt())
             }
-            allowRgb565(DeviceUtil.isLowRamDevice(this@App))
+            allowRgb565(true)
             if (networkPreferences.verboseLogging.get()) logger(DebugLogger())
 
             // Coil spawns a new thread for every image load by default
@@ -483,17 +490,39 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         SecureActivityDelegate.onApplicationStopped()
         // Reconcile legacy/restored preferences offscreen; avoid recoloring an already visible splash.
         KomgaPreferences(applicationContext).syncStartupUiMode()
+        ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { app.mihonsy.komga.data.smb.SmbSessionManager.trimIdle() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { applicationContext.imageLoader.memoryCache?.clear() }
+            ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { app.mihonsy.komga.data.smb.SmbSessionManager.trimIdle() }
+            }
+        }
+    }
+
+    private fun isCompactMemoryDevice(): Boolean {
+        if (DeviceUtil.isLowRamDevice(this)) return true
+        val memInfo = ActivityManager.MemoryInfo()
+        getSystemService<ActivityManager>()?.getMemoryInfo(memInfo) ?: return false
+        return memInfo.totalMem in 1L..4_500_000_000L
     }
 
     override fun getPackageName(): String {
-        // This causes freezes in Android 6/7 for some reason
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // Only inspect the stack trace while WebViewActivity is active on the main thread;
+        // avoids safepoint-suspending the UI thread on every Context.getPackageName() call.
+        if (webViewActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Looper.myLooper() === Looper.getMainLooper()) {
             try {
                 // Override the value passed as X-Requested-With in WebView requests
-                val stackTrace = Looper.getMainLooper().thread.stackTrace
+                val stackTrace = Thread.currentThread().stackTrace
                 val isChromiumCall = stackTrace.any { trace ->
-                    trace.className.lowercase() in setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo") &&
-                        trace.methodName.lowercase() in setOf("getall", "getpackagename", "<init>")
+                    trace.className.lowercase() in CHROMIUM_CLASSES &&
+                        trace.methodName.lowercase() in CHROMIUM_METHODS
                 }
 
                 if (isChromiumCall) return WebViewUtil.spoofedPackageName(applicationContext)
@@ -502,6 +531,13 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         }
 
         return super.getPackageName()
+    }
+
+    companion object {
+        @Volatile
+        internal var webViewActive = false
+        private val CHROMIUM_CLASSES = setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo")
+        private val CHROMIUM_METHODS = setOf("getall", "getpackagename", "<init>")
     }
 
     private fun setupNotificationChannels() {

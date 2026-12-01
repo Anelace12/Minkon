@@ -12,12 +12,15 @@ import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.model.AuthorDto
 import app.mihonsy.komga.data.model.GenreDto
 import eu.kanade.tachiyomi.network.await
+import java.io.BufferedInputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -45,14 +48,8 @@ class KomgaApiClient(
     fun bookUrl(id: String) = "komga://book/$readerScope/$id"
     fun seriesUrl(id: String) = "komga://series/$readerScope/$id"
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-        // Komga 在不同版本 / 媒体类型下会把一些字段返回成 null（实测：PDF 书的
-        // /pages 里 "sizeBytes": null）。开启后 null 落到非空属性时回落到默认值，
-        // 而不是让整个响应反序列化失败（那会让整本书打不开）。
-        coerceInputValues = true
-    }
+    private val json get() = sharedJson
+    private val normalizedBaseUrl = normalizeBaseUrl(connection.baseUrl)
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
@@ -603,14 +600,7 @@ class KomgaApiClient(
     }
 
     private fun apiUrl(path: String): String {
-        // 规范化 scheme 为小写：用户输入 HTTP:// / Https:// 等大写形式时，
-        // 拼出的绝对 URL 仍带大写 scheme，OkHttp/Coil 在部分环境会拒绝解析
-        // 导致封面（及数据请求）失败。仅小写化 scheme，保留 http/https 原意
-        // （不能一股脑改成 http，否则会把 https 也降级成明文）。
-        val base = connection.baseUrl.trimEnd('/')
-            .replace(Regex("^([Hh][Tt][Tt][Pp][Ss]):"), "https:")
-            .replace(Regex("^([Hh][Tt][Tt][Pp]):"), "http:")
-        return if (path.startsWith("http", ignoreCase = true)) path else "$base$path"
+        return if (path.startsWith("http", ignoreCase = true)) path else "$normalizedBaseUrl$path"
     }
 
     private fun HttpUrl.Builder.addParams(params: Map<String, *>): HttpUrl.Builder {
@@ -678,8 +668,8 @@ class KomgaApiClient(
                 .build()
             val call = client.newCall(request)
             fun parseResponse(resp: Response): T {
-                return handleResponse(resp) { body ->
-                    json.decodeFromString(serializer, body)
+                return handleResponseStream(resp) { stream ->
+                    json.decodeFromStream(serializer, stream)
                 } ?: throw KomgaException("响应为空")
             }
             if (cancelThroughBody) {
@@ -719,30 +709,60 @@ class KomgaApiClient(
         }
     }
 
-    private fun <T> handleResponse(resp: Response, parse: (String) -> T?): T? {
+    private fun checkSuccessfulAndSaveSession(resp: Response) {
         if (!resp.isSuccessful) {
             logcat(LogPriority.ERROR, tag = "KomgaApi") { "HTTP ${resp.code} ${resp.message}" }
             if (resp.code == 401) {
                 throw KomgaAuthException("认证失败（401），请检查 API Key 或账号密码")
             }
             if (resp.code >= 500) {
-                throw KomgaException("服务器错误（${resp.code}）")
+                throw KomgaException("服务器错误（${resp.code}）", resp.code)
             }
-            throw KomgaException("请求失败（${resp.code}）")
+            throw KomgaException("请求失败（${resp.code}）", resp.code)
         }
         // 保存会话 token（如返回）
         resp.header("X-Auth-Token")?.let { authToken = it }
         resp.headers("Set-Cookie").let { if (it.isNotEmpty()) cookies = it }
-        // Komiho fix: use ResponseBody.string() — the safe, documented way to read a
-        // response body. The previous `body?.source()?.buffer()?.readUtf8()` chain
-        // could yield an empty Buffer on some OkHttp 5 internals, which made every
-        // successful response decode as blank → "响应为空" even when the server
-        // returned valid JSON (confirmed against a live Komga server).
+    }
+
+    private fun <T> handleResponse(resp: Response, parse: (String) -> T?): T? {
+        checkSuccessfulAndSaveSession(resp)
         val body = resp.body?.string().orEmpty()
         return if (body.isBlank()) null else parse(body)
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun <T> handleResponseStream(resp: Response, parse: (java.io.InputStream) -> T?): T? {
+        checkSuccessfulAndSaveSession(resp)
+        val body = resp.body
+        if (body.contentLength() == 0L) return null
+        val buffered = BufferedInputStream(body.byteStream())
+        buffered.mark(1)
+        val first = buffered.read()
+        if (first == -1) return null
+        buffered.reset()
+        return parse(buffered)
+    }
+
     companion object {
+        private val sharedJson = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            // Komga 在不同版本 / 媒体类型下会把一些字段返回成 null（实测：PDF 书的
+            // /pages 里 "sizeBytes": null）。开启后 null 落到非空属性时回落到默认值，
+            // 而不是让整个响应反序列化失败（那会让整本书打不开）。
+            coerceInputValues = true
+        }
+
+        private fun normalizeBaseUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trimEnd('/')
+            return when {
+                trimmed.startsWith("https:", ignoreCase = true) -> "https:" + trimmed.substring(6)
+                trimmed.startsWith("http:", ignoreCase = true) -> "http:" + trimmed.substring(5)
+                else -> trimmed
+            }
+        }
+
         private val sharedClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
@@ -766,7 +786,7 @@ class KomgaApiClient(
         kotlinx.serialization.serializer()
 }
 
-class KomgaException(message: String) : Exception(message)
+class KomgaException(message: String, val statusCode: Int? = null) : Exception(message)
 class KomgaAuthException(message: String) : Exception(message)
 
 /** OkHttp strips Basic authentication across origins; scope Komga's custom headers likewise. */

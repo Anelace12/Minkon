@@ -2065,7 +2065,11 @@ private fun Cloud115FormPage(
             }
             Button(onClick = { save() }, enabled = !busy, modifier = Modifier.weight(1f)) {
                 if (busy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    if (eu.kanade.tachiyomi.util.system.EinkMotion.isAnimationOff) {
+                        CircularProgressIndicator(progress = { 0.25f }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
                 } else {
                     Text("保存")
                 }

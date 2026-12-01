@@ -6,10 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import eu.kanade.tachiyomi.util.system.EinkMotion
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -18,12 +17,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.painter.ColorPainter
 import eu.kanade.tachiyomi.data.coil.thumbnailImageRequest
 import eu.kanade.domain.ui.UiPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import app.mihonsy.komga.data.KomgaApiClient
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 
 /**
  * Komiho cover: loads the Komga thumbnail through Coil's global
@@ -54,28 +54,18 @@ fun KomgaCover(
             return@Box
         }
 
-        SubcomposeAsyncImage(
-            colorFilter = einkArtworkFilter(),
-            model = client.thumbnailImageRequest(context, url),
+        val scopeUrl = client.seriesUrl("")
+        val model = remember(url, scopeUrl) { client.thumbnailImageRequest(context, url) }
+        val errorColor = MaterialTheme.colorScheme.errorContainer
+        val errorPainter = remember(errorColor) { ColorPainter(errorColor) }
+
+        AsyncImage(
+            model = model,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            colorFilter = einkArtworkFilter(),
+            error = errorPainter,
             modifier = Modifier.fillMaxSize(),
-            loading = {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (EinkMotion.isAnimationOff) {
-                        CircularProgressIndicator(progress = { 0.25f }, strokeWidth = 2.dp)
-                    } else {
-                        CircularProgressIndicator(strokeWidth = 2.dp)
-                    }
-                }
-            },
-            error = {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.errorContainer),
-                )
-            },
         )
     }
 }

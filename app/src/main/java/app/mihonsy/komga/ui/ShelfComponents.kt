@@ -288,7 +288,7 @@ fun SeriesShelf(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(series) { s ->
+            items(series, key = { it.id }) { s ->
                 LibrarySeriesListRow(
                     client = client,
                     series = s,
@@ -315,7 +315,7 @@ fun SeriesShelf(
             verticalArrangement = Arrangement.spacedBy(vSpace),
             modifier = Modifier.fillMaxSize(),
         ) {
-            gridItems(series) { s ->
+            gridItems(series, key = { it.id }) { s ->
                 LibrarySeriesCard(
                     client = client,
                     series = s,

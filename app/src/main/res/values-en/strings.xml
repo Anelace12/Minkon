@@ -474,4 +474,5 @@
     <string name="eink_native_ripple_desc">Use the native page-turn effect in horizontal reading modes on supported iReader devices</string>
     <string name="home_section_on_deck">Next volume</string>
     <string name="tab_refresh">Refresh</string>
+    <string name="reader_full_refresh">Full refresh</string>
 </resources>

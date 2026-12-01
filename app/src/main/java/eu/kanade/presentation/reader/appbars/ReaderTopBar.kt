@@ -3,15 +3,17 @@ package eu.kanade.presentation.reader.appbars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ fun ReaderTopBar(
     // SY --> Komiho: 长按书签按钮弹出本书签列表（跳转 / 删除）。
     onOpenBookmarks: () -> Unit,
     // SY <--
+    onFullRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     AppBar(
@@ -43,6 +46,14 @@ fun ReaderTopBar(
         subtitle = chapterTitle,
         navigateUp = navigateUp,
         actions = {
+            if (onFullRefresh != null) {
+                IconButton(onClick = onFullRefresh) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = androidStringResource(R.string.reader_full_refresh),
+                    )
+                }
+            }
             TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(
                     androidStringResource(R.string.reader_hud_title),

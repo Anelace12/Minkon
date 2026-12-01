@@ -564,25 +564,42 @@ class WebtoonViewer(
         }
     }
 
+    private var lastKeyScrollAt = 0L
+
     /**
      * Called from the containing activity when a key [event] is received. It should return true
      * if the event was handled, false otherwise.
      */
     override fun handleKeyEvent(event: KeyEvent): Boolean {
+        val isDown = event.action == KeyEvent.ACTION_DOWN
         val isUp = event.action == KeyEvent.ACTION_UP
+
+        fun shouldTriggerOnDown(): Boolean {
+            if (!isDown) return false
+            if (event.repeatCount == 0) {
+                lastKeyScrollAt = android.os.SystemClock.uptimeMillis()
+                return true
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastKeyScrollAt >= KEY_REPEAT_INTERVAL_MS) {
+                lastKeyScrollAt = now
+                return true
+            }
+            return false
+        }
 
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (!config.volumeKeysEnabled || activity.viewModel.state.value.menuVisible) {
                     return false
-                } else if (isUp) {
+                } else if (shouldTriggerOnDown()) {
                     if (!config.volumeKeysInverted) scrollDown() else scrollUp()
                 }
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (!config.volumeKeysEnabled || activity.viewModel.state.value.menuVisible) {
                     return false
-                } else if (isUp) {
+                } else if (shouldTriggerOnDown()) {
                     if (!config.volumeKeysInverted) scrollUp() else scrollDown()
                 }
             }
@@ -590,13 +607,25 @@ class WebtoonViewer(
 
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_PAGE_UP,
             -> if (isUp) scrollUp()
 
             KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_PAGE_DOWN,
             -> if (isUp) scrollDown()
+
+            KeyEvent.KEYCODE_PAGE_UP -> {
+                if (activity.viewModel.state.value.menuVisible) return false
+                if (shouldTriggerOnDown()) {
+                    if (!config.volumeKeysInverted) scrollUp() else scrollDown()
+                }
+            }
+
+            KeyEvent.KEYCODE_PAGE_DOWN -> {
+                if (activity.viewModel.state.value.menuVisible) return false
+                if (shouldTriggerOnDown()) {
+                    if (!config.volumeKeysInverted) scrollDown() else scrollUp()
+                }
+            }
             else -> return false
         }
         return true
@@ -700,3 +729,5 @@ private const val EASE_OUT_DURATION_MAX_MS = 2000L
 // （300ms），双击的第二击按下必然落在此窗口内；取 350ms 留余量，超过即视为
 // 陈旧快照丢弃（如间隔较久的后续双击，不再回滚第一次的翻页）。
 private const val DOUBLE_TAP_ROLLBACK_WINDOW_MS = 350L
+
+private const val KEY_REPEAT_INTERVAL_MS = 200L

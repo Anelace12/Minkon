@@ -79,6 +79,7 @@ fun ReaderAppBars(
     onClickCropBorder: () -> Unit,
     onClickSettings: () -> Unit,
     onEditHud: () -> Unit,
+    onFullRefresh: (() -> Unit)? = null,
     // SY -->
     isExhToolsVisible: Boolean,
     onSetExhUtilsVisibility: (Boolean) -> Unit,
@@ -129,6 +130,7 @@ fun ReaderAppBars(
                     onToggleBookmarked = onToggleBookmarked,
                     onEditHud = onEditHud,
                     onOpenBookmarks = onOpenBookmarks,
+                    onFullRefresh = onFullRefresh,
                 )
                 ExhUtils(
                     isVisible = isExhToolsVisible,

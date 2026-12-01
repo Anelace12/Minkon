@@ -40,6 +40,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -288,6 +289,37 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                                 if (mono) R.string.reader_gray_background else R.string.reader_hud_background,
                                 band.background, allowNoBackground = true, monochrome = mono,
                             ) { pref.set(layout.withBand(styleRow, band.copy(background = it))) }
+                            if (mode) {
+                                val liveUpdates by preferences.readerHudLiveUpdatesOnEink.collectAsState()
+                                HorizontalDivider()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .clickable(role = Role.Switch) {
+                                            preferences.readerHudLiveUpdatesOnEink.set(!liveUpdates)
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.reader_hud_live_updates_eink),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.reader_hud_live_updates_eink_summary),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = liveUpdates,
+                                        onCheckedChange = null,
+                                    )
+                                }
+                            }
                             HorizontalDivider()
                             TextButton(onClick = { reset = true }) { Text(stringResource(R.string.reader_hud_reset)) }
                         }
@@ -551,7 +583,7 @@ private fun HudPreview(layout: ReaderHudLayout) {
             drawLine(Color.LightGray, Offset(w * .03f, h * .85f), Offset(w * .24f, h * .22f), stroke)
             drawLine(Color.LightGray, Offset(w * .24f, h * .22f), Offset(w * .48f, h * .88f), stroke)
         }
-        if (top > 0.dp) HudBand(layout, 0, values, Modifier.align(Alignment.TopCenter).height(top))
-        if (bottom > 0.dp) HudBand(layout, 1, values, Modifier.align(Alignment.BottomCenter).height(bottom))
+        if (top > 0.dp) HudBand(layout, 0, { values[it].orEmpty() }, Modifier.align(Alignment.TopCenter).height(top))
+        if (bottom > 0.dp) HudBand(layout, 1, { values[it].orEmpty() }, Modifier.align(Alignment.BottomCenter).height(bottom))
     }
 }

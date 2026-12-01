@@ -244,6 +244,9 @@ object SmbSessionManager {
         }
     }
 
+    /** 回收超时空闲的 SMB 会话。 */
+    fun trimIdle() = trimIdle(System.currentTimeMillis())
+
     // ------------------------------------------------------------ 内部
 
     /** 建连 + 认证；失败时回收 TCP 连接，避免泄漏。调用方需已持有该会话键的锁。 */
