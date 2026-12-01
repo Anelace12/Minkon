@@ -10,6 +10,13 @@ permissions:
   contents: read
 
 jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check handoff version information
+        run: python3 tools/update_agents_doc.py --check
+
   android:
     runs-on: ubuntu-latest
     steps:

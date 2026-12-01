@@ -1,0 +1,99 @@
+# Minkon Air 3 Pro 优化计划与实测进度
+
+> 本文件用于实时记录针对掌阅 Air 3 Pro 的优化规划、改动进展、已通过的测试与真机对照数据，便于跨会话接续。
+> 实机测试红线：
+> 1. **绝不动用或覆盖设备上的原始正式包 `app.minkon.reader`**；所有调试构建仅安装至 `app.minkon.reader.debug`；
+> 2. 真实书库采样仅限打开 **「样本 A」** 或 **「样本 B」**；
+> 3. **禁止在「最近」页复用固定坐标点击**（开卷返回后最近列表会按阅读时间重排）；每次开卷前必须先 `uiautomator dump` 动态匹配且仅允许与本地授权清单中 A、B 标题匹配的节点，未匹配立即中止。
+
+## 当前交接 · 0.3.1
+
+分支 `codex/0.3.1-stabilize`，共同基线 `7d62416`。接手先核对 HEAD、工作区及下表，认领后再改动。每次完成实现、得到验证结果或遇到阻塞，更新自己的行；整合负责人更新摘要和下一步。真实样本代号的对应关系仅存本地授权清单。
+
+| 工作项 | 负责人 | 状态、范围与下一步 |
+| --- | --- | --- |
+| 进度同步 | progress_fix | 已认领，处理日志恢复、节流与生命周期发送顺序。 |
+| 翻页与全刷 | pager_fix | 已认领，处理提升优先级、逐出回翻和自动全刷开关。 |
+| 原生缩放 | native | 已认领，处理线程缓冲分配与失败回退。 |
+| 升级、连接与图标 | 整合负责人 | 已认领，处理显式备份周期、连接快照与分变体断言。 |
+| 验收与发行 | 整合负责人 | 待修复。依次验证干净检出 CI、签名与升级、Air 3 Pro 配对采样及面板观察。 |
+
+12 月 2 日稳定化前复跑下文 ARM64 CI 命令，138 项中 137 通过，DEV 图标与 StartupArtworkTest 的旧断言冲突。对应工作区 Debug APK 的 SHA-256 为 `64cbe00c5d5883a1bcb5eda7696838dc35a3b557ed88eeb1de8395ad4ee7a6df`。下文合成 A/B 为前期数据，真实库候选对照待测。
+
+## 1. 基线与已确认决策
+
+- **代码基线**：`v0.3.0`（`7d62416`）
+- **目标设备**：掌阅 Air 3 Pro（`SM08B-CKDA`，Android 14 / SDK 34，SmartOS `4.1.0.214.0`，MT8781 8 核，`arm64-v8a`，1440×1920 @ 320 dpi，4 GB RAM，黑白墨水屏）
+- **已确认方案**：
+  - `1A`：先完成 **Phase 1 + Phase 2** 并真机对照验收，再决定推进 Phase 3 / Phase 4。
+  - `2A`：墨水屏页眉页脚（`ReaderHud`）默认仅在翻页、切回前台或开关菜单时刷新时间与电量，保留设置开关切回实时刷新。
+  - `3A`：Komga 阅读进度同步改为本地防抖记录，每 10 页 / 2 分钟 / 切章 / 读完 / `onPause` 退出时回写；401/4xx（非 408/429）停试，瞬态离线最多重试 4 次。
+  - `4`：接入 Air 3 Pro 硬件全刷（`android.eink.EPDCDevice.forceRefresh(0x22)` / `EinkAPI.applyFullScreenRefresh`）；墨水屏自动开启音量键翻页并改为 `ACTION_DOWN` 触发。
+
+---
+
+## 2. 分阶段任务清单
+
+### Phase 1：耗电止血、图形内存大降与 P0 Bug 修复
+- [x] Komga 进度同步节流与重试上限（[BookProgress.kt](../app/src/main/java/app/mihonsy/komga/data/sync/BookProgress.kt)、[ReaderViewModel.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt)、[KomgaDbBridge.kt](../app/src/main/java/app/mihonsy/komga/data/KomgaDbBridge.kt)）
+- [x] `ProgressJournal` 降级兼容修复：将 `__pending_keys__` / `__pending_keys_migrated__` 移至 `komga_progress_index_v1`，避免旧版读 `komga_progress_v1` 抛 `ClassCastException`（[BookProgress.kt](../app/src/main/java/app/mihonsy/komga/data/sync/BookProgress.kt)）
+- [x] 停止隐藏加载指示器 60fps 唤醒与旋转动画（[ReaderProgressIndicator.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderProgressIndicator.kt)、[AddSourceFlow.kt](../app/src/main/java/app/mihonsy/komga/ui/AddSourceFlow.kt)）
+- [x] 关闭遗留 12h 周期后台备份/库更新任务与无微件订阅（[BackupPreferences.kt](../domain/src/main/java/tachiyomi/domain/backup/service/BackupPreferences.kt)、[WidgetManager.kt](../presentation-widget/src/main/java/tachiyomi/presentation/widget/WidgetManager.kt)）
+- [x] `DiagnosticLogBuffer` 异步单线程落盘 + Release 仅落盘 `WARN/ERROR/ASSERT`（[DiagnosticLogBuffer.kt](../app/src/main/java/eu/kanade/tachiyomi/diagnostic/DiagnosticLogBuffer.kt)）
+- [x] E-Ink 页眉页脚翻页刷新策略与设置开关（[ReaderHud.kt](../app/src/main/java/eu/kanade/presentation/reader/ReaderHud.kt)、[ReaderHudEditor.kt](../app/src/main/java/eu/kanade/presentation/reader/settings/ReaderHudEditor.kt)、[ReaderPreferences.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/setting/ReaderPreferences.kt)）
+- [x] 修复阅读器 GPU 离屏层、根节点 `graphicsLayer`、`ReaderActivity` 泄漏、`onTrimMemory` 与低内存 Coil 上限（[ReaderActivity.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt)、[TachiyomiTheme.kt](../app/src/main/java/eu/kanade/presentation/theme/TachiyomiTheme.kt)、[App.kt](../app/src/main/java/eu/kanade/tachiyomi/App.kt)）
+- [x] P0 修复：`EinkGray.buildCurve` 拉伸公式、`WebDavConnectionStore.pickConn` 越权回退、`lanczos3.cpp` OOM/全黑页、`LocalSource` / `SmbRandomAccessSource` 句柄关闭、`KomgaRecovery` 回调异常（[EinkGray.kt](../app/src/main/java/eu/kanade/tachiyomi/util/eink/EinkGray.kt)、[WebDavConnectionStore.kt](../app/src/main/java/app/mihonsy/komga/data/webdav/WebDavConnectionStore.kt)、[lanczos3.cpp](../app/src/main/cpp/lanczos3.cpp)）
+
+### Phase 2：翻页解码、Air 3 Pro 硬件增强、冷启动与书架优化
+- [x] NEON 原地灰阶处理与量化（[eink_gray.cpp](../app/src/main/cpp/eink_gray.cpp)、[EinkGray.kt](../app/src/main/java/eu/kanade/tachiyomi/util/eink/EinkGray.kt)）
+- [x] `lanczos3.cpp` 线程池复用、LUT 缓存、滑动条带缓冲与轻量缩放直通（[lanczos3.cpp](../app/src/main/cpp/lanczos3.cpp)、[TachiyomiImageDecoder.kt](../app/src/main/java/eu/kanade/tachiyomi/data/coil/TachiyomiImageDecoder.kt)、[MihonSyEnhancer.kt](../app/src/main/java/eu/kanade/tachiyomi/util/MihonSyEnhancer.kt)）
+- [x] `ImageUtil` 32 KiB 头部探测、`ReaderPageImageView` 去主线程拷贝、`KomgaPageLoader` 预取让位与切后台暂停（[ImageUtil.kt](../core/common/src/main/kotlin/tachiyomi/core/common/util/system/ImageUtil.kt)、[ReaderPageImageView.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageImageView.kt)、[KomgaPageLoader.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/KomgaPageLoader.kt)）
+- [x] Air 3 Pro 硬件全刷按钮 + 350ms 水波纹抑制 + 墨水屏默认音量键 `ACTION_DOWN` 翻页（[IReaderPageRipple.kt](../app/src/main/java/eu/kanade/tachiyomi/util/system/IReaderPageRipple.kt)、[ReaderTopBar.kt](../app/src/main/java/eu/kanade/presentation/reader/appbars/ReaderTopBar.kt)、[PagerViewer.kt](../app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerViewer.kt)）
+- [x] 冷启动与书架渲染：`AppModule` 异步预热、按需 `WorkManager`、密钥/连接/客户端缓存、`AsyncImage` 替换与 Compose 稳定性配置（[AppModule.kt](../app/src/main/java/eu/kanade/tachiyomi/di/AppModule.kt)、[KomgaCover.kt](../app/src/main/java/app/mihonsy/komga/ui/KomgaCover.kt)、[compose-stability.conf](../app/compose-stability.conf)）
+- [x] Debug 专属桌面图标：`app/src/debug/res/` 采用深黑底 `#111111` + 反色白猫 + 底部白底黑字 `DEV` 徽标，与正式版白底黑猫图标在黑白墨水屏上明显区分（不影响正式版与启动闪屏）
+
+### Phase 3：UI 视觉对比度、墨水屏易用性与交互打磨（待启动）
+- [ ] 黑白墨水屏高对比描边与 100% 不透明阅读器控件
+- [ ] `ReadingModePage` 常用分页/条漫设置直达、灰阶曲线预设 UI 与页码直跳
+- [ ] 书签弹窗异步竞态修复、章节列表当前卷高亮与进度展示
+- [ ] 死入口清理（`ExhUtils` 等）、二级页返回按钮与多语言补全
+
+### Phase 4：APK 瘦身、Baseline Profile 与架构治理（可选后续）
+- [ ] 移除未使用的死 `.so` 与精简公开包打包配置
+- [ ] 重建覆盖 `KomgaLauncherActivity → KomgaMainActivity → ReaderActivity` 的 Baseline Profile
+- [ ] 逐步拆分 `KomgaMainActivity.kt`
+
+---
+
+## 3. 验证与实机对照记录
+
+### 稳定化前的单元测试与构建（历史记录）
+- Gradle 命令：`./gradlew :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a --offline`
+- 12 月 2 日 00:40 的本地报告：`tests=138, failures=0, errors=0, skipped=0`（新增 [KomgaProgressJournalTest.kt](../app/src/test/java/app/mihonsy/komga/data/sync/KomgaProgressJournalTest.kt)、[WebDavConnectionStoreTest.kt](../app/src/test/java/app/mihonsy/komga/data/webdav/WebDavConnectionStoreTest.kt)、[IReaderPageRippleSuppressionTest.kt](../app/src/test/java/eu/kanade/tachiyomi/util/system/IReaderPageRippleSuppressionTest.kt)）
+- 调试包 SHA-256：
+  - Baseline (`v0.3.0` / `7d62416`)：`5b93a9ebaab33d37d2bfe9ab7c00e5feb561ce16d1e492a1758dbc16839dd602`
+  - Candidate（Phase 1+2 + Debug 图标）：`64cbe00c5d5883a1bcb5eda7696838dc35a3b557ed88eeb1de8395ad4ee7a6df`
+
+### 合成 Mock-Komga 同条件 A/B（`app.minkon.reader.debug`，24 页 1600×2400）
+
+| 指标 | Baseline (`v0.3.0`) | Candidate (`Phase 1+2`) | 变化 |
+| --- | --- | --- | --- |
+| 冷启动（3 次中位数） | `2955 ms` | `2837 ms` | `-118 ms`（-4.0%） |
+| 5 次开卷/退出后 `Activities` | `7` | `2` | 观察到少 5 个 Activity |
+| 5 次开卷/退出后 Total PSS | `623,082 KB` | `329,501 KB` | `-47.1%` |
+| 5 次开卷/退出后 Graphics PSS | `269,116 KB` | `93,712 KB` | `-65.2%` |
+| 16 次翻页掉帧率 | `74.42%`（32/43） | `58.54%`（24/41） | `-15.88 pp` |
+| 16 次翻页帧耗时 P50 / P95 | `89 ms` / `300 ms` | `44 ms` / `200 ms` | P50 -50.6% |
+| 慢绘制帧数（Slow draw） | `30` | `9` | `-70.0%` |
+| 15 秒静置渲染帧数 | `1` | `0` | 该窗口 0 个渲染帧 |
+| 16 次翻页 Komga `PATCH` | `7` | `1` | `-85.7%` |
+
+### 真实书库实机对照（仅限「样本 A」 / 「样本 B」）
+- [x] Baseline (`v0.3.0`, `app.minkon.reader` 原版只读采样，样本：`样本 A · 第01卷`)：
+  - 阅读态（16 次翻页后）：Total PSS `530,315 KB`、Graphics `299,284 KB`（EGL `219,184` + GL `219,184`）、Native Heap `67,552 KB`、Java Heap `34,928 KB`、`Activities: 6`。
+  - 翻页帧统计：`total_frames: 64`、`Janky frames: 43 (67.19%)`、`P50: 29 ms` / `P95: 65 ms` / `P99: 133 ms`、`Slow ui thread: 19`、`Slow draw: 42`、`Total GPU: 68.08 MB`。
+  - 15 秒静置：`1` 帧唤醒（`Slow ui thread: 1`、`Slow draw: 1`）。
+  - 注：该轮后续的「连续 5 次开卷/退出循环」因复用固定坐标 `(820, 666)` 受到「最近」列表重排影响（误点到了重排后的第一条），需在后续对齐测试时使用已修正的动态标题校验脚本重测该项。
+- [ ] Candidate (`Phase 1+2`, `app.minkon.reader.debug` 连接真实库后同条件采样) — 待在 `app.minkon.reader.debug` 登录真实 Komga 服务后执行
+
+> 备注：Air 3 Pro 系统固件（SmartOS）默认抑制 `Log.d` 输出，因此 `adb logcat -s MinkonFrame:D` 在两版均无输出，耗时对比以 `am start -W`、`dumpsys gfxinfo` 与 `dumpsys meminfo` 为准。

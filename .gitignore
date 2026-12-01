@@ -29,6 +29,7 @@ app/.cxx/
 # Komiho: 本地文档与设计稿不入库
 docs/*
 !docs/0.2.0-regression.md
+!docs/air3pro-optimization-plan.md
 sync_*_design.html
 
 # Local validation material and optional SDKs stay outside the public source tree.
