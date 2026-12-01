@@ -78,11 +78,20 @@ class ProgressJournal(private val context: Context) {
     private val prefs = context.getSharedPreferences("komga_progress_v1", Context.MODE_PRIVATE)
 
 
-    fun read(key: String): BookProgress = runCatching {
-        prefs.getString(key, null)?.let { raw ->
-            json.decodeFromString<BookProgress>(raw).clearCompletedConflict()
+    fun read(key: String): BookProgress = synchronized(lock) {
+        val raw = prefs.getString(key, null) ?: return@synchronized BookProgress()
+        val entry = runCatching { json.decodeFromString<BookProgress>(raw) }.getOrNull()
+            ?: return@synchronized BookProgress()
+        if (entry.sending != null) {
+            // Migrate the short-lived candidate format when encountered, including conflicted rows.
+            put(key, entry)
+            return@synchronized entry.clearCompletedConflict()
         }
-    }.getOrNull() ?: BookProgress()
+        if (entry.pending == null) return@synchronized entry
+        val marker = prefs.getString(SENDING_PREFIX + key, null)
+        val sending = marker?.let { runCatching { json.decodeFromString<BookProgress>(it).baseline }.getOrNull() }
+        entry.copy(sending = sending).clearCompletedConflict()
+    }
 
     internal fun observeSyncStatus(keys: Set<String>): Flow<Map<String, KomgaProgressSyncStatus>> {
         if (keys.isEmpty()) return flowOf(emptyMap())
@@ -99,7 +108,15 @@ class ProgressJournal(private val context: Context) {
     }
 
     private fun put(key: String, entry: BookProgress) {
-        prefs.edit().putString(key, json.encodeToString(entry)).apply()
+        val edit = prefs.edit().putString(key, json.encodeToString(entry.copy(sending = null)))
+        val marker = SENDING_PREFIX + key
+        if (entry.sending == null) {
+            edit.remove(marker)
+        } else {
+            // The 0.3.0 scanner strictly decodes every value and skips baseline-only entries.
+            edit.putString(marker, json.encodeToString(BookProgress(baseline = entry.sending)))
+        }
+        edit.apply()
     }
 
     /** Seed adjacent chapters before the reader can open them directly. */
@@ -181,7 +198,7 @@ class ProgressJournal(private val context: Context) {
                 metadata.forEach { editor.remove(it) }
                 editor.apply()
             }
-            entries.keys - metadata.toSet()
+            entries.keys.filterNot { it.startsWith("__") || it.startsWith(SENDING_PREFIX) }
         }
         for (key in keys) {
             val entry = read(key)
@@ -199,6 +216,7 @@ class ProgressJournal(private val context: Context) {
     }
 
     companion object {
+        private const val SENDING_PREFIX = "sending/"
         private val lock = Any()
         private val json = Json { ignoreUnknownKeys = true }
     }

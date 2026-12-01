@@ -7,6 +7,7 @@ import app.mihonsy.komga.data.KomgaConnection
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +34,10 @@ class KomgaProgressDeliveryTest {
         every { prefs.contains(any()) } answers { entries.containsKey(firstArg<String>()) }
         every { editor.putString(any(), any()) } answers {
             entries[firstArg<String>()] = secondArg()
+            editor
+        }
+        every { editor.remove(any()) } answers {
+            entries.remove(firstArg<String>())
             editor
         }
         every { editor.apply() } returns Unit
@@ -73,7 +78,16 @@ class KomgaProgressDeliveryTest {
         val failure = runCatching { syncKomgaProgress(key, journal, client) }.exceptionOrNull()
         org.junit.jupiter.api.Assertions.assertInstanceOf(IOException::class.java, failure)
         assertEquals(2, serverPage)
+        val downgradeRows = entries.mapValues { Json.decodeFromString<LegacyProgress>(it.value) }
+        assertEquals(Position(3), downgradeRows.getValue(key).pending)
+        val marker = downgradeRows.filterKeys { it != key }.values.single()
+        assertEquals(LegacyProgress(baseline = Position(2)), marker)
+        // A build preceding the downgrade fix stored this same outstanding PATCH inline.
+        entries.clear()
+        entries[key] = """{"baseline":{"page":1},"pending":{"page":3},"sending":{"page":2}}"""
         val recovered = ProgressJournal(context)
+        assertEquals(Position(2), recovered.read(key).sending)
+        assertEquals(downgradeRows, entries.mapValues { Json.decodeFromString<LegacyProgress>(it.value) })
         syncKomgaProgress(key, recovered, client)
         assertEquals(listOf(2, 3), patches)
         assertEquals(3, serverPage)
@@ -88,3 +102,10 @@ class KomgaProgressDeliveryTest {
         assertEquals(Position(8), recovered.read(key).conflict)
     }
 }
+
+@Serializable
+private data class LegacyProgress(
+    val baseline: Position? = null,
+    val pending: Position? = null,
+    val conflict: Position? = null,
+)

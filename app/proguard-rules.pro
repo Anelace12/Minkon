@@ -303,6 +303,8 @@
 -keep class com.hierynomus.** { *; }
 -keep class com.rapid7.** { *; }
 -dontwarn javax.el.**
+# RPCSID marshalling uses desktop RMI exceptions; srvsvc share enumeration uses shares1.
+-dontwarn java.rmi.MarshalException
 -dontwarn java.rmi.UnmarshalException
 -dontwarn sun.security.x509.X509Key
 -dontwarn org.ietf.jgss.**
