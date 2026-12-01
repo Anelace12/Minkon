@@ -6,12 +6,15 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.L2RPagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
 import eu.kanade.tachiyomi.util.system.hasDisplayCutout
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
@@ -71,7 +74,8 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     }
 
     ReaderHudEditorButton(screenModel.preferences, einkMode)
-    ReaderEinkSettings(inReader = true)
+    val viewer by screenModel.viewerFlow.collectAsState()
+    ReaderEinkSettings(inReader = true, showRipple = viewer is L2RPagerViewer || viewer is R2LPagerViewer)
     val titlePref = screenModel.preferences.readerTitleUseMetadata
     val showMetadata by titlePref.collectAsState()
     SettingsChipRow(SYMR.strings.reader_title_source) {

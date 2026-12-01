@@ -6,6 +6,11 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.3.0" changeDate="December 1,2026">
+        <changelogtext>Gray-level quantization applies to reading pages. Book covers use their own rendering and cache.</changelogtext>
+        <changelogtext>Fixed gray-level quantization for some PNG, PDF and other pages. Pages still loading now use the updated gray level after you change it.</changelogtext>
+        <changelogtext>iReader ripple is available for horizontal page turns. Screen readers identify ripple speed and gray levels as single-choice settings.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.7" changeDate="December 1,2026">
         <changelogtext>Gray levels, iReader ripple page turns and ripple speed are available under Settings → Reader → E-Ink and under Settings → General in the reader.</changelogtext>
         <changelogtext>Monochrome E Ink now offers No quantization, which preserves more tonal detail while displaying comics and PDFs in grayscale. The default is 16 levels.</changelogtext>

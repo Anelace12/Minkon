@@ -115,7 +115,7 @@ object PdfRenderPostProcess {
         // ③ E-Ink 灰阶（必须在软件位图阶段；硬件位图禁止 setPixels）
         val eink = Injekt.get<UiPreferences>()
         if (eink.isEinkGrayscaleActive) {
-            runCatching {
+            val quantized = runCatching {
                 EinkGray.apply(
                     bmp,
                     EinkGray.Config(
@@ -125,6 +125,10 @@ object PdfRenderPostProcess {
                         dither = false,
                     ),
                 )
+            }.getOrNull()
+            if (quantized != null && quantized !== bmp) {
+                bmp.recycle()
+                bmp = quantized
             }
         }
 

@@ -59,11 +59,9 @@ class PagerPreparedPage(
      * Komiho (2026-09-19): 「会影响像素的设置」指纹，取自 [ReaderPreferences.enhancementCacheKey]。
      * 读取时与当前设置比对，不一致即作废。
      *
-     * 以前只比 [enhancementMode]，所以换 AI 模型 / 换倍率 / 改裁边之后，这一页仍会用旧设置的
-     * 结果，要等 LRU 淘汰、退出重进或一直划动才更新。默认值在**构造时**求值 ⇒ 所有构造点自动
-     * 写入当时的设置，不必逐个传参。
+     * 在准备工作开始前读取。解码期间切换设置时，旧位图不能标记为新设置的结果。
      */
-    val enhancementKey: String = Injekt.get<ReaderPreferences>().enhancementCacheKey(),
+    val enhancementKey: String,
     /** 增强预解码耗时（毫秒）；-1 = 未走预解码（关闭/动图/失败/布局未应用）。 */
     val enhanceElapsedMillis: Long,
     /** false = 仅完成通用预处理（流物化+嗅探），布局处理（分割/合并）留待 holder 补跑。 */
@@ -94,7 +92,10 @@ class PagerPreparedPage(
  * ReaderPage 未覆写 equals/hashCode → Pair 作键即身份键；章节重载会生成新 Page 对象，
  * 天然不会命中旧条目，旧条目由 LRU 淘汰。
  */
-class PagerPreparedCache(private val maxSize: Int = 3) {
+class PagerPreparedCache(
+    private val maxSize: Int = 3,
+    private val enhancementKey: () -> String = { Injekt.get<ReaderPreferences>().enhancementCacheKey() },
+) {
 
     private val lock = Any()
     private val map = LinkedHashMap<Pair<ReaderPage, ReaderPage?>, PagerPreparedPage>(8, 0.75f, true)
@@ -110,7 +111,9 @@ class PagerPreparedCache(private val maxSize: Int = 3) {
      *
      * 现在两个入口都走 `PagerViewer.prepareShared()`：一个算、其他等结果。
      */
-    private val inFlight = HashMap<Pair<ReaderPage, ReaderPage?>, CompletableDeferred<PagerPreparedPage?>>()
+    private data class InFlightKey(val pages: Pair<ReaderPage, ReaderPage?>, val enhancementKey: String)
+
+    private val inFlight = HashMap<InFlightKey, CompletableDeferred<PagerPreparedPage?>>()
 
     /**
      * 登记「我在算这一页」。
@@ -119,28 +122,28 @@ class PagerPreparedCache(private val maxSize: Int = 3) {
      */
     fun beginInFlight(
         key: Pair<ReaderPage, ReaderPage?>,
+        enhancementKey: String,
         mine: CompletableDeferred<PagerPreparedPage?>,
     ): CompletableDeferred<PagerPreparedPage?>? = synchronized(lock) {
-        val existing = inFlight[key]
+        val request = InFlightKey(key, enhancementKey)
+        val existing = inFlight[request]
         if (existing != null) return@synchronized existing
-        inFlight[key] = mine
+        inFlight[request] = mine
         null
     }
 
     /** 结束登记并把结果广播给所有等待者。**必须在 finally 里调用**（含取消与异常）。 */
-    fun endInFlight(key: Pair<ReaderPage, ReaderPage?>, result: PagerPreparedPage?) {
-        val pending = synchronized(lock) { inFlight.remove(key) }
+    fun endInFlight(key: Pair<ReaderPage, ReaderPage?>, enhancementKey: String) {
+        val (pending, result) = synchronized(lock) {
+            val pending = inFlight.remove(InFlightKey(key, enhancementKey))
+            pending to get(key)?.takeIf { it.enhancementKey == enhancementKey }
+        }
         pending?.complete(result)
     }
 
     fun get(key: Pair<ReaderPage, ReaderPage?>): PagerPreparedPage? = synchronized(lock) {
         val value = map[key] ?: return null
-        val preferences = Injekt.get<ReaderPreferences>()
-        // 档位先比（便宜、失败时日志友好），再比设置指纹（覆盖 AI 模型 / 倍率 / tile / 裁边）。
-        // 只比档位是不够的：换模型时 enhancementMode 都是 5，缓存会一直命中 → 设置不生效。
-        if (value.enhancementMode != preferences.enhancementMode.get() ||
-            value.enhancementKey != preferences.enhancementCacheKey()
-        ) {
+        if (value.enhancementKey != enhancementKey()) {
             map.remove(key)
             return null
         }
@@ -148,6 +151,7 @@ class PagerPreparedCache(private val maxSize: Int = 3) {
     }
 
     fun put(key: Pair<ReaderPage, ReaderPage?>, value: PagerPreparedPage) = synchronized(lock) {
+        if (value.enhancementKey != enhancementKey()) return@synchronized
         // Komiho (2026-10-16): 可重试的降级结果（被抢占、没增强）**不入缓存** —— 见
         // [PagerPreparedPage.retryable]。收口在这个唯一写入口：两个写入者（预热 / holder）
         // 都不必各自记得判，也不会漏。留一条日志，便于从导出日志核对「降级没沉淀」。
@@ -207,6 +211,7 @@ object PagerPagePreparer {
         page: ReaderPage,
         extraPage: ReaderPage?,
         viewHeight: Int,
+        enhancementKey: String,
     ): PagerPreparedPage? {
         // Komiho (2026-11-04): 已渲染好的位图（PDF 渲染兜底页）直接产出结果，跳过
         // 「栅格化 → 编码成 WebP/JPEG → 再解码」的往返（实测省 250–470ms/页）。
@@ -246,6 +251,7 @@ object PagerPagePreparer {
                             decodedBitmap = bitmap,
                             enhancementMode = Injekt.get<ReaderPreferences>().enhancementMode.get(),
                             cropBorders = viewer.config.imageCropBorders,
+                            enhancementKey = enhancementKey,
                             // 传真实耗时：之前写死 -1，角标把「已经跑过 AI 的页」显示成跳过。
                             enhanceElapsedMillis = enhanceMs,
                             layoutApplied = true,
@@ -282,10 +288,11 @@ object PagerPagePreparer {
                             decodedBitmap = null,
                             enhancementMode = enhancementMode,
                             cropBorders = config.imageCropBorders,
+                            enhancementKey = enhancementKey,
                             enhanceElapsedMillis = -1L,
                             layoutApplied = false,
                         )
-                    finishLayout(viewer, itemSource, isAnimated, enhancementMode, config, page.index, page.skipEnhance)
+                    finishLayout(viewer, itemSource, isAnimated, enhancementMode, enhancementKey, config, page.index, page.skipEnhance)
                 } else {
                     val itemSource = mergePure(viewer, page, extraPage, source1, source2, isAnimated, viewHeight)
                     if (itemSource == null) {
@@ -298,11 +305,12 @@ object PagerPagePreparer {
                             decodedBitmap = null,
                             enhancementMode = enhancementMode,
                             cropBorders = config.imageCropBorders,
+                            enhancementKey = enhancementKey,
                             enhanceElapsedMillis = -1L,
                             layoutApplied = false,
                         )
                     } else {
-                        finishLayout(viewer, itemSource, isAnimated, enhancementMode, config, page.index, page.skipEnhance)
+                        finishLayout(viewer, itemSource, isAnimated, enhancementMode, enhancementKey, config, page.index, page.skipEnhance)
                     }
                 }
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
@@ -320,6 +328,7 @@ object PagerPagePreparer {
         itemSource: BufferedSource,
         isAnimated: Boolean,
         enhancementMode: Int,
+        enhancementKey: String,
         config: PagerConfig,
         pageIndex: Int,
         skipEnhance: Boolean,
@@ -361,6 +370,7 @@ object PagerPagePreparer {
             decodedBitmap = bitmap,
             enhancementMode = enhancementMode,
             cropBorders = config.imageCropBorders,
+            enhancementKey = enhancementKey,
             enhanceElapsedMillis = if (bitmap != null && enhancedOk) {
                 pureEnhanceMs ?: (android.os.SystemClock.uptimeMillis() - decodeStart)
             } else {

@@ -117,23 +117,22 @@ object EinkGray {
         private set
 
     /**
-     * 就地对 [bitmap] 做灰阶化。
+     * 对 [bitmap] 做灰阶化。可写位图直接修改，只读软件位图返回处理后的副本。
      *
-     * @return true 表示位图已被改写；false 表示未处理（彩色页保持彩色 / 硬件位图 /
-     *   尺寸非法），调用方应继续沿用原图。
+     * @return 处理后的位图，或 null 表示保留原图。输入位图由调用方负责回收。
      */
-    fun apply(bitmap: Bitmap, config: Config): Boolean {
+    fun apply(bitmap: Bitmap, config: Config): Bitmap? {
         if (bitmap.config == Bitmap.Config.HARDWARE) {
             // 硬件位图禁止读写像素（与 MihonSyEnhancer 的同款兜底）。
-            return false
+            return null
         }
         val width = bitmap.width
         val height = bitmap.height
-        if (width <= 0 || height <= 0) return false
+        if (width <= 0 || height <= 0) return null
 
         // 预扫：一次抽样同时得到「是否彩色页」与「动态范围」，两件事共用同一趟数据。
         val analysis = analyze(bitmap)
-        if (config.keepColorPages && analysis.isColorPage) return false
+        if (config.keepColorPages && analysis.isColorPage) return null
 
         val levels = config.levels.coerceIn(2, 16)
         val curve = if (analysis.dynamicRange >= MIN_DYNAMIC_RANGE) {
@@ -150,6 +149,7 @@ object EinkGray {
         val palette = IntArray(levels) { (it * step).roundToInt() * 0x010101 }
         val bins = IntArray(256) { (curve[it] / step + 0.5f).toInt().coerceIn(0, levels - 1) }
         val prevRow = if (config.dither) IntArray(width) else null
+        val output = if (bitmap.isMutable) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: return null
 
         var y0 = 0
         while (y0 < height) {
@@ -176,12 +176,12 @@ object EinkGray {
                     }
                 }
             }
-            bitmap.setPixels(chunkPixels, 0, width, 0, y0, width, rows)
+            output.setPixels(chunkPixels, 0, width, 0, y0, width, rows)
             y0 += rows
         }
 
         lastLevelHistogram = histogram
-        return true
+        return output
     }
 
     private fun luminance(pixel: Int): Int {

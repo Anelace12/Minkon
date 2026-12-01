@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.3.0" changeDate="December 1,2026">
+        <changelogtext>灰阶级数只应用于阅读页面，书架封面继续使用各自的显示和缓存。</changelogtext>
+        <changelogtext>修复部分 PNG、PDF 等页面无法应用灰阶级数的问题。调整后，正在准备的页面也会使用新的级数。</changelogtext>
+        <changelogtext>掌阅水波纹仅适用于横向分页阅读。屏幕阅读器可识别水波纹速度和灰阶级数为单选项。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.7" changeDate="December 1,2026">
         <changelogtext>灰阶级数、掌阅水波纹翻页与速度移至「设置 → 阅读 → E-Ink」，也可以在阅读器的「设置 → 常规」中调整。</changelogtext>
         <changelogtext>黑白墨水屏新增「不量化」，漫画和 PDF 以黑白显示并保留更多灰阶细节。默认 16 级。</changelogtext>

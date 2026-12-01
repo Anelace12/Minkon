@@ -42,6 +42,7 @@ import kotlin.math.roundToInt
  */
 class TachiyomiImageDecoder(private val resources: ImageSource, private val options: Options) : Decoder {
     private val context = Injekt.get<Application>()
+    private val isReaderPage = options.customDecoder || options.enhanced
 
     override suspend fun decode(): DecodeResult {
         // SY -->
@@ -131,7 +132,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         val opts = android.graphics.BitmapFactory.Options().apply {
             inSampleSize = sampleSize.coerceAtLeast(1)
             inPreferredConfig = Bitmap.Config.ARGB_8888
-            inMutable = Injekt.get<UiPreferences>().isEinkGrayscaleActive
+            inMutable = isReaderPage && Injekt.get<UiPreferences>().isEinkGrayscaleActive
         }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }.getOrNull()
@@ -368,7 +369,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         // ② 非增强路径本来就按视图尺寸采样（dstWidth/dstHeight），无需回缩。
         var einkGrayscaleApplied = false
         val einkPrefs = Injekt.get<UiPreferences>()
-        if (einkPrefs.isEinkGrayscaleActive && bitmap.width > 0 && bitmap.height > 0) {
+        if (isReaderPage && einkPrefs.isEinkGrayscaleActive && bitmap.width > 0 && bitmap.height > 0) {
             try {
                 val viewW = dstWidth.takeIf { it in 1..MAX_REASONABLE_DIM } ?: 0
                 val viewH = dstHeight.takeIf { it in 1..MAX_REASONABLE_DIM } ?: 0
@@ -387,7 +388,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                         bitmap = downscaled
                     }
                 }
-                einkGrayscaleApplied = EinkGray.apply(
+                val quantized = EinkGray.apply(
                     bitmap,
                     EinkGray.Config(
                         levels = einkPrefs.einkGrayLevelsOrDefault(),
@@ -398,6 +399,11 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                         dither = false,
                     ),
                 )
+                if (quantized != null) {
+                    if (quantized !== bitmap) bitmap.recycle()
+                    bitmap = quantized
+                    einkGrayscaleApplied = true
+                }
             } catch (e: Throwable) {
                 // 灰阶化失败就原样输出，绝不因它让整页读不出来。
                 einkGrayscaleApplied = false
@@ -409,9 +415,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         // 位置：灰阶量化**之后**（否则会被量化吸掉）、硬件位图转换**之前**（硬件位图禁止读写像素）。
         // 只作用于阅读器的页面请求（customDecoder / enhanced）：封面、导出图片都不带这两个标记，
         // 否则 AVIF 封面会被阅读器的伽马设置污染。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
-            (options.customDecoder || options.enhanced)
-        ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && isReaderPage) {
             val gamma = preferences.gammaValueOrNull()
             if (gamma != null) {
                 try {

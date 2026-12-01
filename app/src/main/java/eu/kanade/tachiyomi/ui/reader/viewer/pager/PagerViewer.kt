@@ -714,16 +714,17 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     suspend fun prepareShared(page: ReaderPage, extraPage: ReaderPage?, viewHeight: Int): PagerPreparedPage? {
         if (extraPage != null && (page.status != Page.State.Ready || extraPage.status != Page.State.Ready)) return null
         val key = preparedCache.key(page, extraPage)
-        preparedCache.get(key)?.let { return it }
+        val enhancementKey = readerPrefs.enhancementCacheKey()
+        preparedCache.get(key)?.takeIf { it.enhancementKey == enhancementKey }?.let { return it }
 
         val mine = CompletableDeferred<PagerPreparedPage?>()
-        val existing = preparedCache.beginInFlight(key, mine)
+        val existing = preparedCache.beginInFlight(key, enhancementKey, mine)
         if (existing != null) {
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(
                 "Waifu2xPrefetch",
                 "page=${page.index} join in-flight extra=${extraPage?.index ?: -1}",
             )
-            return existing.await()
+            return existing.await()?.takeIf { enhancementKey == readerPrefs.enhancementCacheKey() }
         }
         try {
             val result = PagerPagePreparer.preparePure(
@@ -731,12 +732,18 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 page = page,
                 extraPage = extraPage,
                 viewHeight = viewHeight,
+                enhancementKey = enhancementKey,
             )
+            if (enhancementKey != readerPrefs.enhancementCacheKey()) {
+                // This bitmap has not been shared with a holder or entered the cache.
+                result?.decodedBitmap?.recycle()
+                return null
+            }
             result?.let { preparedCache.put(key, it) }
             return result
         } finally {
             // 必须无条件结束登记：等待方可能正卡在 await 上，漏一次就会永久挂住。
-            preparedCache.endInFlight(key, preparedCache.get(key))
+            preparedCache.endInFlight(key, enhancementKey)
         }
     }
 

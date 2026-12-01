@@ -1,11 +1,13 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
@@ -24,14 +26,14 @@ import uy.kohesive.injekt.api.get
 private const val UNQUANTIZED = 0
 
 @Composable
-internal fun ReaderEinkSettings(inReader: Boolean = false) {
+internal fun ReaderEinkSettings(inReader: Boolean = false, showRipple: Boolean = true) {
     val preferences = remember { Injekt.get<UiPreferences>() }
     val einkMode by preferences.einkMode.collectAsState()
     if (!einkMode) return
 
     val colorEink by preferences.einkColorDisplay.collectAsState()
     Column {
-        if (IReaderPageRipple.isIReader) {
+        if (showRipple && IReaderPageRipple.isIReader) {
             EinkRipplePreferences(preferences, inReader)
         }
         if (colorEink) {
@@ -133,7 +135,7 @@ private fun <T> EinkChoice(
 ) {
     if (inReader) {
         HeadingItem(title)
-        SettingsChipRow {
+        SettingsChipRow(modifier = Modifier.selectableGroup()) {
             for ((option, label) in entries) {
                 FilterChip(
                     selected = value == option,

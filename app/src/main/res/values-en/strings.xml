@@ -471,7 +471,7 @@
     <string name="eink_ripple_standard">Standard</string>
     <string name="eink_ripple_fast">Fast</string>
     <string name="eink_native_ripple">iReader ripple page turn</string>
-    <string name="eink_native_ripple_desc">Use the native page-turn effect on supported iReader devices</string>
+    <string name="eink_native_ripple_desc">Use the native page-turn effect in horizontal reading modes on supported iReader devices</string>
     <string name="home_section_on_deck">Next volume</string>
     <string name="tab_refresh">Refresh</string>
 </resources>

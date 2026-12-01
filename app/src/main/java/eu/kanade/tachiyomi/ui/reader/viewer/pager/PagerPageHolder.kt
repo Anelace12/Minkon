@@ -438,10 +438,12 @@ class PagerPageHolder(
                 }
             }
             val result = prepared ?: return@withLock
+            if (result.enhancementKey != preferences.enhancementCacheKey()) return@withLock
             if (failures.current != null || page.status is Page.State.Error || extraPage?.status is Page.State.Error) return@withLock
             viewer.preparedCache.put(preparedKey, result)
 
-            withUIContext {
+            val displayed = withUIContext {
+                if (result.enhancementKey != preferences.enhancementCacheKey()) return@withUIContext false
                 val bitmap = result.decodedBitmap
                 val visible = viewer.isCurrentItem(item)
                 // Komiho 诊断：预载到底有没有省下等待。
@@ -505,13 +507,15 @@ class PagerPageHolder(
                     pageBackground = result.background
                 }
                 removeErrorLayout()
+                true
             }
+            if (!displayed) return@withLock
 
             // 真的把图交出去之后才记「这一对页已渲染」；上面的 setError 分支是非局部 return，
             // 不会走到这里 ⇒ 失败后仍可重来。
             renderedKey = key.takeIf { preparedKey == key && failures.current == null }
-            renderedEnhancementMode = enhancementMode
-            renderedEnhancementKey = enhancementKey
+            renderedEnhancementMode = result.enhancementMode
+            renderedEnhancementKey = result.enhancementKey
         }
     }
 
@@ -550,6 +554,9 @@ class PagerPageHolder(
      * 仅在纯管线放弃（双页相关配置）时使用。结果同样包装进缓存供回翻复用。
      */
     private suspend fun prepareLegacy(second: ReaderPage?): PagerPreparedPage {
+        val preferences = Injekt.get<ReaderPreferences>()
+        val enhancementKey = preferences.enhancementCacheKey()
+        val enhancementMode = preferences.enhancementMode.get()
         val (source, isAnimated, background) = withIOContext {
             val firstSource = readPhysicalPage(page)
             val itemSource = if (viewer.config.dualPageSplitActive) {
@@ -567,8 +574,9 @@ class PagerPageHolder(
             isAnimated = isAnimated,
             background = background,
             decodedBitmap = null,
-            enhancementMode = Injekt.get<ReaderPreferences>().enhancementMode.get(),
+            enhancementMode = enhancementMode,
             cropBorders = viewer.config.imageCropBorders,
+            enhancementKey = enhancementKey,
             enhanceElapsedMillis = -1L,
             layoutApplied = true,
         )
@@ -610,8 +618,9 @@ class PagerPageHolder(
                 isAnimated = isAnimated,
                 background = background,
                 decodedBitmap = null,
-                enhancementMode = Injekt.get<ReaderPreferences>().enhancementMode.get(),
+                enhancementMode = raw.enhancementMode,
                 cropBorders = viewer.config.imageCropBorders,
+                enhancementKey = raw.enhancementKey,
                 enhanceElapsedMillis = -1L,
                 layoutApplied = true,
             )

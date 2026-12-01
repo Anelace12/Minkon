@@ -5,6 +5,11 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.3.0" changeDate="December 1,2026">
+        <changelogtext>灰階級數只套用於閱讀頁面，書架封面繼續使用各自的顯示和快取。</changelogtext>
+        <changelogtext>修正部分 PNG、PDF 等頁面無法套用灰階級數的問題。調整後，準備中的頁面也會使用新的級數。</changelogtext>
+        <changelogtext>掌閱水波紋僅適用於橫向分頁閱讀。螢幕閱讀器可辨識水波紋速度和灰階級數為單選項。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.7" changeDate="December 1,2026">
         <changelogtext>灰階級數、掌閱水波紋翻頁與速度移至「設定 → 閱讀 → E-Ink」，也可以在閱讀器的「設定 → 一般」中調整。</changelogtext>
         <changelogtext>黑白墨水屏新增「不量化」，漫畫和 PDF 以黑白顯示並保留更多灰階細節。預設 16 級。</changelogtext>

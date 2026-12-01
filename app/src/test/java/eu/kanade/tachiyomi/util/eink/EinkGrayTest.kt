@@ -1,17 +1,39 @@
 package eu.kanade.tachiyomi.util.eink
 
+import android.graphics.Bitmap
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
  * [EinkGray] / [EinkColorDetect] 的纯算法测试。
  *
- * 只测不碰 Android 的部分：抖动阈值表、曲线 LUT、量化表、彩色页判定。
- * 需要 `Bitmap` 的分块流式处理与直方图诊断不在这里（要 Robolectric 或真机）。
+ * 量化算法和彩色页判定使用纯 JVM 测试，位图写入目标使用 mock 验证。
  */
 class EinkGrayTest {
+    @Test
+    fun `quantization writes to a copy of immutable software bitmaps`() {
+        val source = mockk<Bitmap>()
+        val output = mockk<Bitmap>(relaxed = true)
+        every { source.config } returns Bitmap.Config.ARGB_8888
+        every { source.width } returns 1
+        every { source.height } returns 1
+        every { source.isMutable } returns false
+        every { source.getPixels(any(), 0, 1, 0, 0, 1, 1) } answers {
+            firstArg<IntArray>()[0] = 0xff646464.toInt()
+        }
+        every { source.copy(Bitmap.Config.ARGB_8888, true) } returns output
+
+        assertSame(output, EinkGray.apply(source, EinkGray.Config(levels = 4)))
+        verify(exactly = 1) { output.setPixels(match { it[0] == 0xff555555.toInt() }, 0, 1, 0, 0, 1, 1) }
+        verify(exactly = 0) { source.setPixels(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
     @Test
     fun `strip quantization uses RGB luminance, retains alpha and ignores unused buffer tail`() {
         val pixels = intArrayOf(0x7fff0000, 0x3f00ff00, 0x110000ff, 0, -1, 123)

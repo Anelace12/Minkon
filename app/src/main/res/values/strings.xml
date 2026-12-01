@@ -476,7 +476,7 @@
     <string name="eink_ripple_standard">标准</string>
     <string name="eink_ripple_fast">快</string>
     <string name="eink_native_ripple">掌阅水波纹翻页</string>
-    <string name="eink_native_ripple_desc">在支持的掌阅设备上使用原生翻页效果</string>
+    <string name="eink_native_ripple_desc">在支持的掌阅设备上，左右分页阅读时使用原生翻页效果</string>
     <string name="home_section_on_deck">接着读下一卷</string>
     <string name="tab_refresh">刷新</string>
 </resources>
