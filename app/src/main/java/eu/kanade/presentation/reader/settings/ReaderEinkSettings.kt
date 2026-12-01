@@ -1,27 +1,22 @@
 package eu.kanade.presentation.reader.settings
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.IReaderPageRipple
 import eu.kanade.tachiyomi.util.system.RippleSpeed
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.presentation.core.components.CheckboxItem
+import tachiyomi.presentation.core.components.HeadingItem
+import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -29,7 +24,7 @@ import uy.kohesive.injekt.api.get
 private const val UNQUANTIZED = 0
 
 @Composable
-internal fun ReaderEinkSettings() {
+internal fun ReaderEinkSettings(inReader: Boolean = false) {
     val preferences = remember { Injekt.get<UiPreferences>() }
     val einkMode by preferences.einkMode.collectAsState()
     if (!einkMode) return
@@ -37,62 +32,53 @@ internal fun ReaderEinkSettings() {
     val colorEink by preferences.einkColorDisplay.collectAsState()
     Column {
         if (IReaderPageRipple.isIReader) {
-            EinkRipplePreferences(preferences)
+            EinkRipplePreferences(preferences, inReader)
         }
         if (colorEink) {
-            val grayscale by preferences.einkRenderGrayscale.collectAsState()
-            val keepColor by preferences.einkKeepColorPages.collectAsState()
-            SwitchPreferenceWidget(
+            EinkToggle(
                 title = stringResource(R.string.settings_eink_render_grayscale),
                 subtitle = stringResource(R.string.settings_eink_render_grayscale_summary),
-                checked = grayscale,
-                onCheckedChanged = preferences.einkRenderGrayscale::set,
+                preference = preferences.einkRenderGrayscale,
+                inReader = inReader,
             )
-            SwitchPreferenceWidget(
+            EinkToggle(
                 title = stringResource(R.string.settings_eink_keep_color_pages),
                 subtitle = stringResource(R.string.settings_eink_keep_color_pages_summary),
-                checked = keepColor,
-                onCheckedChanged = preferences.einkKeepColorPages::set,
+                preference = preferences.einkKeepColorPages,
+                inReader = inReader,
             )
         }
-        EinkGrayLevelsPreference(preferences, colorEink)
+        EinkGrayLevelsPreference(preferences, colorEink, inReader)
     }
 }
 
 @Composable
-private fun EinkRipplePreferences(preferences: UiPreferences) {
+private fun EinkRipplePreferences(preferences: UiPreferences, inReader: Boolean) {
     val enabled by preferences.einkPageRipple.collectAsState()
-    SwitchPreferenceWidget(
+    EinkToggle(
         title = stringResource(R.string.eink_native_ripple),
         subtitle = stringResource(R.string.eink_native_ripple_desc),
-        checked = enabled,
-        onCheckedChanged = preferences.einkPageRipple::set,
+        preference = preferences.einkPageRipple,
+        inReader = inReader,
     )
     if (enabled) {
         val speed by preferences.einkRippleSpeed.collectAsState()
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text(stringResource(R.string.eink_ripple_speed), style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (choice in RippleSpeed.entries) {
-                    val label = when (choice) {
-                        RippleSpeed.SLOW -> R.string.eink_ripple_slow
-                        RippleSpeed.STANDARD -> R.string.eink_ripple_standard
-                        RippleSpeed.FAST -> R.string.eink_ripple_fast
-                    }
-                    FilterChip(
-                        selected = speed == choice,
-                        onClick = { preferences.einkRippleSpeed.set(choice) },
-                        label = { Text(stringResource(label)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                }
-            }
-        }
+        EinkChoice(
+            title = stringResource(R.string.eink_ripple_speed),
+            value = speed,
+            entries = mapOf(
+                RippleSpeed.SLOW to stringResource(R.string.eink_ripple_slow),
+                RippleSpeed.STANDARD to stringResource(R.string.eink_ripple_standard),
+                RippleSpeed.FAST to stringResource(R.string.eink_ripple_fast),
+            ),
+            inReader = inReader,
+            onValueChange = preferences.einkRippleSpeed::set,
+        )
     }
 }
 
 @Composable
-private fun EinkGrayLevelsPreference(preferences: UiPreferences, colorEink: Boolean) {
+private fun EinkGrayLevelsPreference(preferences: UiPreferences, colorEink: Boolean, inReader: Boolean) {
     val grayLevels by preferences.einkGrayLevels.collectAsState()
     val monochromeQuantization by preferences.einkMonochromeQuantization.collectAsState()
     val levels = UiPreferences.EINK_GRAY_LEVELS
@@ -106,12 +92,11 @@ private fun EinkGrayLevelsPreference(preferences: UiPreferences, colorEink: Bool
     } else {
         UNQUANTIZED
     }
-    ListPreferenceWidget(
+    EinkChoice(
         value = selectedLevel,
         title = stringResource(R.string.settings_eink_gray_levels),
-        subtitle = entries.getValue(selectedLevel),
-        icon = null,
         entries = entries,
+        inReader = inReader,
         onValueChange = { level ->
             if (level != UNQUANTIZED) {
                 preferences.einkGrayLevels.set(level)
@@ -121,4 +106,50 @@ private fun EinkGrayLevelsPreference(preferences: UiPreferences, colorEink: Bool
             }
         },
     )
+}
+
+@Composable
+private fun EinkToggle(title: String, subtitle: String, preference: Preference<Boolean>, inReader: Boolean) {
+    if (inReader) {
+        CheckboxItem(label = title, pref = preference)
+    } else {
+        val checked by preference.collectAsState()
+        SwitchPreferenceWidget(
+            title = title,
+            subtitle = subtitle,
+            checked = checked,
+            onCheckedChanged = preference::set,
+        )
+    }
+}
+
+@Composable
+private fun <T> EinkChoice(
+    title: String,
+    value: T,
+    entries: Map<T, String>,
+    inReader: Boolean,
+    onValueChange: (T) -> Unit,
+) {
+    if (inReader) {
+        HeadingItem(title)
+        SettingsChipRow {
+            for ((option, label) in entries) {
+                FilterChip(
+                    selected = value == option,
+                    onClick = { onValueChange(option) },
+                    label = { Text(label) },
+                )
+            }
+        }
+    } else {
+        ListPreferenceWidget(
+            value = value,
+            title = title,
+            subtitle = entries.getValue(value),
+            icon = null,
+            entries = entries,
+            onValueChange = onValueChange,
+        )
+    }
 }
