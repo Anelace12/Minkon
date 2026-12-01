@@ -131,6 +131,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         val opts = android.graphics.BitmapFactory.Options().apply {
             inSampleSize = sampleSize.coerceAtLeast(1)
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = Injekt.get<UiPreferences>().isEinkGrayscaleActive
         }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }.getOrNull()

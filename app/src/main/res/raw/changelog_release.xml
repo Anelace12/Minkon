@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.7" changeDate="December 1,2026">
+        <changelogtext>黑白墨水屏模式下，「设置 → 外观 → 灰阶级数」新增「不量化」。该选项保留灰度转换，并保留更多灰阶细节。仍可选 4、8 或 16 级，默认 16 级。</changelogtext>
+        <changelogtext>修复部分 PNG 页面未应用所选灰阶级数的问题。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.6" changeDate="December 1,2026">
         <changelogtext>「最近」按实际阅读时间排序，修复 Komga 时间显示偏差，并标记未同步和进度冲突。</changelogtext>
         <changelogtext>从「最近」打开 Komga 漫画时，可像从「库」或「继续阅读」一样选择冲突的阅读进度。重读已完成卷时，非末页会重新计为进行中。</changelogtext>

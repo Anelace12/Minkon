@@ -6,6 +6,10 @@
   Keep both files in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.7" changeDate="December 1,2026">
+        <changelogtext>In monochrome E Ink mode, Settings → Appearance → Gray levels now offers No quantization. It keeps grayscale conversion and preserves more tonal detail. The 4-, 8- and 16-level options are still available, with 16 as the default.</changelogtext>
+        <changelogtext>Fixed an issue where some PNG pages skipped the selected gray-level quantization.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.6" changeDate="December 1,2026">
         <changelogtext>Recent sorts by reading time, displays Komga timestamps correctly, and labels unsynced progress and conflicts.</changelogtext>
         <changelogtext>Recent now offers the same progress conflict choices as Library and Continue Reading. Revisiting an earlier page of a completed Komga volume marks it in progress again.</changelogtext>

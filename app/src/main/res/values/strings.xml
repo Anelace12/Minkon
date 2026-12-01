@@ -242,6 +242,7 @@
     <string name="settings_eink_keep_color_pages">彩色页保持彩色</string>
     <string name="settings_eink_keep_color_pages_summary">彩色墨水屏上保留彩色；黑白屏不影响</string>
     <string name="settings_eink_gray_levels">灰阶级数</string>
+    <string name="settings_eink_gray_levels_unquantized">不量化</string>
     <string name="settings_group_display">显示</string>
 
     <!-- 设置：阅读 -->

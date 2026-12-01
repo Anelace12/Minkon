@@ -5006,6 +5006,8 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
     var einkGrayRenderSel by remember { mutableStateOf(uiPrefs.einkRenderGrayscale.get()) }
     var einkKeepColorSel by remember { mutableStateOf(uiPrefs.einkKeepColorPages.get()) }
     var einkLevelsSel by remember { mutableStateOf(uiPrefs.einkGrayLevelsOrDefault()) }
+    var monochromeQuantization by remember { mutableStateOf(uiPrefs.einkMonochromeQuantization.get()) }
+    val selectedEinkLevel = einkLevelsSel.takeIf { colorEink || monochromeQuantization }
     var showEinkLevels by remember { mutableStateOf(false) }
 
     val currentLangLabel = when (prefs.appLanguage) {
@@ -5161,7 +5163,8 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
             item {
                 TextPreferenceWidget(
                     title = composeStringResource(R.string.settings_eink_gray_levels),
-                    subtitle = "$einkLevelsSel",
+                    subtitle = selectedEinkLevel?.toString()
+                        ?: composeStringResource(R.string.settings_eink_gray_levels_unquantized),
                     onPreferenceClick = { showEinkLevels = true },
                 )
             }
@@ -5307,28 +5310,36 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
     }
     // SY <--
 
-    // SY --> Komiho: 灰阶级数。16 是主流墨水屏的真实级数 —— KCC 的 Palette16 步长就是 17
-    // （0x00,0x11,…,0xFF），KoReader 移植文档亦实测「小于 0x11 的值都显示为纯黑」。
     if (showEinkLevels) {
+        val levels = UiPreferences.EINK_GRAY_LEVELS.toList()
+        val options = if (colorEink) levels else listOf(null) + levels
         AlertDialog(
             onDismissRequest = { showEinkLevels = false },
             title = { Text(composeStringResource(R.string.settings_eink_gray_levels)) },
             text = {
                 Column {
-                    UiPreferences.EINK_GRAY_LEVELS.forEach { level ->
+                    options.forEach { level ->
+                        val label = level?.toString()
+                            ?: composeStringResource(R.string.settings_eink_gray_levels_unquantized)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    einkLevelsSel = level
-                                    uiPrefs.einkGrayLevels.set(level)
+                                    if (level != null) {
+                                        einkLevelsSel = level
+                                        uiPrefs.einkGrayLevels.set(level)
+                                    }
+                                    if (!colorEink) {
+                                        monochromeQuantization = level != null
+                                        uiPrefs.einkMonochromeQuantization.set(monochromeQuantization)
+                                    }
                                     showEinkLevels = false
                                 }
                                 .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("$level", modifier = Modifier.weight(1f))
-                            if (einkLevelsSel == level) {
+                            Text(label, modifier = Modifier.weight(1f))
+                            if (selectedEinkLevel == level) {
                                 Icon(
                                     imageVector = Icons.Filled.Check,
                                     contentDescription = null,
@@ -5342,8 +5353,6 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
             confirmButton = {},
         )
     }
-    // SY <--
-
 }
 
 private const val HOME_SECTION_DIVIDER = "__HOME_SECTION_DIVIDER__"

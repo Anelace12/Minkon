@@ -118,8 +118,13 @@ abstract class ViewerConfig(
             ui.einkMode.changes(),
             ui.einkColorDisplay.changes(),
             ui.einkDisableAnimation.changes(),
-            ::freezeAnimatedPages,
-        ).distinctUntilChanged().drop(1).onEach { imagePropertyChangedListener?.invoke() }.launchIn(scope)
+            ui.einkMonochromeQuantization.changes(),
+            ui.einkGrayLevels.changes(),
+        ) { einkMode, colorDisplay, disableAnimation, quantize, levels ->
+            val freeze = freezeAnimatedPages(einkMode, colorDisplay, disableAnimation)
+            val monochromeLevels = levels.takeIf { einkMode && !colorDisplay && quantize }
+            freeze to monochromeLevels
+        }.distinctUntilChanged().drop(1).onEach { imagePropertyChangedListener?.invoke() }.launchIn(scope)
 
         readerPreferences.readWithLongTap
             .register({ longTapEnabled = it })

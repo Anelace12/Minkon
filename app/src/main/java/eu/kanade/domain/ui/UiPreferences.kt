@@ -54,7 +54,7 @@ class UiPreferences(
      *    中间灰，层级靠描边与反色；也是唯一一套 e-ink 皮肤。
      *    （现成的 [AppTheme.MONOCHROME] 把五个 surfaceContainer 全设成同色，层级只靠
      *    tonal elevation，在 16 级面板上会量化进同一级而糊成一片。）
-     * 3. 阅读器按墨水屏灰阶渲染（见 `EinkGray`）—— 16 级量化 + 曲线，CPU-only 引擎。
+     * 3. 阅读器可按墨水屏灰阶渲染（见 `EinkGray`）—— 默认 16 级量化 + 曲线。
      *
      * 开关打开时**一次性**把 [appTheme] 写成 [AppTheme.EINK_PURE]（已是该皮肤时不动）；
      * 关闭时皮肤保持不变（不擅自改回用户原选），因为关掉 AMOLED 之类我们一个值都不动。
@@ -76,6 +76,8 @@ class UiPreferences(
 
     /** 阅读器是否按墨水屏灰阶渲染漫画位图。仅影响位图链路，App UI 不受影响。 */
     val einkRenderGrayscale: Preference<Boolean> = preferenceStore.getBoolean("pref_eink_render_grayscale", false)
+    val einkMonochromeQuantization: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_eink_monochrome_quantization", true)
 
     /**
      * 彩色页是否保持彩色。彩色墨水屏（Spectra 6 一类）上这是更好的选择；
@@ -144,8 +146,13 @@ class UiPreferences(
     val freezeAnimatedPages: Boolean
         get() = freezeAnimatedPages(einkMode.get(), einkColorDisplay.get(), einkDisableAnimation.get())
 
-    /** E-Ink 模式下阅读器是否应做灰阶渲染。 */
-    val isEinkGrayscaleActive: Boolean get() = einkMode.get() && (!einkColorDisplay.get() || einkRenderGrayscale.get())
+    /** 阅读器是否在位图处理阶段做灰阶量化。黑白模式仍可在显示层去色。 */
+    val isEinkGrayscaleActive: Boolean
+        get() = einkMode.get() && if (einkColorDisplay.get()) {
+            einkRenderGrayscale.get()
+        } else {
+            einkMonochromeQuantization.get()
+        }
 
     /** E-Ink 模式下允许的灰阶级数（收敛到合法档位，避免脏值写进量化表）。 */
     fun einkGrayLevelsOrDefault(): Int = einkGrayLevels.get().takeIf { it in EINK_GRAY_LEVELS } ?: 16

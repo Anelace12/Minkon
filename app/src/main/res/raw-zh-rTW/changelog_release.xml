@@ -5,6 +5,10 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.2.7" changeDate="December 1,2026">
+        <changelogtext>黑白墨水屏模式下，「設定 → 外觀 → 灰階級數」新增「不量化」。此選項保留灰階轉換，並保留更多灰階細節。仍可選擇 4、8 或 16 級，預設為 16 級。</changelogtext>
+        <changelogtext>修正部分 PNG 頁面未套用所選灰階級數的問題。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.2.6" changeDate="December 1,2026">
         <changelogtext>「最近」依實際閱讀時間排序，修正 Komga 時間顯示偏差，並標示未同步與進度衝突。</changelogtext>
         <changelogtext>從「最近」開啟 Komga 漫畫時，可和「庫」或「繼續閱讀」一樣選擇衝突的閱讀進度。重讀已讀完的單冊時，末頁之前會重新標記為進行中。</changelogtext>
