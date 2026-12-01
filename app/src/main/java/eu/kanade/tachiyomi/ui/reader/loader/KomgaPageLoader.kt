@@ -175,6 +175,15 @@ internal class KomgaPageLoader(
 
     private fun drainRequests() {
         if (isRecycled) return
+        if (openingFinished && jobs.values.all { it.job.isActive }) {
+            val displaced = komgaRequestToYield(pending.keys, jobs.keys, visible)
+            if (displaced != null) {
+                val running = jobs.getValue(displaced)
+                if (running.request.previousError == null) pending[displaced] = running.request
+                cancel(running)
+                return // Completion releases the slot and drains the visible request first.
+            }
+        }
         while (true) {
             val index = if (!openingFinished) {
                 openingIndex.takeIf { jobs.isEmpty() && it in pending }
@@ -257,6 +266,11 @@ internal class KomgaPageLoader(
 
     private data class Request(val page: ReaderPage, val previousError: Page.State.Error? = null)
     private data class RunningRequest(val request: Request, val job: Job)
+}
+
+internal fun komgaRequestToYield(pending: Set<Int>, running: Set<Int>, visible: Set<Int>): Int? {
+    if (running.size < 2 || visible.isEmpty() || running.any { it in visible } || visible.none { it in pending }) return null
+    return running.toList().asReversed().maxByOrNull { index -> visible.minOf { kotlin.math.abs(index - it) } }
 }
 
 // Select from the live window whenever a transfer finishes or the reader turns a page.

@@ -12,6 +12,19 @@ import java.io.FileNotFoundException
 class KomgaPageRequestTest {
 
     @Test
+    fun evictedVisiblePageDisplacesOneRetainedTransfer() {
+        // At page 10, page 11 was ready, allowing 12 to prefetch beside the visible transfer.
+        // Turning to 11 retains 10 and 12, then reading 11 discovers its disk file was evicted.
+        val visible = setOf(11)
+        val running = linkedSetOf(10, 12)
+        assertEquals(12, komgaRequestToYield(setOf(11), running, visible))
+        assertEquals(11, nextKomgaPageRequest(setOf(11, 12), setOf(10), visible, false))
+        assertNull(komgaRequestToYield(setOf(12), setOf(10, 11), visible))
+        assertNull(komgaRequestToYield(setOf(12), setOf(10, 11), setOf(11, 12)))
+        assertEquals(13, komgaRequestToYield(setOf(11), linkedSetOf(13, 10), visible))
+    }
+
+    @Test
     fun queuedPrefetchUsesAvailableSlotWhenSelected() {
         val pending = linkedSetOf(3, 4)
         val running = setOf(2)
