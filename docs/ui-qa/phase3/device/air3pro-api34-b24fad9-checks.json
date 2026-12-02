@@ -1,0 +1,36 @@
+{
+  "commit": "b24fad9",
+  "sha256": "86aa61c3431879128be80bc585083fdf4fa6de8c1ff0d8a443174441334b81a2",
+  "sdk": 34,
+  "scope": "app.minkon.reader.debug",
+  "checks": {
+    "start_page": [
+      11,
+      24
+    ],
+    "toolbar_visible": true,
+    "invalid_page_zero_and_out_of_range": true,
+    "page_jump_to_10_rendered": true,
+    "page_restored_same_image": true,
+    "current_chapter_and_progress": true,
+    "visible_settings_shortcuts": [
+      true,
+      true
+    ],
+    "returned_to_shelf": true,
+    "source_unchanged": true,
+    "installed_sha_matches": true,
+    "paged_shortcut_opens_settings": true,
+    "webtoon_shortcut_opens_settings": true,
+    "all_five_gray_presets_visible": true,
+    "original_grayscale_settings_restored": true
+  },
+  "sample": "synthetic fixture, warm cache",
+  "screenshots": [
+    "air3pro-api34-b24fad9-reader-toolbar.png",
+    "air3pro-api34-b24fad9-page-jump-invalid.png",
+    "air3pro-api34-b24fad9-chapter-progress.png",
+    "air3pro-api34-b24fad9-reading-settings-shortcuts.png",
+    "air3pro-api34-b24fad9-gray-curve-presets.png"
+  ]
+}

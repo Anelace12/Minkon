@@ -1,0 +1,186 @@
+[
+  [
+    "SHA256",
+    "4cfaabdc9a0b4fe88ebda4b9ad22e549c3b36bb6b166976842b31dcba02ca492"
+  ],
+  [
+    "Section detail",
+    [
+      "Continue Reading",
+      "Back"
+    ]
+  ],
+  [
+    "Section back to Home",
+    [
+      "Continue Reading",
+      "Recently Updated Series",
+      "All \u203a"
+    ]
+  ],
+  [
+    "Series detail",
+    [
+      "Back",
+      "Books (2)"
+    ]
+  ],
+  [
+    "Series back to Home",
+    [
+      "Continue Reading",
+      "Recently Updated Series",
+      "All \u203a"
+    ]
+  ],
+  [
+    "Collection detail",
+    [
+      "Back",
+      "Fixture Collection"
+    ]
+  ],
+  [
+    "Collection back to selected Collections segment",
+    [
+      "Fixture Collection",
+      "Collections",
+      "Reading lists",
+      "Downloads"
+    ]
+  ],
+  [
+    "Readlist detail",
+    [
+      "Back",
+      "Fixture Readlist"
+    ]
+  ],
+  [
+    "Readlist back to selected Reading lists segment",
+    [
+      "Fixture Readlist",
+      "Collections",
+      "Reading lists",
+      "Downloads"
+    ]
+  ],
+  [
+    "Initial chapter list",
+    [
+      "Volume 1",
+      "Current chapter \u00b7 Page 2 of 4",
+      "Volume 2"
+    ]
+  ],
+  [
+    "Chapter one bookmark dialog current page",
+    [
+      "Bookmarks",
+      "Add bookmark on current page (page 2)"
+    ]
+  ],
+  [
+    "Add visible in same dialog",
+    [
+      "Page 2",
+      "Remove bookmark"
+    ]
+  ],
+  [
+    "Volume two initial bookmark scope",
+    [
+      "Bookmarks",
+      "Add bookmark on current page (page 1)"
+    ]
+  ],
+  [
+    "Volume two add",
+    [
+      "Page 1",
+      "Remove bookmark"
+    ]
+  ],
+  [
+    "Volume two page two before jump",
+    [
+      "Add bookmark on current page (page 2)",
+      "Page 1"
+    ]
+  ],
+  [
+    "Bookmark jumped to page one",
+    [
+      "Volume 2",
+      "1",
+      "4",
+      "Unbookmark chapter"
+    ]
+  ],
+  [
+    "Deleted without closing dialog",
+    [
+      "Bookmarks",
+      "Add bookmark on current page (page 1)"
+    ]
+  ],
+  [
+    "Volume two current and volume one progress",
+    [
+      "Current chapter \u00b7 Page 1 of 4",
+      "Page 2 of 4",
+      "Volume 1",
+      "Volume 2"
+    ]
+  ],
+  [
+    "Volume one bookmark survived volume two deletion",
+    [
+      "Page 2",
+      "Remove bookmark"
+    ]
+  ],
+  [
+    "Volume one jump to retained page two",
+    [
+      "Volume 1",
+      "2",
+      "4",
+      "Unbookmark chapter"
+    ]
+  ],
+  [
+    "Final debug SHA256",
+    "86aa61c3431879128be80bc585083fdf4fa6de8c1ff0d8a443174441334b81a2"
+  ],
+  [
+    "Final before add (chapter 2, page 1)",
+    [
+      "Volume 2",
+      "1",
+      "Bookmark this page"
+    ]
+  ],
+  [
+    "Final after tapping add",
+    [
+      "Remove bookmark from this page"
+    ]
+  ],
+  [
+    "Final bookmark persisted across process restart",
+    [
+      "Volume 2",
+      "1",
+      "Remove bookmark from this page"
+    ]
+  ],
+  [
+    "Final removal updates a11y label",
+    [
+      "Volume 2",
+      "1",
+      "Bookmark this page"
+    ]
+  ]
+]

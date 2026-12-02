@@ -30,6 +30,7 @@ app/.cxx/
 docs/*
 !docs/0.2.0-regression.md
 !docs/air3pro-optimization-plan.md
+!docs/ui-qa/
 sync_*_design.html
 
 # Local validation material and optional SDKs stay outside the public source tree.
