@@ -785,11 +785,10 @@ class ReaderViewModel @JvmOverloads constructor(
             chapterList.getOrNull(chapterPos + 1),
         )
 
-        val queued = withIOContext {
-            downloadManagerHandle.queuedForReader(Injekt.get<Application>(), newChapters.currChapter.chapter.id!!)
-        }
+        val currentId = newChapters.currChapter.chapter.id!!
+        withIOContext { downloadManagerHandle.prepareReaderQueue(Injekt.get<Application>(), currentId) }
         withUIContext {
-            chapterToDownload = queued?.also { downloadManager.cancelQueuedDownloads(listOf(it)) }
+            chapterToDownload = downloadManagerHandle.cancelForReader(currentId)
             mutableState.update {
                 // Add new references first to avoid unnecessary recycling
                 newChapters.ref()

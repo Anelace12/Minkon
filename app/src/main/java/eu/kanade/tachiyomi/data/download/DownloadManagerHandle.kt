@@ -9,14 +9,18 @@ class DownloadManagerHandle(factory: () -> DownloadManager) : Lazy<DownloadManag
     override val value get() = manager.value
     override fun isInitialized() = manager.isInitialized()
 
-    suspend fun queuedForReader(context: Context, chapterId: Long): Download? {
+    suspend fun prepareReaderQueue(context: Context, chapterId: Long) {
         // Serialize the cold check with manager construction: restore temporarily clears its store.
         val existing = synchronized(this) {
-            if (!isInitialized() && !DownloadStore.contains(context, chapterId)) return null
+            if (!isInitialized() && !DownloadStore.contains(context, chapterId)) return
             value
         }
-        existing.getQueuedDownloadOrNull(chapterId)?.let { return it }
-        existing.awaitQueueRestore()
-        return existing.getQueuedDownloadOrNull(chapterId)
+        if (existing.getQueuedDownloadOrNull(chapterId) == null) existing.awaitQueueRestore()
+    }
+
+    fun cancelForReader(chapterId: Long): Download? {
+        if (!isInitialized()) return null
+        val existing = value
+        return existing.getQueuedDownloadOrNull(chapterId)?.also { existing.cancelQueuedDownloads(listOf(it)) }
     }
 }

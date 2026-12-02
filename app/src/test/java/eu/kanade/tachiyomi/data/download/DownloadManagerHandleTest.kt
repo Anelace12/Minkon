@@ -6,6 +6,8 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
+import io.mockk.runs
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
@@ -29,7 +31,8 @@ class DownloadManagerHandleTest {
         every { persistedQueue.contains("42") } returns false
         val handle = DownloadManagerHandle { error("An unrelated queue must stay unresolved") }
 
-        assertNull(handle.queuedForReader(context, 42L))
+        handle.prepareReaderQueue(context, 42L)
+        assertNull(handle.cancelForReader(42L))
         assertFalse(handle.isInitialized())
     }
 
@@ -44,12 +47,14 @@ class DownloadManagerHandleTest {
         }
         val handle = DownloadManagerHandle { manager }
 
-        val result = async(start = CoroutineStart.UNDISPATCHED) { handle.queuedForReader(context, 42L) }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { handle.prepareReaderQueue(context, 42L) }
         assertTrue(handle.isInitialized())
         assertFalse(result.isCompleted)
         restoration.complete(Unit)
 
-        assertSame(queued, result.await())
+        result.await()
+        every { manager.cancelQueuedDownloads(listOf(queued)) } just runs
+        assertSame(queued, handle.cancelForReader(42L))
         coVerify(exactly = 1) { manager.awaitQueueRestore() }
         verify(exactly = 2) { manager.getQueuedDownloadOrNull(42L) }
     }
@@ -63,8 +68,35 @@ class DownloadManagerHandleTest {
         val handle = DownloadManagerHandle { manager }
         assertSame(manager, handle.value)
 
-        assertSame(queued, handle.queuedForReader(context, 42L))
+        handle.prepareReaderQueue(context, 42L)
+        every { manager.cancelQueuedDownloads(listOf(queued)) } just runs
+        assertSame(queued, handle.cancelForReader(42L))
         verify(exactly = 0) { persistedQueue.contains(any()) }
         coVerify(exactly = 0) { manager.awaitQueueRestore() }
+    }
+
+    @Test
+    fun changesBetweenPreparationAndCancellationUseTheCurrentQueue() = runTest {
+        val old = mockk<Download>()
+        val replacement = mockk<Download>()
+        var live: Download? = old
+        val manager = mockk<DownloadManager> {
+            every { getQueuedDownloadOrNull(42L) } answers { live }
+            every { cancelQueuedDownloads(listOf(replacement)) } just runs
+        }
+        val handle = DownloadManagerHandle { manager }
+        assertSame(manager, handle.value)
+
+        handle.prepareReaderQueue(context, 42L)
+        live = null
+        assertNull(handle.cancelForReader(42L))
+        verify(exactly = 0) { manager.cancelQueuedDownloads(any()) }
+
+        live = old
+        handle.prepareReaderQueue(context, 42L)
+        live = replacement
+        assertSame(replacement, handle.cancelForReader(42L))
+        verify(exactly = 1) { manager.cancelQueuedDownloads(listOf(replacement)) }
+        verify(exactly = 0) { manager.cancelQueuedDownloads(listOf(old)) }
     }
 }
