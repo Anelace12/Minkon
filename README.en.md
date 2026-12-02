@@ -1,7 +1,7 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon cat and book icon"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">An Android comic reader for your Komga library, NAS and local files.</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.3.1/Minkon-0.3.1.apk"><strong>Download reader 0.3.1</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.3.1">Release notes</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk"><strong>Download reader 0.4.0</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.4.0">Release notes</a> · <a href="README.md">简体中文</a></p>
 
 ## About Minkon
 
@@ -38,10 +38,10 @@ Choose a Minkon folder in Settings → Storage. Whole books go in `download/`, b
 
 ## Install and toolbox
 
-[**Install Minkon 0.3.1**](https://github.com/Anelace12/Minkon/releases/download/v0.3.1/Minkon-0.3.1.apk), select a display mode, then enter your Komga address and account or API key. For local comics, just choose your folder.
+[**Install Minkon 0.4.0**](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk), select a display mode, then enter your Komga address and account or API key. For local comics, just choose your folder.
 
-[iReader Settings Entry 1.2](https://github.com/Anelace12/Minkon/releases/download/v0.3.0/Minkon-Settings-1.2.apk) is a small, optional companion. It opens device information, developer options and system settings on devices that hide those shortcuts, and shows USB debugging status. [Tool documentation](settings-entry/README.md)
+[iReader Settings Entry 1.2](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-Settings-1.2.apk) is a small, optional companion. It opens device information, developer options and system settings on devices that hide those shortcuts, and shows USB debugging status. [Tool documentation](settings-entry/README.md)
 
 ## Development and credits
 
-Minkon is developed with **OpenAI Codex** for implementation, code review and troubleshooting. Thanks to Komiho, MihonSY, TachiyomiSY and Mihon for the code foundation. Koharia informed the shelf and loading design; Shihon and the iReader KOReader plugin informed SmartOS support. [Upstream projects and third-party notices](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)
+Minkon is developed with **OpenAI Codex** for implementation, code review and troubleshooting. **Antigravity** also assisted with development for this release. Thanks to Komiho, MihonSY, TachiyomiSY and Mihon for the code foundation. Koharia informed the shelf and loading design; Shihon and the iReader KOReader plugin informed SmartOS support. [Upstream projects and third-party notices](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)

@@ -1,7 +1,7 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon 的猫与书图标"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">在 Android 手机、平板和墨水屏上阅读 Komga 书库、本地与 NAS 漫画。</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.3.1/Minkon-0.3.1.apk"><strong>下载阅读器 0.3.1</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.3.1">版本说明</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk"><strong>下载阅读器 0.4.0</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.4.0">版本说明</a> · <a href="README.en.md">English</a></p>
 
 ## 关于 Minkon
 
@@ -38,10 +38,10 @@ Minkon 基于 Komiho，沿用上游的 Komga 书库、进度同步、整册下�
 
 ## 下载与工具箱
 
-[**安装 Minkon 0.3.1**](https://github.com/Anelace12/Minkon/releases/download/v0.3.1/Minkon-0.3.1.apk) 后选择显示模式，再填入 Komga 的服务器地址和账号或 API Key。只读本地漫画的话，选好目录就能开读。
+[**安装 Minkon 0.4.0**](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk) 后选择显示模式，再填入 Komga 的服务器地址和账号或 API Key。只读本地漫画的话，选好目录就能开读。
 
-[掌阅「系统设置入口」1.2](https://github.com/Anelace12/Minkon/releases/download/v0.3.0/Minkon-Settings-1.2.apk) 是可单独安装的小工具。桌面上找不到开发者选项时，可以从这里打开关于设备、开发者选项或系统设置，也能查看 USB 调试状态。[工具说明](settings-entry/README.md)
+[掌阅「系统设置入口」1.2](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-Settings-1.2.apk) 是可单独安装的小工具。桌面上找不到开发者选项时，可以从这里打开关于设备、开发者选项或系统设置，也能查看 USB 调试状态。[工具说明](settings-entry/README.md)
 
 ## 开发与致谢
 
-这个项目使用 **OpenAI Codex** 协作开发，参与功能实现、代码审查和问题排查。感谢 Komiho、MihonSY、TachiyomiSY 和 Mihon 提供代码基础，Koharia 为书架与加载体验提供参考，Shihon 和 iReader KOReader 插件为掌阅适配提供参考。[项目来源与第三方许可](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)
+这个项目使用 **OpenAI Codex** 协作开发，参与功能实现、代码审查和问题排查。**Antigravity** 也协助了本轮开发。感谢 Komiho、MihonSY、TachiyomiSY 和 Mihon 提供代码基础，Koharia 为书架与加载体验提供参考，Shihon 和 iReader KOReader 插件为掌阅适配提供参考。[项目来源与第三方许可](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)
