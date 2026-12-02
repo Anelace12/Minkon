@@ -1,6 +1,13 @@
 package app.mihonsy.komga.ui
 
 import android.content.Intent
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,5 +79,13 @@ internal fun KomgaSecondaryNavHost(
         if (navBarPosition == "RIGHT") {
             KomgaNavRail(tabs = tabs, selectedOrdinal = -1, onTabClick = { openTab(it) })
         }
+    }
+}
+
+@Composable
+internal fun SecondaryBackButton() {
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher ?: return
+    IconButton(onClick = dispatcher::onBackPressed) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(MR.strings.action_back))
     }
 }

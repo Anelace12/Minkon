@@ -1,12 +1,12 @@
 package eu.kanade.presentation.reader.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,11 +27,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonColors
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.SliderColors
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalSlider
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +59,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.SubcomposeAsyncImage
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.reader.readerControlContainerColor
+import eu.kanade.presentation.reader.readerControlOutline
+import eu.kanade.presentation.theme.LocalMonochromeEink
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.util.system.EinkMotion
@@ -96,6 +101,7 @@ fun ChapterNavigator(
     // SY <--
     modifier: Modifier = Modifier,
 ) {
+    var showPageJump by remember(totalPages) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
     // SY --> Komiho: 进度条预览模式——默认不出图，按压进度条才展开缩略图条；
@@ -131,12 +137,26 @@ fun ChapterNavigator(
     // 否则 jump 触发 PagerViewer.onPageSelected 时会立刻把菜单收掉。
     val commitJump: (Int) -> Unit = { page ->
         previewOpen = false
-        if (page == currentPageIndex) {
+        // A double-page spread can already contain the requested page without changing the anchor.
+        val alreadyDisplayed = page == currentPageIndex ||
+            (page == currentPageIndex + 1 && '-' in currentPageText)
+        if (alreadyDisplayed) {
             previewPage = -1
         } else {
             previewPage = page
             onPageIndexChange(page)
         }
+    }
+    if (showPageJump && totalPages > 1) {
+        PageJumpDialog(
+            currentPage = currentPage,
+            totalPages = totalPages,
+            onDismiss = { showPageJump = false },
+            onJump = { index ->
+                showPageJump = false
+                commitJump(index)
+            },
+        )
     }
     state.onValueChange = {
         previewPage = (it.roundToInt() - 1).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
@@ -202,14 +222,20 @@ fun ChapterNavigator(
     val isTabletUi = isTabletUi()
     val mainAxisPadding = if (isTabletUi) 24.dp else 8.dp
 
-    // Match with toolbar background color set in ReaderActivity
-    val backgroundColor = MaterialTheme.colorScheme
-        .surfaceColorAtElevation(3.dp)
-        .copy(alpha = if (isSystemInDarkTheme()) 0.9f else 0.95f)
-    val buttonColor = IconButtonDefaults.filledIconButtonColors(
-        containerColor = backgroundColor,
-        disabledContainerColor = backgroundColor,
-    )
+    val backgroundColor = readerControlContainerColor()
+    val buttonColor = if (LocalMonochromeEink.current) {
+        IconButtonDefaults.filledIconButtonColors(
+            containerColor = backgroundColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContainerColor = backgroundColor,
+            disabledContentColor = MaterialTheme.colorScheme.outlineVariant,
+        )
+    } else {
+        IconButtonDefaults.filledIconButtonColors(
+            containerColor = backgroundColor,
+            disabledContainerColor = backgroundColor,
+        )
+    }
 
     // SY --> Komiho: 用 Box 包裹；水平模式把预览条排在进度条上方（不遮挡），垂直模式浮在顶部。
     // 拖动期间不跳转 ⇒ currentPage / currentPageText 都不会变，页码会「卡住不更新」，
@@ -250,6 +276,7 @@ fun ChapterNavigator(
                     enabledPrevious = enabledPrevious,
                     // SY -->
                     currentPageText = pageLabel,
+                    onOpenPageJump = { showPageJump = true },
                     // SY <--
                     totalPages = totalPages,
                     interactionSource = interactionSource,
@@ -268,6 +295,7 @@ fun ChapterNavigator(
                 enabledPrevious = enabledPrevious,
                 // SY -->
                 currentPageText = pageLabel,
+                onOpenPageJump = { showPageJump = true },
                 // SY <--
                 totalPages = totalPages,
                 interactionSource = interactionSource,
@@ -317,11 +345,18 @@ private fun PagePreviewStrip(
             if (p in 0 until totalPages) add(p)
         }
     }
+    val shape = RoundedCornerShape(10.dp)
+    val background = if (LocalMonochromeEink.current) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f)
+    }
     Row(
         modifier = modifier
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f))
+            .clip(shape)
+            .background(background)
+            .readerControlOutline(shape)
             .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -401,6 +436,7 @@ fun HorizontalChapterNavigator(
     enabledPrevious: Boolean,
     // SY -->
     currentPageText: String,
+    onOpenPageJump: () -> Unit,
     // SY <--
     totalPages: Int,
     interactionSource: MutableInteractionSource,
@@ -420,7 +456,7 @@ fun HorizontalChapterNavigator(
                 .padding(horizontal = mainAxisPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilledIconButton(
+            ChapterStepButton(
                 enabled = if (isRtl) enabledNext else enabledPrevious,
                 onClick = if (isRtl) onNextChapter else onPreviousChapter,
                 colors = buttonColor,
@@ -440,11 +476,12 @@ fun HorizontalChapterNavigator(
                             .weight(1f)
                             .clip(RoundedCornerShape(24.dp))
                             .background(backgroundColor)
+                            .readerControlOutline(RoundedCornerShape(24.dp))
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         // SY -->
-                        Text(text = currentPageText)
+                        PageJumpButton(currentPageText, onOpenPageJump)
                         // SY <--
 
                         Slider(
@@ -454,6 +491,7 @@ fun HorizontalChapterNavigator(
                                 .padding(horizontal = 8.dp)
                                 .then(sliderModifier),
                             interactionSource = interactionSource,
+                            colors = readerSliderColors(),
                         )
 
                         Text(text = totalPages.toString())
@@ -463,7 +501,7 @@ fun HorizontalChapterNavigator(
                 Spacer(Modifier.weight(1f))
             }
 
-            FilledIconButton(
+            ChapterStepButton(
                 enabled = if (isRtl) enabledPrevious else enabledNext,
                 onClick = if (isRtl) onPreviousChapter else onNextChapter,
                 colors = buttonColor,
@@ -488,6 +526,7 @@ fun VerticalChapterNavigator(
     enabledPrevious: Boolean,
     // SY -->
     currentPageText: String,
+    onOpenPageJump: () -> Unit,
     // SY <--
     totalPages: Int,
     interactionSource: MutableInteractionSource,
@@ -503,7 +542,7 @@ fun VerticalChapterNavigator(
             .padding(vertical = mainAxisPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        FilledIconButton(
+        ChapterStepButton(
             enabled = enabledPrevious,
             onClick = onPreviousChapter,
             colors = buttonColor,
@@ -521,11 +560,12 @@ fun VerticalChapterNavigator(
                     .weight(1f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(backgroundColor)
+                    .readerControlOutline(RoundedCornerShape(24.dp))
                     .padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // SY -->
-                Text(text = currentPageText)
+                PageJumpButton(currentPageText, onOpenPageJump)
                 // SY <--
 
                 VerticalSlider(
@@ -535,6 +575,7 @@ fun VerticalChapterNavigator(
                         .padding(vertical = 8.dp)
                         .then(sliderModifier),
                     interactionSource = interactionSource,
+                    colors = readerSliderColors(),
                 )
 
                 Text(text = totalPages.toString())
@@ -543,7 +584,7 @@ fun VerticalChapterNavigator(
             Spacer(Modifier.weight(1f))
         }
 
-        FilledIconButton(
+        ChapterStepButton(
             enabled = enabledNext,
             onClick = onNextChapter,
             colors = buttonColor,
@@ -554,6 +595,41 @@ fun VerticalChapterNavigator(
                 modifier = Modifier.rotate(90f),
             )
         }
+    }
+}
+
+@Composable
+private fun readerSliderColors(): SliderColors {
+    val scheme = MaterialTheme.colorScheme
+    return if (LocalMonochromeEink.current) {
+        SliderDefaults.colors(
+            thumbColor = scheme.onSurface,
+            activeTrackColor = scheme.onSurface,
+            inactiveTrackColor = scheme.outlineVariant,
+        )
+    } else {
+        SliderDefaults.colors()
+    }
+}
+
+@Composable
+private fun ChapterStepButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    colors: IconButtonColors,
+    content: @Composable () -> Unit,
+) {
+    if (LocalMonochromeEink.current) {
+        val scheme = MaterialTheme.colorScheme
+        OutlinedIconButton(
+            enabled = enabled,
+            onClick = onClick,
+            colors = colors,
+            border = BorderStroke(1.dp, if (enabled) scheme.outline else scheme.outlineVariant),
+            content = content,
+        )
+    } else {
+        FilledIconButton(enabled = enabled, onClick = onClick, colors = colors, content = content)
     }
 }
 

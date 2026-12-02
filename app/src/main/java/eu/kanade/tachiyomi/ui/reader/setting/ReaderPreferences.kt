@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
+import eu.kanade.tachiyomi.util.eink.EinkGray
 import eu.kanade.tachiyomi.util.waifu2x.AiUpscaleModel
 import eu.kanade.tachiyomi.util.waifu2x.UpscaleModelRegistry
 import tachiyomi.core.common.preference.Preference
@@ -560,9 +561,14 @@ class ReaderPreferences(
         // 用户得退出重进或一直划动才看到变化（与上面几个 AI 档位是同一个道理）。
         val einkPrefs = Injekt.get<UiPreferences>()
         append('|').append(if (einkPrefs.freezeAnimatedPages) 1 else 0)
-        append('|').append(if (einkPrefs.isEinkGrayscaleActive) 1 else 0)
+        val einkGrayscaleActive = einkPrefs.isEinkGrayscaleActive
+        append('|').append(if (einkGrayscaleActive) 1 else 0)
         append('|').append(einkPrefs.einkGrayLevelsOrDefault())
         append('|').append(if (!einkPrefs.isMonochromeEink && einkPrefs.einkKeepColorPages.get()) 1 else 0)
+        if (einkGrayscaleActive) {
+            val curve = einkPrefs.einkGrayCurve.get()
+            if (curve != EinkGray.Curve.SOFT) append('|').append(curve.name)
+        }
         // Komiho: 12 以下的伽马走解码期 LUT，会改变像素 → 必须进指纹；
         // 12+ 由显示层 shader 做，像素不变，不进指纹（否则改伽马会白扔已解码的页）。
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {

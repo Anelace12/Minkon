@@ -1,0 +1,6 @@
+<resources>
+    <string name="reader_chapter_current">目前卷冊</string>
+    <string name="reader_chapter_page_count">第 %1$d 頁，共 %2$d 頁</string>
+    <string name="reader_chapter_page_only">第 %1$d 頁</string>
+    <string name="reader_chapter_finished">已讀完</string>
+</resources>

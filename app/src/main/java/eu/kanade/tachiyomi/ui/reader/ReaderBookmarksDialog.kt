@@ -19,11 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -33,18 +28,13 @@ import eu.kanade.tachiyomi.R
 // SY --> Komiho: 阅读器内「按页书签」列表对话框：在当前页加书签、跳转到某页、删除书签。
 @Composable
 fun ReaderBookmarksDialog(
-    viewModel: ReaderViewModel,
+    target: ReaderViewModel.BookmarkPage?,
+    bookmarks: List<tachiyomi.domain.chapter.model.BookmarkItem>,
+    onAdd: (ReaderViewModel.BookmarkPage) -> Unit,
+    onRemove: (Long) -> Unit,
     onJump: (Int) -> Unit,
     onDismissRequest: () -> Unit,
 ) {
-    var reloadKey by remember { mutableStateOf(0) }
-    val bookmarks by produceState(initialValue = emptyList<BookmarkEntry>(), key1 = reloadKey) {
-        value = runCatching { viewModel.getBookmarksForCurrentChapter() }
-            .getOrDefault(emptyList())
-            .map { BookmarkEntry(it.id, it.page) }
-    }
-    val currentPage = viewModel.state.value.currentPage
-
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {},
@@ -52,14 +42,12 @@ fun ReaderBookmarksDialog(
         text = {
             Column {
                 TextButton(
-                    onClick = {
-                        viewModel.addBookmarkAtCurrentPage()
-                        reloadKey++
-                    },
+                    enabled = target != null,
+                    onClick = { target?.let(onAdd) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
-                    Text(stringResource(R.string.reader_bookmark_add_current, currentPage))
+                    Text(stringResource(R.string.reader_bookmark_add_current, (target?.index ?: 0) + 1))
                 }
                 LazyColumn {
                     items(bookmarks, key = { it.id }) { bm ->
@@ -85,10 +73,7 @@ fun ReaderBookmarksDialog(
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = {
-                                    viewModel.removeBookmark(bm.id)
-                                    reloadKey++
-                                },
+                                onClick = { onRemove(bm.id) },
                             ) {
                                 Icon(
                                     Icons.Filled.Delete,
@@ -105,5 +90,3 @@ fun ReaderBookmarksDialog(
 }
 
 // SY <--
-
-private data class BookmarkEntry(val id: Long, val page: Int)

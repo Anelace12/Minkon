@@ -13,6 +13,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.util.eink.EinkGray
 import eu.kanade.tachiyomi.util.system.IReaderPageRipple
 import eu.kanade.tachiyomi.util.system.RippleSpeed
 import tachiyomi.core.common.preference.Preference
@@ -51,6 +52,14 @@ internal fun ReaderEinkSettings(inReader: Boolean = false, showRipple: Boolean =
             )
         }
         EinkGrayLevelsPreference(preferences, colorEink, inReader)
+        val quantization by if (colorEink) {
+            preferences.einkRenderGrayscale.collectAsState()
+        } else {
+            preferences.einkMonochromeQuantization.collectAsState()
+        }
+        if (quantization) {
+            EinkGrayCurvePreference(preferences, inReader)
+        }
     }
 }
 
@@ -107,6 +116,24 @@ private fun EinkGrayLevelsPreference(preferences: UiPreferences, colorEink: Bool
                 preferences.einkMonochromeQuantization.set(level != UNQUANTIZED)
             }
         },
+    )
+}
+
+@Composable
+private fun EinkGrayCurvePreference(preferences: UiPreferences, inReader: Boolean) {
+    val curve by preferences.einkGrayCurve.collectAsState()
+    EinkChoice(
+        title = stringResource(R.string.reader_eink_gray_curve),
+        value = curve,
+        entries = mapOf(
+            EinkGray.Curve.SOFT to stringResource(R.string.reader_eink_curve_soft),
+            EinkGray.Curve.CONTRAST to stringResource(R.string.reader_eink_curve_contrast),
+            EinkGray.Curve.SHADOW_LIFT to stringResource(R.string.reader_eink_curve_shadow_lift),
+            EinkGray.Curve.PRINT to stringResource(R.string.reader_eink_curve_print),
+            EinkGray.Curve.NONE to stringResource(R.string.reader_eink_curve_none),
+        ),
+        inReader = inReader,
+        onValueChange = preferences.einkGrayCurve::set,
     )
 }
 

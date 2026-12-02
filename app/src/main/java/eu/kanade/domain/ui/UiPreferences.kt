@@ -4,6 +4,7 @@ import android.os.Build
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.domain.ui.model.TabletUiMode
 import eu.kanade.domain.ui.model.ThemeMode
+import eu.kanade.tachiyomi.util.eink.EinkGray
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.isDynamicColorAvailable
 import tachiyomi.core.common.preference.Preference
@@ -88,6 +89,8 @@ class UiPreferences(
     /** 灰阶量化级数：4 / 8 / 16。16 是各家的通用档（KCC 的 Palette16、KoReader 移植文档同）。 */
     val einkGrayLevels: Preference<Int> = preferenceStore.getInt("pref_eink_gray_levels", 16)
 
+    val einkGrayCurve: Preference<EinkGray.Curve> = preferenceStore.getEnum("pref_eink_gray_curve", EinkGray.Curve.SOFT)
+
     // Komiho (2026-10-04): E-Ink 收敛前的**用户原值**备份。
     //
     // E-Ink 模式要把阅读器调成墨水屏友好的样子（白底 + 无翻页动画），但用户原来的选择不能丢：
@@ -160,6 +163,12 @@ class UiPreferences(
 
     /** E-Ink 模式下允许的灰阶级数（收敛到合法档位，避免脏值写进量化表）。 */
     fun einkGrayLevelsOrDefault(): Int = einkGrayLevels.get().takeIf { it in EINK_GRAY_LEVELS } ?: 16
+
+    fun einkGrayConfig(): EinkGray.Config = EinkGray.Config(
+        levels = einkGrayLevelsOrDefault(),
+        keepColorPages = !isMonochromeEink && einkKeepColorPages.get(),
+        curve = einkGrayCurve.get(),
+    )
 
     // SY <--
 

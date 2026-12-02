@@ -134,8 +134,9 @@ abstract class ViewerConfig(
             freezeAnimation,
             grayRendering,
             ui.einkGrayLevels.changes(),
-        ) { freeze, keepColorPages, levels ->
-            freeze to keepColorPages?.let { keepColor -> levels to keepColor }
+            ui.einkGrayCurve.changes(),
+        ) { freeze, keepColorPages, levels, curve ->
+            freeze to keepColorPages?.let { keepColor -> Triple(levels, keepColor, curve) }
         }.distinctUntilChanged().drop(1).onEach { imagePropertyChangedListener?.invoke() }.launchIn(scope)
 
         readerPreferences.readWithLongTap

@@ -116,6 +116,7 @@ private fun KomgaCollectionScreen(collectionId: String, collectionName: String, 
         modifier = modifier,
         topBar = {
             TopAppBar(
+                navigationIcon = { SecondaryBackButton() },
                 title = { Text(collection?.name ?: collectionName) },
                 actions = {
                     if (collection != null) {

@@ -118,12 +118,7 @@ object PdfRenderPostProcess {
             val quantized = runCatching {
                 EinkGray.apply(
                     bmp,
-                    EinkGray.Config(
-                        levels = eink.einkGrayLevelsOrDefault(),
-                        keepColorPages = !eink.isMonochromeEink && eink.einkKeepColorPages.get(),
-                        curve = EinkGray.Curve.SOFT,
-                        dither = false,
-                    ),
+                    eink.einkGrayConfig(),
                 )
             }.getOrNull()
             if (quantized != null && quantized !== bmp) {

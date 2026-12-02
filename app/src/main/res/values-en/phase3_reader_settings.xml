@@ -1,0 +1,10 @@
+<resources>
+    <string name="reader_paged_settings_shortcut">Paged settings</string>
+    <string name="reader_webtoon_settings_shortcut">Webtoon settings</string>
+    <string name="reader_eink_gray_curve">Grayscale curve</string>
+    <string name="reader_eink_curve_soft">Soft</string>
+    <string name="reader_eink_curve_contrast">High contrast</string>
+    <string name="reader_eink_curve_shadow_lift">Lift shadows</string>
+    <string name="reader_eink_curve_print">Print</string>
+    <string name="reader_eink_curve_none">No curve</string>
+</resources>

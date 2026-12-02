@@ -123,6 +123,7 @@ private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Mo
         modifier = modifier,
         topBar = {
             TopAppBar(
+                navigationIcon = { SecondaryBackButton() },
                 title = { Text(section.labelText()) },
                 actions = {
                     ShelfModeToggle(mode) { displayOpen = true }

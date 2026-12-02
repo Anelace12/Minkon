@@ -1,0 +1,10 @@
+<resources>
+    <string name="reader_paged_settings_shortcut">分頁設定</string>
+    <string name="reader_webtoon_settings_shortcut">條漫設定</string>
+    <string name="reader_eink_gray_curve">灰階曲線</string>
+    <string name="reader_eink_curve_soft">柔和</string>
+    <string name="reader_eink_curve_contrast">強對比</string>
+    <string name="reader_eink_curve_shadow_lift">提亮暗部</string>
+    <string name="reader_eink_curve_print">印刷</string>
+    <string name="reader_eink_curve_none">不調整曲線</string>
+</resources>

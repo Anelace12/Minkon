@@ -111,6 +111,7 @@ private fun KomgaReadlistScreen(readlistId: String, readlistName: String, modifi
         modifier = modifier,
         topBar = {
             TopAppBar(
+                navigationIcon = { SecondaryBackButton() },
                 title = { Text(readlist?.name ?: readlistName) },
                 actions = {
                     if (books.isNotEmpty()) {

@@ -1,5 +1,7 @@
 package tachiyomi.domain.chapter.repository
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import tachiyomi.domain.chapter.model.BookmarkItem
 
 // SY --> Komiho: 按页书签存储（一本书可多条）。与 chapters.bookmark 章节级标记相互独立。
@@ -8,7 +10,9 @@ interface BookmarkRepository {
     suspend fun getBookmarksBySource(sourceId: Long): List<BookmarkItem>
 
     /** 取某章节下的所有按页书签（按页升序），用于阅读器内列表。 */
-    suspend fun getBookmarksByChapter(chapterId: Long): List<BookmarkItem>
+    suspend fun getBookmarksByChapter(chapterId: Long): List<BookmarkItem> = observeBookmarksByChapter(chapterId).first()
+
+    fun observeBookmarksByChapter(chapterId: Long): Flow<List<BookmarkItem>>
 
     /** 在章节的指定页新增一条书签（已存在则忽略）。 */
     suspend fun addBookmark(chapterId: Long, page: Int)

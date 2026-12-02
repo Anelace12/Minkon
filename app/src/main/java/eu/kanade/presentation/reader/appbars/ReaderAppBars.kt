@@ -1,6 +1,8 @@
 package eu.kanade.presentation.reader.appbars
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,7 +12,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
+import eu.kanade.presentation.reader.readerControlContainerColor
+import eu.kanade.presentation.reader.readerControlOutline
+import eu.kanade.presentation.theme.LocalMonochromeEink
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import tachiyomi.presentation.core.components.material.padding
@@ -89,9 +92,9 @@ fun ReaderAppBars(
     autoScrollFrequency: String,
     onSetAutoScrollFrequency: (String) -> Unit,
     onClickAutoScrollHelp: () -> Unit,
-    onClickRetryAll: () -> Unit,
+    onClickRetryAll: (() -> Unit)?,
     onClickRetryAllHelp: () -> Unit,
-    onClickBoostPage: () -> Unit,
+    onClickBoostPage: (() -> Unit)?,
     onClickBoostPageHelp: () -> Unit,
     currentPageText: String,
     // SY --> Komiho: 进度气泡缩略图数据模型提供器（0-based 页码 → MangaCover 等 Coil 模型；非 Komga 或关闭时由调用方传 null）
@@ -108,17 +111,18 @@ fun ReaderAppBars(
     onClickShiftPage: () -> Unit,
     // SY <--
 ) {
-    val backgroundColor = MaterialTheme.colorScheme
-        .surfaceColorAtElevation(3.dp)
-        .copy(alpha = if (isSystemInDarkTheme()) 0.9f else 0.95f)
+    val backgroundColor = readerControlContainerColor()
+    val monochrome = LocalMonochromeEink.current
+    val barsFadeIn = if (monochrome) EnterTransition.None else fadeIn(readerBarsFadeAnimationSpec)
+    val barsFadeOut = if (monochrome) ExitTransition.None else fadeOut(readerBarsFadeAnimationSpec)
 
     Column(modifier = Modifier.fillMaxHeight()) {
         AnimatedVisibility(
             visible = visible,
-            enter = slideInVertically(readerBarsSlideAnimationSpec) { -it } + fadeIn(readerBarsFadeAnimationSpec),
-            exit = slideOutVertically(readerBarsSlideAnimationSpec) { -it } + fadeOut(readerBarsFadeAnimationSpec),
+            enter = slideInVertically(readerBarsSlideAnimationSpec) { -it } + barsFadeIn,
+            exit = slideOutVertically(readerBarsSlideAnimationSpec) { -it } + barsFadeOut,
         ) {
-            Column {
+            Column(Modifier.readerControlOutline()) {
                 ReaderTopBar(
                     modifier = Modifier
                         .background(backgroundColor)
@@ -160,9 +164,9 @@ fun ReaderAppBars(
                     AnimatedVisibility(
                         visible = visible,
                         enter = slideInHorizontally(readerBarsSlideAnimationSpec) { if (sliderOnLeft) -it else it } +
-                            fadeIn(readerBarsFadeAnimationSpec),
+                            barsFadeIn,
                         exit = slideOutHorizontally(readerBarsSlideAnimationSpec) { if (sliderOnLeft) -it else it } +
-                            fadeOut(readerBarsFadeAnimationSpec),
+                            barsFadeOut,
                     ) {
                         Row {
                             Spacer(modifier = Modifier.width(MaterialTheme.padding.small))
@@ -198,8 +202,8 @@ fun ReaderAppBars(
 
         AnimatedVisibility(
             visible = visible,
-            enter = slideInVertically(readerBarsSlideAnimationSpec) { it } + fadeIn(readerBarsFadeAnimationSpec),
-            exit = slideOutVertically(readerBarsSlideAnimationSpec) { it } + fadeOut(readerBarsFadeAnimationSpec),
+            enter = slideInVertically(readerBarsSlideAnimationSpec) { it } + barsFadeIn,
+            exit = slideOutVertically(readerBarsSlideAnimationSpec) { it } + barsFadeOut,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
                 if (chapterNavigatorType.isHorizontal()) {
@@ -224,6 +228,7 @@ fun ReaderAppBars(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(backgroundColor)
+                        .readerControlOutline()
                         .padding(horizontal = MaterialTheme.padding.small)
                         .windowInsetsPadding(WindowInsets.navigationBars),
                     readingMode = readingMode,

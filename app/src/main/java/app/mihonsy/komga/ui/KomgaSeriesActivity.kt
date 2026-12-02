@@ -213,8 +213,9 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
         modifier = modifier,
         topBar = {
             TopAppBar(
+                navigationIcon = { SecondaryBackButton() },
                 // Komiho: 顶栏标题同样尊重「显示系列标题」开关（关闭时显示原始文件夹名）。
-        title = { Text(series?.let { KomgaTitles.series(it) } ?: stringResource(MR.strings.label_series)) },
+                title = { Text(series?.let { KomgaTitles.series(it) } ?: stringResource(MR.strings.label_series)) },
                 actions = {
                     if (error != null && directory != null) {
                         androidx.compose.material3.TextButton(onClick = ::refresh) {

@@ -35,7 +35,10 @@ import app.mihonsy.komga.data.storage.MinkonFolder
 import eu.kanade.tachiyomi.data.saver.Location
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.reader.chapter.ChapterDirectoryProgress
 import eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem
+import eu.kanade.tachiyomi.ui.reader.chapter.chapterDirectoryPosition
+import eu.kanade.tachiyomi.ui.reader.chapter.chapterProgressPage
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
@@ -95,7 +98,6 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.decoder.ImageDecoder
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
-import tachiyomi.domain.chapter.model.BookmarkItem
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.BookmarkRepository
@@ -714,11 +716,22 @@ class ReaderViewModel @JvmOverloads constructor(
     fun getChapters(): List<ReaderChapterItem> {
         val currentChapter = getCurrentChapter()
 
+        val snapshot = state.value
         return chapterList.map {
+            val chapter = it.chapter.toDomainChapter()!!
+            val progress = snapshot.komgaDirectoryProgress[chapter.url]
+            val total = it.pages?.size ?: progress?.pageCount?.takeIf { count -> count > 0 }
+                ?: ChapterPageCountMemo.get(chapter.url).takeIf { count -> count > 0 } ?: chapter.totalPages
+            val read = progress?.position?.completed ?: chapter.read
             ReaderChapterItem(
-                chapter = it.chapter.toDomainChapter()!!,
+                chapter = chapter.copy(read = read),
                 manga = manga!!,
                 isCurrent = it.chapter.id == currentChapter?.chapter?.id,
+                visiblePage = chapterProgressPage(
+                    snapshot.bookmarkPage?.takeIf { page -> page.chapterId == chapter.id }?.index?.plus(1),
+                    progress?.position?.page, chapter.lastPageRead, read, total,
+                ),
+                pageCount = total,
                 dateFormat = UiPreferences.dateFormat(uiPreferences.dateFormat.get()),
             )
         }
@@ -796,7 +809,6 @@ class ReaderViewModel @JvmOverloads constructor(
 
                 it.copy(
                     viewerChapters = newChapters,
-                    currentPageBookmarked = false,
                 )
             }
         }
@@ -1012,14 +1024,7 @@ class ReaderViewModel @JvmOverloads constructor(
         selectedHasExtra = hasExtraPage
         if (page in renderedPages) commitRendered(page)
 
-        // SY --> Komiho: 翻页后刷新「当前页是否已加书签」图标状态。
-        viewModelScope.launchNonCancellable {
-            selectedChapter.chapter.id?.let { cid ->
-                val marked = bookmarkRepository.isPageBookmarked(cid, page.index)
-                mutableState.update { it.copy(currentPageBookmarked = marked) }
-            }
-        }
-        // SY <--
+        mutableState.update { it.copy(bookmarkPage = selectedChapter.chapter.id?.let { id -> BookmarkPage(id, page.index) }) }
 
         if (selectedChapter != getCurrentChapter()) {
             logcat { "Setting ${selectedChapter.chapter.url} as active" }
@@ -1646,70 +1651,38 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     // SY --> Komiho: 按页书签 —— 一本书（章节）可加多个，顶栏按钮在当前页加/取消。
     /** 在当前页切换书签：已标则取消，未标则新增。 */
+    private val bookmarkWrites = ReaderProgressWrites(viewModelScope)
+    private val pageBookmarks = ReaderPageBookmarks(bookmarkRepository, bookmarkWrites)
+
     fun toggleBookmarkAtCurrentPage() {
-        val chapter = getCurrentChapter()?.chapter ?: return
-        val chapterId = chapter.id ?: return
-        val page = (state.value.currentPage - 1).coerceAtLeast(0)
-        viewModelScope.launchNonCancellable {
-            val marked = bookmarkRepository.isPageBookmarked(chapterId, page)
-            if (marked) {
-                bookmarkRepository.removeBookmarkAtPage(chapterId, page)
-            } else {
-                bookmarkRepository.addBookmark(chapterId, page)
-            }
-            mutableState.update { it.copy(currentPageBookmarked = !marked) }
-        }
+        state.value.bookmarkPage?.let { pageBookmarks.toggle(it.chapterId, it.index) }
     }
 
-    /** 在当前页新增书签（用于列表对话框的「加书签」按钮，已存在则忽略）。 */
-    fun addBookmarkAtCurrentPage() {
-        val chapter = getCurrentChapter()?.chapter ?: return
-        val chapterId = chapter.id ?: return
-        val page = (state.value.currentPage - 1).coerceAtLeast(0)
-        viewModelScope.launchNonCancellable {
-            bookmarkRepository.addBookmark(chapterId, page)
-            mutableState.update { it.copy(currentPageBookmarked = true) }
-        }
+    fun addBookmark(target: BookmarkPage) {
+        if (state.value.bookmarkPage == target) pageBookmarks.add(target.chapterId, target.index)
     }
 
-    /** 删除指定书签（列表对话框）。 */
     fun removeBookmark(id: Long) {
-        viewModelScope.launchNonCancellable {
-            bookmarkRepository.removeBookmark(id)
-            getCurrentChapter()?.chapter?.id?.let { cid ->
-                val marked = bookmarkRepository.isPageBookmarked(
-                    cid,
-                    (state.value.currentPage - 1).coerceAtLeast(0),
-                )
-                mutableState.update { it.copy(currentPageBookmarked = marked) }
-            }
-        }
+        pageBookmarks.remove(id)
     }
+
+    data class BookmarkPage(val chapterId: Long, val index: Int)
+
+    fun observeBookmarks(chapterId: Long) = pageBookmarks.observe(chapterId)
 
     /** 打开本书签列表对话框。 */
     fun openBookmarksDialog() {
         mutableState.update { it.copy(dialog = Dialog.Bookmarks) }
     }
 
-    /** 取当前章节下的所有按页书签，供列表对话框展示。 */
-    suspend fun getBookmarksForCurrentChapter(): List<BookmarkItem> {
-        val chapterId = getCurrentChapter()?.chapter?.id ?: return emptyList()
-        return bookmarkRepository.getBookmarksByChapter(chapterId)
-    }
     // SY <--
 
     // SY -->
     fun toggleBookmark(chapterId: Long, bookmarked: Boolean) {
         val chapter = chapterList.find { it.chapter.id == chapterId }?.chapter ?: return
         chapter.bookmark = bookmarked
-        viewModelScope.launchNonCancellable {
-            updateChapter.await(
-                ChapterUpdate(
-                    id = chapterId,
-                    bookmark = bookmarked,
-                    bookmarkPage = if (bookmarked) chapter.last_page_read.toLong() else 0L,
-                ),
-            )
+        bookmarkWrites.submitChapterBookmark(chapterId, bookmarked, chapter.last_page_read.toLong()) { update ->
+            updateChapter.await(update)
         }
     }
     // SY <--
@@ -1924,40 +1897,47 @@ class ReaderViewModel @JvmOverloads constructor(
         mutableState.update { it.copy(dialog = Dialog.ChapterList) }
     }
 
-    /**
-     * Komiho: 章节列表的服务器→本地反向同步。
-     *
-     * 本机只在读到末页时才写本地 chapter.read，Web 端 / 其它设备读完的章节本地仍是未读，
-     * 章节列表因此与服务器不一致。这里按 series 拉一次 books（BookDto 自带 readProgress），
-     * 把 completed 回写本地 chapter.read；断网 / 无连接则静默放弃，行为与改动前一致。
-     */
+    private var chapterProgressRefresh: Job? = null
+
     private fun refreshChaptersFromKomga() {
         val m = manga ?: return
         if (!m.url.startsWith(KomgaSource.SERIES_URL_PREFIX)) return
-        viewModelScope.launchIO {
-            runCatching {
-                val prefs = KomgaPreferences(Injekt.get<Application>())
-                if (!prefs.hasConnection()) return@runCatching
-                val seriesId = m.url.substringAfterLast('/')
-                val connection = prefs.connections().firstOrNull { m.url.contains("/" + it.readerScope() + "/") } ?: return@runCatching
+        if (chapterProgressRefresh?.isActive == true) return
+        val urlsBeforeFetch = chapterList.map { it.chapter.url }
+        chapterProgressRefresh = viewModelScope.launchIO {
+            try {
+                val context = Injekt.get<Application>()
+                val connection = KomgaPreferences(context).connections()
+                    .firstOrNull { m.url.contains("/" + it.readerScope() + "/") } ?: return@launchIO
                 val client = KomgaApiClient(connection)
-                val books = client.getSeriesBooks(seriesId).content
-                if (books.isEmpty()) return@runCatching
-                val byUrl = books.associate { client.bookUrl(it.id) to it }
-                val updates = chapterList.mapNotNull { readerChapter ->
-                    val book = byUrl[readerChapter.chapter.url] ?: return@mapNotNull null
-                    val saved = ProgressJournal(Injekt.get<Application>()).observed(readerChapter.chapter.url, Position.from(book))
-                    val completed = (saved.pending ?: saved.baseline)?.completed == true
-                    if (readerChapter.chapter.read == completed) {
-                        null
-                    } else {
-                        readerChapter.chapter.read = completed
-                        ChapterUpdate(id = readerChapter.chapter.id!!, read = completed)
+                val journal = ProgressJournal(context)
+                val journalBeforeFetch = urlsBeforeFetch.associateWith { journal.read(it) }
+                val seriesId = m.url.substringAfterLast('/')
+                val directory = buildMap {
+                    var pageIndex = 0
+                    do {
+                        val response = client.getSeriesBooks(seriesId, page = pageIndex, size = 200)
+                        response.content.forEach { book -> put(client.bookUrl(book.id), book) }
+                        pageIndex++
+                    } while (pageIndex < response.totalPages)
+                }
+                val displayedUrls = withUIContext { chapterList.map { it.chapter.url } }
+                val progress = buildMap {
+                    for (url in displayedUrls) {
+                        val book = directory[url] ?: continue
+                        val position = chapterDirectoryPosition(Position.from(book), journalBeforeFetch[url], journal.read(url))
+                        put(url, ChapterDirectoryProgress(position, book.media.pagesCount))
                     }
                 }
-                if (updates.isNotEmpty()) {
-                    updateChapter.awaitAll(updates)
+                if (progress.isNotEmpty()) {
+                    mutableState.update {
+                        it.copy(komgaDirectoryProgress = progress, chapterListRevision = it.chapterListRevision + 1)
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat { "Komga chapter progress unavailable: ${e.javaClass.simpleName}" }
             }
         }
     }
@@ -2344,6 +2324,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     val index = expanded.indexOfFirst { it.chapter.id == curr.currChapter.chapter.id }
                     if (index < 0) return@withUIContext
                     expandedChapters = expanded
+                    mutableState.update { it.copy(chapterListRevision = it.chapterListRevision + 1) }
                     val updated = ViewerChapters(curr.currChapter, expanded.getOrNull(index - 1), expanded.getOrNull(index + 1))
                     if (updated != curr) {
                         updated.ref()
@@ -2393,7 +2374,9 @@ class ReaderViewModel @JvmOverloads constructor(
         val manga: Manga? = null,
         val scopeRevision: Int = 0,
         val viewerChapters: ViewerChapters? = null,
-        val currentPageBookmarked: Boolean = false,
+        val bookmarkPage: BookmarkPage? = null,
+        val chapterListRevision: Int = 0,
+        val komgaDirectoryProgress: Map<String, ChapterDirectoryProgress> = emptyMap(),
         val isLoadingAdjacentChapter: Boolean = false,
         val currentPage: Int = -1,
 

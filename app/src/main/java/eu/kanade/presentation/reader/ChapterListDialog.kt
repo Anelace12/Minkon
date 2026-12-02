@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import eu.kanade.tachiyomi.R
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -90,6 +92,14 @@ fun ChapterListDialog(
                     downloaded -> Download.State.DOWNLOADED
                     else -> Download.State.NOT_DOWNLOADED
                 }
+                val pageLabel = chapterItem.visiblePage?.let { page ->
+                    if (chapterItem.pageCount > 0) stringResource(R.string.reader_chapter_page_count, page, chapterItem.pageCount)
+                    else stringResource(R.string.reader_chapter_page_only, page)
+                }
+                val progressLabel = listOfNotNull(
+                    if (chapterItem.isCurrent) stringResource(R.string.reader_chapter_current) else null,
+                    pageLabel ?: if (chapterItem.chapter.read) stringResource(R.string.reader_chapter_finished) else null,
+                ).joinToString(" · ").ifEmpty { null }
                 MangaChapterListItem(
                     title = rememberReaderTitles(chapterItem.manga, chapterItem.chapter.name, chapterItem.chapter.url, chapterItem.chapter.memo, metadata).book.orEmpty(),
                     date = chapterItem.chapter.dateUpload
@@ -100,12 +110,12 @@ fun ChapterListDialog(
                                 ZoneId.systemDefault(),
                             ).toRelativeString(context, dateRelativeTime, chapterItem.dateFormat)
                         },
-                    readProgress = null,
+                    readProgress = progressLabel,
                     scanlator = chapterItem.chapter.scanlator,
                     sourceName = null,
                     read = chapterItem.chapter.read,
                     bookmark = chapterItem.chapter.bookmark,
-                    selected = false,
+                    selected = chapterItem.isCurrent,
                     downloadIndicatorEnabled = isKomga,
                     downloadStateProvider = { downloadState },
                     downloadProgressProvider = { progress },

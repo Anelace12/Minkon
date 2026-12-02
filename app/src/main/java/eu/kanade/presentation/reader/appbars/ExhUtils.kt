@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -53,9 +56,9 @@ fun ExhUtils(
     autoScrollFrequency: String,
     onSetAutoScrollFrequency: (String) -> Unit,
     onClickAutoScrollHelp: () -> Unit,
-    onClickRetryAll: () -> Unit,
+    onClickRetryAll: (() -> Unit)?,
     onClickRetryAllHelp: () -> Unit,
-    onClickBoostPage: () -> Unit,
+    onClickBoostPage: (() -> Unit)?,
     onClickBoostPageHelp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -146,12 +149,14 @@ fun ExhUtils(
                                 )
                             }
                         }
+                        val autoScrollHelp = stringResource(SYMR.strings.eh_autoscroll_help)
                         TextButton(
                             onClick = onClickAutoScrollHelp,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
                                 text = "?",
+                                modifier = Modifier.clearAndSetSemantics { contentDescription = autoScrollHelp },
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
@@ -159,63 +164,27 @@ fun ExhUtils(
                         }
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth(0.9f),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (onClickRetryAll != null || onClickBoostPage != null) {
                     Row(
-                        Modifier.fillMaxWidth(0.5f).padding(5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier.fillMaxWidth(0.9f),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(
-                            onClick = onClickRetryAll,
-                            modifier = Modifier.weight(3f),
-                        ) {
-                            Text(
-                                text = stringResource(SYMR.strings.eh_retry_all),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.sp,
-                                fontFamily = FontFamily.SansSerif,
+                        if (onClickRetryAll != null) {
+                            ReaderPageTool(
+                                label = stringResource(SYMR.strings.eh_retry_all),
+                                helpLabel = stringResource(SYMR.strings.eh_retry_all_help),
+                                onClick = onClickRetryAll,
+                                onHelp = onClickRetryAllHelp,
+                                modifier = Modifier.weight(1f),
                             )
                         }
-                        TextButton(
-                            onClick = onClickRetryAllHelp,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = "?",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(0.9f).padding(5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = onClickBoostPage,
-                            modifier = Modifier.weight(3f),
-                        ) {
-                            Text(
-                                text = stringResource(SYMR.strings.eh_boost_page),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.sp,
-                                fontFamily = FontFamily.SansSerif,
-                            )
-                        }
-                        TextButton(
-                            onClick = onClickBoostPageHelp,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = "?",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
+                        if (onClickBoostPage != null) {
+                            ReaderPageTool(
+                                label = stringResource(SYMR.strings.eh_boost_page),
+                                helpLabel = stringResource(SYMR.strings.eh_boost_page_help),
+                                onClick = onClickBoostPage,
+                                onHelp = onClickBoostPageHelp,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -233,7 +202,39 @@ fun ExhUtils(
                 } else {
                     Icons.Outlined.KeyboardArrowDown
                 },
-                contentDescription = null,
+                contentDescription = stringResource(if (isVisible) MR.strings.action_collapse else MR.strings.action_expand),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReaderPageTool(
+    label: String,
+    helpLabel: String,
+    onClick: () -> Unit,
+    onHelp: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier.padding(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onClick, modifier = Modifier.weight(3f)) {
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.SansSerif,
+            )
+        }
+        TextButton(onClick = onHelp, modifier = Modifier.weight(1f)) {
+            Text(
+                "?",
+                modifier = Modifier.clearAndSetSemantics { contentDescription = helpLabel },
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
             )
         }
     }

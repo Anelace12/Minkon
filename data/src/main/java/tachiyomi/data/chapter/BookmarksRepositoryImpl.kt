@@ -2,6 +2,9 @@ package tachiyomi.data.chapter
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import tachiyomi.data.subscribeToList
 import tachiyomi.data.Database
 import tachiyomi.domain.chapter.model.BookmarkItem
 import tachiyomi.domain.chapter.repository.BookmarkRepository
@@ -32,7 +35,7 @@ class BookmarksRepositoryImpl(
             .awaitAsList()
     }
 
-    override suspend fun getBookmarksByChapter(chapterId: Long): List<BookmarkItem> {
+    override fun observeBookmarksByChapter(chapterId: Long): Flow<List<BookmarkItem>> {
         return database.bookmarksQueries
             .getByChapter(chapterId) { id, ch, page, createdAt ->
                 // 阅读器内列表只需 id/chapterId/page，其余填空。
@@ -50,7 +53,7 @@ class BookmarksRepositoryImpl(
                     thumbnailUrl = null,
                 )
             }
-            .awaitAsList()
+            .subscribeToList(Dispatchers.IO)
     }
 
     override suspend fun addBookmark(chapterId: Long, page: Int) {

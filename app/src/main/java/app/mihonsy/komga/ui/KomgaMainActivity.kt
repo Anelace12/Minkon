@@ -122,6 +122,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.BookmarkAdd
@@ -4543,7 +4544,7 @@ private fun SettingsCategoryDialog(
                             title = { Text(title) },
                             navigationIcon = {
                                 IconButton(onClick = onDismiss) {
-                                    Icon(Icons.Filled.ArrowBack, contentDescription = null)
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(MR.strings.action_back))
                                 }
                             },
                         )
@@ -12102,7 +12103,7 @@ private fun Cloud115BrowsePaneMini(
                 onClick = { if (trail.size > 1) trail = trail.dropLast(1) },
                 enabled = trail.size > 1,
             ) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = null)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(MR.strings.action_back))
             }
             Text(
                 text = currentLabel,

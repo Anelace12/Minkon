@@ -395,14 +395,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                 }
                 val quantized = EinkGray.apply(
                     bitmap,
-                    EinkGray.Config(
-                        levels = einkPrefs.einkGrayLevelsOrDefault(),
-                        keepColorPages = !einkPrefs.isMonochromeEink && einkPrefs.einkKeepColorPages.get(),
-                        // 曲线预设与抖动开关暂固定：抖动按 KCC / KoReader 的建议交给
-                        // 设备固件，应用层默认不做；曲线用最柔和的档。
-                        curve = EinkGray.Curve.SOFT,
-                        dither = false,
-                    ),
+                    einkPrefs.einkGrayConfig(),
                 )
                 if (quantized != null) {
                     if (quantized !== bitmap) bitmap.recycle()

@@ -1,24 +1,27 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import eu.kanade.presentation.reader.ScopeSelector
+import androidx.compose.ui.Modifier
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.reader.ScopeSelector
+import eu.kanade.presentation.reader.rememberReaderTitles
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
-import eu.kanade.presentation.reader.rememberReaderTitles
-import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
@@ -31,13 +34,14 @@ import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.text.NumberFormat
+import androidx.compose.ui.res.stringResource as androidStringResource
 
 @Composable
 internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel) {
     val manga by screenModel.mangaFlow.collectAsState()
     val chapter by screenModel.chapterFlow.collectAsState()
     val revision by screenModel.scopeRevision.collectAsState()
-    var scope by rememberSaveable { androidx.compose.runtime.mutableStateOf(ReaderSettingScope.BOOK) }
+    var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
@@ -67,16 +71,35 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
         }
     }
 
-    if (scope == ReaderSettingScope.GLOBAL) {
-        val viewer by screenModel.viewerFlow.collectAsState()
-        HeadingItem(SYMR.strings.reader_scope_global_settings)
-        if (viewer is WebtoonViewer) {
-            WebtoonViewerSettings(screenModel)
-            WebtoonWithGapsViewerSettings(screenModel)
-        } else {
-            PagerViewerSettings(screenModel)
+    val viewer by screenModel.viewerFlow.collectAsState()
+    var shortcut by rememberSaveable { mutableStateOf<ViewerSettingsShortcut?>(null) }
+    val selectedSettings = shortcut ?: if (scope == ReaderSettingScope.GLOBAL) {
+        if (viewer is WebtoonViewer) ViewerSettingsShortcut.WEBTOON else ViewerSettingsShortcut.PAGER
+    } else {
+        null
+    }
+    SettingsChipRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
+        ViewerSettingsShortcut.entries.forEach { option ->
+            FilterChip(
+                selected = option == selectedSettings,
+                onClick = { shortcut = option.takeUnless { it == shortcut } },
+                label = { Text(androidStringResource(option.label)) },
+            )
         }
     }
+    when (selectedSettings) {
+        ViewerSettingsShortcut.PAGER -> PagerViewerSettings(screenModel)
+        ViewerSettingsShortcut.WEBTOON -> {
+            WebtoonViewerSettings(screenModel)
+            WebtoonWithGapsViewerSettings(screenModel)
+        }
+        null -> Unit
+    }
+}
+
+private enum class ViewerSettingsShortcut(val label: Int) {
+    PAGER(R.string.reader_paged_settings_shortcut),
+    WEBTOON(R.string.reader_webtoon_settings_shortcut),
 }
 
 /**

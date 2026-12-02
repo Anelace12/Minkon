@@ -107,6 +107,7 @@ import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibra
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -523,6 +524,13 @@ class ReaderActivity : BaseActivity() {
         val useMetadata by readerPreferences.readerTitleUseMetadata.collectAsState()
         val liveUpdatesOnEink by readerPreferences.readerHudLiveUpdatesOnEink.collectAsState()
         val manga = state.manga
+        val bookmarkTarget = state.bookmarkPage
+        val bookmarks = androidx.compose.runtime.key(bookmarkTarget?.chapterId) {
+            val chapterId = bookmarkTarget?.chapterId
+            if (chapterId == null) emptyList() else remember(chapterId) {
+                viewModel.observeBookmarks(chapterId)
+            }.collectAsState(initial = emptyList()).value
+        }
         val chapter = state.currentChapter?.chapter
         val names = eu.kanade.presentation.reader.rememberReaderTitles(manga, chapter?.name, chapter?.url, chapter?.memo, useMetadata)
         Box(modifier = Modifier.fillMaxSize()) {
@@ -551,7 +559,13 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(state = state, names = names, einkMode = einkMode, onEditHud = { hudEditorOpen = true })
+            AppBars(
+                state = state,
+                names = names,
+                einkMode = einkMode,
+                bookmarked = bookmarks.any { it.page == bookmarkTarget?.index },
+                onEditHud = { hudEditorOpen = true },
+            )
         }
 
         if (hudEditorOpen) {
@@ -758,7 +772,7 @@ class ReaderActivity : BaseActivity() {
             // SY <--
 
             is ReaderViewModel.Dialog.ChapterList -> {
-                var chapters by remember {
+                var chapters by remember(state.chapterListRevision, state.currentChapter?.chapter?.id, state.bookmarkPage) {
                     mutableStateOf(viewModel.getChapters())
                 }
                 ChapterListDialog(
@@ -829,8 +843,13 @@ class ReaderActivity : BaseActivity() {
             // SY --> Komiho: 阅读器内按页书签列表
             is ReaderViewModel.Dialog.Bookmarks -> {
                 ReaderBookmarksDialog(
-                    viewModel = viewModel,
-                    onJump = { moveToPageIndex(it) },
+                    target = bookmarkTarget,
+                    bookmarks = bookmarks,
+                    onAdd = viewModel::addBookmark,
+                    onRemove = viewModel::removeBookmark,
+                    onJump = { index ->
+                        if (bookmarkTarget?.chapterId == viewModel.state.value.bookmarkPage?.chapterId) moveToPageIndex(index)
+                    },
                     onDismissRequest = onDismissRequest,
                 )
             }
@@ -1052,6 +1071,7 @@ class ReaderActivity : BaseActivity() {
         state: ReaderViewModel.State,
         names: KomgaNameCache.ReaderTitles,
         einkMode: Boolean,
+        bookmarked: Boolean,
         onEditHud: () -> Unit,
     ) {
         if (!ifSourcesLoaded()) {
@@ -1131,6 +1151,31 @@ class ReaderActivity : BaseActivity() {
         val thumbnailCount = if (thumbnailModelForPage != null) (if (isLandscape) 4 else 3) else 0
         // SY <--
 
+        val toolsExpanded = state.menuVisible && state.ehUtilsVisible
+        val canRetryPages = if (
+            toolsExpanded && !pages.isNullOrEmpty() && pageLoader?.isRecycled == false &&
+            (pageLoader is HttpPageLoader || pageLoader is KomgaPageLoader)
+        ) {
+            val retryable by remember(pages) {
+                combine(pages.map { it.statusFlow }) { statuses -> statuses.any { it is Page.State.Error } }
+                    .distinctUntilChanged()
+            }.collectAsState(pages.any { it.status is Page.State.Error })
+            retryable
+        } else {
+            false
+        }
+        val boostPage = if (toolsExpanded && pageLoader is HttpPageLoader && !pageLoader.isRecycled) {
+            exhCurrentPage()
+        } else {
+            null
+        }
+        val canBoostPage = if (boostPage != null) {
+            val status by boostPage.statusFlow.collectAsState()
+            status == Page.State.Queue
+        } else {
+            false
+        }
+
         ReaderAppBars(
             visible = state.menuVisible,
 
@@ -1138,7 +1183,7 @@ class ReaderActivity : BaseActivity() {
             chapterTitle = names.book,
             navigateUp = onBackPressedDispatcher::onBackPressed,
             onClickTopAppBar = ::openMangaScreen,
-            bookmarked = state.currentPageBookmarked,
+            bookmarked = bookmarked,
             onToggleBookmarked = viewModel::toggleBookmarkAtCurrentPage,
             // SY --> Komiho: 长按书签按钮打开列表
             onOpenBookmarks = viewModel::openBookmarksDialog,
@@ -1201,9 +1246,9 @@ class ReaderActivity : BaseActivity() {
             autoScrollFrequency = state.ehAutoscrollFreq,
             onSetAutoScrollFrequency = viewModel::setAutoScrollFrequency,
             onClickAutoScrollHelp = viewModel::openAutoScrollHelpDialog,
-            onClickRetryAll = ::exhRetryAll,
+            onClickRetryAll = ::exhRetryAll.takeIf { canRetryPages },
             onClickRetryAllHelp = viewModel::openRetryAllHelp,
-            onClickBoostPage = ::exhBoostPage,
+            onClickBoostPage = ::exhBoostPage.takeIf { canBoostPage },
             onClickBoostPageHelp = viewModel::openBoostPageHelp,
             currentPageText = state.currentPageText,
             // SY --> Komiho: 缩略图条数量（0–5，0 = 关闭）
@@ -1259,68 +1304,41 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun exhRetryAll() {
-        var retried = 0
-
-        viewModel.state.value.viewerChapters
-            ?.currChapter
-            ?.pages
-            ?.forEachIndexed { _, page ->
-                var shouldQueuePage = false
-                if (page.status is Page.State.Error) {
-                    shouldQueuePage = true
-                } /*else if (page.status == Page.LOAD_PAGE ||
-                                    page.status == Page.DOWNLOAD_IMAGE) {
-                                // Do nothing
-                            }*/
-
-                if (shouldQueuePage) {
-                    page.status = Page.State.Queue
-                } else {
-                    return@forEachIndexed
-                }
-
-                val loader = page.chapter.pageLoader
-                if (page.index == exhCurrentpage()?.index && loader is HttpPageLoader) {
-                    loader.boostPage(page)
-                } else {
-                    loader?.retryPage(page)
-                }
-
-                retried++
+        val chapter = viewModel.state.value.currentChapter ?: return
+        val loader = chapter.pageLoader ?: return
+        if (loader.isRecycled || (loader !is HttpPageLoader && loader !is KomgaPageLoader)) return
+        val currentIndex = exhCurrentPage()?.index
+        val failedPages = chapter.pages.orEmpty().filter { it.status is Page.State.Error }
+        failedPages.forEach { page ->
+            if (loader is HttpPageLoader && page.index == currentIndex) {
+                page.status = Page.State.Queue
+                loader.boostPage(page)
+            } else {
+                loader.retryPage(page)
             }
+        }
 
+        val retried = failedPages.size
         toast(pluralStringResource(SYMR.plurals.eh_retry_toast, retried, retried))
     }
 
     private fun exhBoostPage() {
-        viewModel.state.value.viewer ?: return
-        val curPage = exhCurrentpage() ?: run {
-            toast(SYMR.strings.eh_boost_page_invalid)
-            return
-        }
-
-        if (curPage.status is Page.State.Error) {
-            toast(SYMR.strings.eh_boost_page_errored)
-        } else if (curPage.status == Page.State.LoadPage || curPage.status == Page.State.DownloadImage) {
-            toast(SYMR.strings.eh_boost_page_downloading)
-        } else if (curPage.status == Page.State.Ready) {
-            toast(SYMR.strings.eh_boost_page_downloaded)
-        } else {
-            val loader = (viewModel.state.value.viewerChapters?.currChapter?.pageLoader as? HttpPageLoader)
-            if (loader != null) {
-                loader.boostPage(curPage)
-                toast(SYMR.strings.eh_boost_boosted)
-            } else {
-                toast(SYMR.strings.eh_boost_invalid_loader)
-            }
-        }
+        val page = exhCurrentPage() ?: return
+        val loader = page.chapter.pageLoader as? HttpPageLoader ?: return
+        if (loader.isRecycled || page.status != Page.State.Queue) return
+        loader.boostPage(page)
+        toast(SYMR.strings.eh_boost_boosted)
     }
 
-    private fun exhCurrentpage(): ReaderPage? {
-        val viewer = viewModel.state.value.viewer
-        val currentPage =
-            (((viewer as? PagerViewer)?.currentPage ?: (viewer as? WebtoonViewer)?.currentPage) as? ReaderPage)?.index
-        return currentPage?.let { viewModel.state.value.viewerChapters?.currChapter?.pages?.getOrNull(it) }
+    private fun exhCurrentPage(): ReaderPage? {
+        val state = viewModel.state.value
+        val page = when (val viewer = state.viewer) {
+            is PagerViewer -> viewer.currentPage as? ReaderPage
+            is WebtoonViewer -> viewer.currentPage as? ReaderPage
+            else -> null
+        } ?: return null
+        val chapter = state.currentChapter?.takeIf { it === page.chapter } ?: return null
+        return chapter.pages?.getOrNull(page.index)
     }
 
     fun reloadChapters(doublePages: Boolean, force: Boolean = false) {
