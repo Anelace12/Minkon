@@ -73,10 +73,14 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     }
 
     val viewer by screenModel.viewerFlow.collectAsState()
-    val isWebtoon = viewer is WebtoonViewer
+    val automaticSettings = when (viewer) {
+        null -> null
+        is WebtoonViewer -> ViewerSettingsShortcut.WEBTOON
+        else -> ViewerSettingsShortcut.PAGER
+    }
     rememberSaveableStateHolder().SaveableStateProvider(scope) {
         var shortcutChoice by rememberSaveable(scope) { mutableStateOf(ViewerSettingsShortcutChoice.AUTO) }
-        val selectedSettings = shortcutChoice.resolve(scope, isWebtoon)
+        val selectedSettings = shortcutChoice.resolve(scope, automaticSettings)
         SettingsChipRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
             ViewerSettingsShortcut.entries.forEach { option ->
                 FilterChip(
@@ -109,11 +113,10 @@ internal enum class ViewerSettingsShortcutChoice(private val shortcut: ViewerSet
     WEBTOON(ViewerSettingsShortcut.WEBTOON),
     ;
 
-    fun resolve(scope: ReaderSettingScope, isWebtoon: Boolean): ViewerSettingsShortcut? = when {
+    fun resolve(scope: ReaderSettingScope, automaticSettings: ViewerSettingsShortcut?): ViewerSettingsShortcut? = when {
         this != AUTO -> shortcut
-        scope != ReaderSettingScope.GLOBAL -> null
-        isWebtoon -> ViewerSettingsShortcut.WEBTOON
-        else -> ViewerSettingsShortcut.PAGER
+        scope == ReaderSettingScope.GLOBAL -> automaticSettings
+        else -> null
     }
 }
 

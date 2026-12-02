@@ -28,7 +28,7 @@ class ReaderSettingsScreenModel(
     val viewerFlow = readerState
         .map { it.viewer }
         .distinctUntilChanged()
-        .stateIn(ioCoroutineScope, SharingStarted.Lazily, null)
+        .stateIn(ioCoroutineScope, SharingStarted.Lazily, readerState.value.viewer)
 
     val mangaFlow = readerState
         .map { it.manga }

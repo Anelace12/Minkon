@@ -12,6 +12,7 @@
         <changelogtext>黑白墨水螢幕閱讀控制項改用不透明底色與描邊，窄螢幕頂欄精簡以保留書名。</changelogtext>
         <changelogtext>支援點擊進度列頁碼直跳、五種灰階曲線預設，以及單冊介面直達分頁與條漫設定。</changelogtext>
         <changelogtext>章節目錄顯示目前卷冊與閱讀進度，頁書籤彈窗與頂欄同步，Komga 次級頁面補充頂欄返回。</changelogtext>
+        <changelogtext>旋轉螢幕後，閱讀設定會保持開啟，並保留單冊與全域各自展開或收合的選項。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>灰階級數只套用於閱讀頁面，書架封面繼續使用各自的顯示和快取。</changelogtext>
