@@ -9,6 +9,9 @@
         <changelogtext>閱讀時依頁數與時間合併 Komga 進度更新，離開閱讀器時補傳。</changelogtext>
         <changelogtext>墨水螢幕可從閱讀工具列手動全刷；頁首與頁尾預設隨翻頁更新，可切回即時更新。</changelogtext>
         <changelogtext>改善大圖縮放、Komga 預取與快取頁面重新載入。</changelogtext>
+        <changelogtext>黑白墨水螢幕閱讀控制項改用不透明底色與描邊，窄螢幕頂欄精簡以保留書名。</changelogtext>
+        <changelogtext>支援點擊進度列頁碼直跳、五種灰階曲線預設，以及單冊介面直達分頁與條漫設定。</changelogtext>
+        <changelogtext>章節目錄顯示目前卷冊與閱讀進度，頁書籤彈窗與頂欄同步，Komga 次級頁面補充頂欄返回。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>灰階級數只套用於閱讀頁面，書架封面繼續使用各自的顯示和快取。</changelogtext>

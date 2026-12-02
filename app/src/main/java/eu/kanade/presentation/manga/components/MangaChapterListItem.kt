@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.theme.LocalMonochromeEink
 import eu.kanade.tachiyomi.data.download.model.Download
 import me.saket.swipe.SwipeableActionsBox
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -164,7 +165,9 @@ fun MangaChapterListItem(
                                 text = readProgress,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                color = LocalContentColor.current.copy(alpha = DISABLED_ALPHA),
+                                color = LocalContentColor.current.copy(
+                                    alpha = chapterReadProgressAlpha(LocalMonochromeEink.current, read),
+                                ),
                             )
                             if (scanlator != null/* SY --> */ || sourceName != null/* SY <-- */) DotSeparatorText()
                         }
@@ -254,5 +257,12 @@ private fun swipeAction(
         isUndo = isUndo,
     )
 }
+
+internal fun chapterReadProgressAlpha(monochromeEink: Boolean, read: Boolean): Float =
+    if (monochromeEink) {
+        if (read) SECONDARY_ALPHA else 0.85f
+    } else {
+        DISABLED_ALPHA
+    }
 
 private val swipeActionThreshold = 56.dp

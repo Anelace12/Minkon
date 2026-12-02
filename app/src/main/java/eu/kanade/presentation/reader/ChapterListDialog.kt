@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.DownloadManagerHandle
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
@@ -49,8 +50,16 @@ fun ChapterListDialog(
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val context = LocalContext.current
     val state = rememberLazyListState(chapters.indexOfFirst { it.isCurrent }.coerceAtLeast(0))
-    val downloadManager: DownloadManager = remember { Injekt.get() }
-    val downloadQueueState by downloadManager.queueState.collectAsState()
+    val needsUpstream = remember(chapters) { needsUpstreamDownloadManager(chapters) }
+    val downloadManager: DownloadManager? = remember(needsUpstream) {
+        if (needsUpstream) Injekt.get<DownloadManagerHandle>().value else null
+    }
+    val downloadQueueState = if (downloadManager != null) {
+        downloadManager.queueState.collectAsState().value
+    } else {
+        emptyList()
+    }
+    val komgaSource = remember(context) { KomgaSource(context) }
 
     AdaptiveSheet(
         onDismissRequest = onDismissRequest,
@@ -65,27 +74,29 @@ fun ChapterListDialog(
                 key = { "chapter-${it.chapter.id}" },
             ) { chapterItem ->
                 val activeDownload = downloadQueueState.find { it.chapter.id == chapterItem.chapter.id }
-                val progress = activeDownload?.let {
+                val progress = if (activeDownload != null && downloadManager != null) {
                     downloadManager.progressFlow()
                         .filter { it.chapter.id == chapterItem.chapter.id }
                         .map { it.progress }
                         .collectAsState(0).value
-                } ?: 0
+                } else {
+                    0
+                }
                 // Komga 源的下载状态走本地 KomgaDownloadStore（与 Mihon DownloadManager 无关）。
                 val isKomga = chapterItem.manga.source == KomgaSource.ID
                 val downloaded = if (chapterItem.manga.isLocal()) {
                     true
                 } else if (isKomga) {
                     val bookId = chapterItem.chapter.url.substringAfterLast('/')
-                    KomgaDownloadStore(context, KomgaSource(context).forUrl(chapterItem.chapter.url).readerPartition).isDownloaded(bookId)
+                    KomgaDownloadStore(context, komgaSource.forUrl(chapterItem.chapter.url).readerPartition).isDownloaded(bookId)
                 } else {
-                    downloadManager.isChapterDownloaded(
+                    downloadManager?.isChapterDownloaded(
                         chapterItem.chapter.name,
                         chapterItem.chapter.scanlator,
                         chapterItem.chapter.url,
                         chapterItem.manga.ogTitle,
                         chapterItem.manga.source,
-                    )
+                    ) == true
                 }
                 val downloadState = when {
                     activeDownload != null -> activeDownload.status
@@ -132,3 +143,6 @@ fun ChapterListDialog(
         }
     }
 }
+
+internal fun needsUpstreamDownloadManager(chapters: List<ReaderChapterItem>): Boolean =
+    chapters.any { !it.manga.isLocal() && it.manga.source != KomgaSource.ID }

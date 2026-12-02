@@ -10,6 +10,9 @@
         <changelogtext>Komga progress updates are batched while reading and flushed when leaving the reader.</changelogtext>
         <changelogtext>Refresh the E Ink screen from the reader toolbar. The header and footer update on page turns by default, with a setting for live updates.</changelogtext>
         <changelogtext>Improved large-image resizing, Komga prefetching and reopening evicted pages.</changelogtext>
+        <changelogtext>Monochrome E Ink reader controls now use opaque outlined surfaces, and compact toolbars keep the book title visible.</changelogtext>
+        <changelogtext>Added direct page jump from the slider, five grayscale curve presets, and paged/webtoon shortcuts in per-book reading settings.</changelogtext>
+        <changelogtext>The chapter list shows the current volume and progress, page bookmarks stay synced, and Komga secondary screens include a top-bar back button.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>Gray-level quantization applies to reading pages. Book covers use their own rendering and cache.</changelogtext>

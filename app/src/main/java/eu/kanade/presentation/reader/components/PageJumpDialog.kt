@@ -51,6 +51,7 @@ internal fun PageJumpDialog(currentPage: Int, totalPages: Int, onDismiss: () -> 
         mutableStateOf(TextFieldValue(text, selection = TextRange(0, text.length)))
     }
     val index = pageJumpIndex(input.text, totalPages)
+    val isError = input.text.isNotEmpty() && index == null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.reader_jump_title)) },
@@ -60,7 +61,12 @@ internal fun PageJumpDialog(currentPage: Int, totalPages: Int, onDismiss: () -> 
                 onValueChange = { input = it },
                 label = { Text(stringResource(R.string.reader_jump_range, totalPages)) },
                 singleLine = true,
-                isError = input.text.isNotEmpty() && index == null,
+                isError = isError,
+                supportingText = if (isError) {
+                    { Text(stringResource(R.string.reader_jump_out_of_range, totalPages)) }
+                } else {
+                    null
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { index?.let(onJump) }),
                 modifier = Modifier.focusRequester(focus),

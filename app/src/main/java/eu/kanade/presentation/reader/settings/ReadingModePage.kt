@@ -72,17 +72,15 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     }
 
     val viewer by screenModel.viewerFlow.collectAsState()
-    var shortcut by rememberSaveable { mutableStateOf<ViewerSettingsShortcut?>(null) }
-    val selectedSettings = shortcut ?: if (scope == ReaderSettingScope.GLOBAL) {
-        if (viewer is WebtoonViewer) ViewerSettingsShortcut.WEBTOON else ViewerSettingsShortcut.PAGER
-    } else {
-        null
+    val isWebtoon = viewer is WebtoonViewer
+    var selectedSettings by rememberSaveable(scope, isWebtoon) {
+        mutableStateOf(defaultViewerSettingsShortcut(scope, isWebtoon))
     }
     SettingsChipRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
         ViewerSettingsShortcut.entries.forEach { option ->
             FilterChip(
                 selected = option == selectedSettings,
-                onClick = { shortcut = option.takeUnless { it == shortcut } },
+                onClick = { selectedSettings = toggleViewerSettingsShortcut(selectedSettings, option) },
                 label = { Text(androidStringResource(option.label)) },
             )
         }
@@ -97,10 +95,24 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     }
 }
 
-private enum class ViewerSettingsShortcut(val label: Int) {
+internal enum class ViewerSettingsShortcut(val label: Int) {
     PAGER(R.string.reader_paged_settings_shortcut),
     WEBTOON(R.string.reader_webtoon_settings_shortcut),
 }
+
+internal fun defaultViewerSettingsShortcut(
+    scope: ReaderSettingScope,
+    isWebtoon: Boolean,
+): ViewerSettingsShortcut? = if (scope == ReaderSettingScope.GLOBAL) {
+    if (isWebtoon) ViewerSettingsShortcut.WEBTOON else ViewerSettingsShortcut.PAGER
+} else {
+    null
+}
+
+internal fun toggleViewerSettingsShortcut(
+    current: ViewerSettingsShortcut?,
+    tapped: ViewerSettingsShortcut,
+): ViewerSettingsShortcut? = tapped.takeUnless { it == current }
 
 /**
  * Komiho (2026-10-04): E-Ink 生效期间阅读器不播翻页动画。

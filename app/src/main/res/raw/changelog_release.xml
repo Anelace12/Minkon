@@ -4,6 +4,9 @@
         <changelogtext>阅读时按页数和时间合并 Komga 进度更新，离开阅读器时补传。</changelogtext>
         <changelogtext>墨水屏可从阅读工具栏手动全刷；页眉页脚默认随翻页更新，可切回实时刷新。</changelogtext>
         <changelogtext>改进大图缩放、Komga 预取及缓存页回读。</changelogtext>
+        <changelogtext>黑白墨水屏阅读控件改用不透明底色与描边，窄屏顶栏精简以保留书名。</changelogtext>
+        <changelogtext>支持点击进度条页码直跳、五种灰阶曲线预设，以及单册界面直达分页与条漫设置。</changelogtext>
+        <changelogtext>章节目录显示当前卷与阅读进度，页书签弹窗与顶栏同步，Komga 二级页面补充顶栏返回。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.3.0" changeDate="December 1,2026">
         <changelogtext>灰阶级数只应用于阅读页面，书架封面继续使用各自的显示和缓存。</changelogtext>

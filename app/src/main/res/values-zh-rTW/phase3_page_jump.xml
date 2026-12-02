@@ -3,4 +3,5 @@
     <string name="reader_jump_title">跳至指定頁</string>
     <string name="reader_jump_range">頁碼（1–%1$d）</string>
     <string name="reader_jump_confirm">跳轉</string>
+    <string name="reader_jump_out_of_range">請輸入 1–%1$d 之間的頁碼</string>
 </resources>
