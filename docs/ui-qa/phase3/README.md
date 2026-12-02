@@ -1,6 +1,26 @@
 # Phase 3 界面验收图集
 
-2026-12-02。所有截图均来自独立调试包 `app.minkon.reader.debug`。[功能、构建与完整验收记录](../../air3pro-optimization-plan.md)
+2026-12-02。Air 3 Pro 使用独立调试包 `app.minkon.reader.debug`。模拟器的 rc6 验收使用签名 Release，其余截图的构建见各节。[功能、构建与完整验收记录](../../air3pro-optimization-plan.md)
+
+## rc6 · 旋转与安装回归
+
+### Air 3 Pro · ARM64 Debug
+
+提交 `68dfda4`，固件 `4.1.0.214.0`，Android 14 / API 34。使用黑白墨水屏模式与已缓存的 Komga 合成样本 `A-ALPHA-001`，起点第 11/24 页。以下为 Android 系统截图。[设备断言、APK 哈希与生命周期记录](device/air3pro-api34-cd0119db-rc6-rotation.json)
+
+| 场景 | 操作与实际结果 |
+| --- | --- |
+| 全局自动条漫 | 本册设为条漫，新打开设置并切至全局。锁定竖屏后验证 0° → 90° → 0°；三个稳定状态均选中条漫设置。[起点](device/air3pro-api34-cd0119db-rc6-rotation-auto-before.png) · [横屏](device/air3pro-api34-cd0119db-rc6-rotation-auto-land.png) · [回到竖屏](device/air3pro-api34-cd0119db-rc6-rotation-auto-return.png) |
+| 本册显式分页 | 条漫阅读时在本册展开分页设置。横竖屏往返后阅读设置仍打开，分页仍选中。[起点](device/air3pro-api34-cd0119db-rc6-rotation-pager-before.png) · [横屏](device/air3pro-api34-cd0119db-rc6-rotation-pager-land.png) |
+| 全局显式收起 | 在全局点击已展开的条漫设置。横竖屏往返后两个快捷项均收起。[起点](device/air3pro-api34-cd0119db-rc6-rotation-collapsed-before.png) · [横屏](device/air3pro-api34-cd0119db-rc6-rotation-collapsed-land.png) |
+
+自动模式首轮起点已是横屏。表内自动模式使用从锁定竖屏重跑的记录。视图为空时的选择与此时的手动点选由单测覆盖；设备截图采集的是重建稳定后的状态。三组有效往返共记录 6 次阅读 Activity 重建，另有 1 次准备操作。恢复本册继承设置后点击工具栏全刷，11 → 12 → 11 的首尾页图指纹一致。两类 SmartOS 告警和 Debug 崩溃均为 0。测后系统旋转恢复为 1/0，原来源保持，设备停在 Debug 书架。
+
+### API 35 模拟器 · 签名 Release
+
+提交 `68dfda4`，Android 15 ARM64，标准显示模式，三页合成 CBZ。公开版 0.3.0 覆盖至 rc6 后，更新日志、SAF 目录授权、续读第 2/3 页、旧版显式 6 小时备份偏好及唯一生效的 6 小时周期均通过。干净安装重新授权后从第 1 页打开，翻至第 2 页后「最近」显示对应进度，默认无周期备份。
+
+在阅读设置的本册范围选中分页设置，依次转横屏、转回竖屏。两次转屏各有一条阅读 Activity 重建事件；弹窗持续打开，选中态均保留，未记录应用崩溃。系统截图按操作顺序排列：[竖屏起点](emulator/api35-68dfda4-release-rotation-portrait-before.png) · [横屏](emulator/api35-68dfda4-release-rotation-landscape.png) · [返回竖屏](emulator/api35-68dfda4-release-rotation-portrait-after.png)。本地原始日志见 `dist/v0.3.1-rc6/qa/emulator-*.log`。
 
 ## Air 3 Pro 真机 · 打开设置时旋转
 
