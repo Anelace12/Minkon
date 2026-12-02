@@ -45,3 +45,12 @@ Android 15 / API 35，ARM64，标准显示模式，英文。书名、卷名和�
 | 页码有效 | 同一弹窗输入 5，Go 可用，提交后到达 5/8。 | [有效输入](emulator/api35-b24fad9-page-jump-valid-input.png) |
 | 阅读模式快捷入口 | 在单册设置范围检查分页与条漫的全局选项入口。 | [阅读设置](emulator/api35-b24fad9-reading-mode-shortcuts.png) |
 | 曲线选中状态 | 从全局阅读设置打开选择器，核对五项与当前 Soft。 | [曲线选择器](emulator/api35-b24fad9-grayscale-curve-chooser.png) |
+
+## 模拟器 · `0.3.1-rc4`（`8e8b65a`）审阅修复复核
+
+最终签名 Release 包 `dist/v0.3.1-rc4/Minkon-0.3.1.apk`，API 35，320 dp，黑白墨水屏应用模式，英文，四页合成 CBZ。
+
+| 场景 | 操作与审视点 | 原图 |
+| --- | --- | --- |
+| 章节进度对比度 | 黑白墨水屏高亮行中 `Current chapter · Page 1 of 4` 提升不透明度后清晰可读。 | [章节进度修复后](emulator/api35-8e8b65a-chapter-progress-after.png) |
+| 页码越界文字提示 | 输入 `0` 后显示 `Enter a page between 1 and 4`，`Go` 禁用且点击不关闭弹窗。 | [页码越界修复后](emulator/api35-8e8b65a-page-jump-error-after.png) |
