@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ViewDay
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +18,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource as androidStringResource
@@ -54,11 +57,15 @@ fun ReaderTopBar(
                     )
                 }
             }
-            TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(
-                    androidStringResource(R.string.reader_hud_title),
-                    maxLines = 1,
-                )
+            val hudLabel = androidStringResource(R.string.reader_hud_title)
+            if (LocalConfiguration.current.screenWidthDp < 480) {
+                IconButton(onClick = onEditHud) {
+                    Icon(Icons.Outlined.ViewDay, contentDescription = hudLabel)
+                }
+            } else {
+                TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(hudLabel, maxLines = 1)
+                }
             }
             // SY --> Komiho: 单击=当前页加/取消书签；长按=打开书签列表。
             Box(
@@ -67,6 +74,8 @@ fun ReaderTopBar(
                     .combinedClickable(
                         onClick = onToggleBookmarked,
                         onLongClick = onOpenBookmarks,
+                        onLongClickLabel = androidStringResource(R.string.reader_bookmarks_title),
+                        role = Role.Button,
                     ),
                 contentAlignment = Alignment.Center,
             ) {

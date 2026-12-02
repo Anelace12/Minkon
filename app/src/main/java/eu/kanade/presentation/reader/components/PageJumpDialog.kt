@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,7 +40,7 @@ internal fun PageJumpButton(label: String, onClick: () -> Unit) {
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.reader_jump_title), onClick = onClick)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label) }
+    ) { Text(label, textDecoration = TextDecoration.Underline) }
 }
 
 @Composable
