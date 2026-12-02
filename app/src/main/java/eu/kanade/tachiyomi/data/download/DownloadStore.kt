@@ -28,7 +28,7 @@ class DownloadStore(
     /**
      * Preference file where active downloads are stored.
      */
-    private val preferences = context.getSharedPreferences("active_downloads", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
     /**
      * Counter used to keep the queue order.
@@ -134,6 +134,13 @@ class DownloadStore(
         } catch (e: Exception) {
             null
         }
+    }
+
+    companion object {
+        private const val PREFERENCES = "active_downloads"
+
+        internal fun contains(context: Context, chapterId: Long): Boolean =
+            context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).contains(chapterId.toString())
     }
 }
 

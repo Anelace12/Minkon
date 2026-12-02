@@ -108,6 +108,8 @@ class DownloadManager(
         return queueState.value.find { it.chapter.id == chapterId }
     }
 
+    internal suspend fun awaitQueueRestore() = downloader.queueRestore.join()
+
     fun startDownloadNow(chapterId: Long) {
         val existingDownload = getQueuedDownloadOrNull(chapterId)
         // If not in queue try to start a new download

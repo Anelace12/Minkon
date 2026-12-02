@@ -48,7 +48,7 @@ import tachiyomi.source.local.io.Format
  */
 class ChapterLoader(
     private val context: Context,
-    private val downloadManager: DownloadManager,
+    private val downloadManager: Lazy<DownloadManager>,
     private val downloadProvider: DownloadProvider,
     private val manga: Manga,
     private val source: Source,
@@ -142,12 +142,12 @@ class ChapterLoader(
     /**
      * Returns the page loader to use for this [chapter].
      */
-    private fun getPageLoader(chapter: ReaderChapter): PageLoader {
+    internal fun getPageLoader(chapter: ReaderChapter): PageLoader {
         val dbChapter = chapter.chapter
         val isDownloaded = if (source is KomgaSource || source is LocalSource) {
             false
         } else {
-            downloadManager.isChapterDownloaded(
+            downloadManager.value.isChapterDownloaded(
                 dbChapter.name,
                 dbChapter.scanlator,
                 dbChapter.url,
@@ -161,7 +161,7 @@ class ChapterLoader(
                 chapter,
                 manga,
                 source,
-                downloadManager,
+                downloadManager.value,
                 downloadProvider,
             )
             source is LocalSource -> source.getFormat(chapter.chapter).let { format ->

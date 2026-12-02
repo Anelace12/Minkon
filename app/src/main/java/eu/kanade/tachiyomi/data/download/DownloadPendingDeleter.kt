@@ -22,7 +22,7 @@ class DownloadPendingDeleter(
     /**
      * Preferences used to store the list of chapters to delete.
      */
-    private val preferences = context.getSharedPreferences("chapters_to_delete", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     /**
      * Last added chapter, used to avoid decoding from the preference too often.
@@ -182,4 +182,11 @@ class DownloadPendingDeleter(
         val title: String,
         val source: Long,
     )
+
+    companion object {
+        private const val PREFERENCES_NAME = "chapters_to_delete"
+
+        fun hasPending(context: Context): Boolean =
+            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).all.isNotEmpty()
+    }
 }

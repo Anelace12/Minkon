@@ -21,7 +21,6 @@ import androidx.viewpager.widget.ViewPager
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.util.system.IReaderPageRipple
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -56,8 +55,6 @@ import kotlin.math.min
  */
 @Suppress("LeakingThis")
 abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
-
-    val downloadManager: DownloadManager by injectLazy()
 
     val scope = MainScope()
 

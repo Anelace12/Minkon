@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.DownloadManagerHandle
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.saver.ImageSaver
 import eu.kanade.tachiyomi.extension.ExtensionManager
@@ -160,7 +161,8 @@ class AppModule(val app: Application) : InjektModule {
         addSingletonFactory { ExtensionManager(app) }
 
         addSingletonFactory { DownloadProvider(app) }
-        addSingletonFactory { DownloadManager(app) }
+        addSingletonFactory { DownloadManagerHandle { DownloadManager(app) } }
+        addSingletonFactory { get<DownloadManagerHandle>().value }
         addSingletonFactory { DownloadCache(app) }
 
         addSingletonFactory { ImageSaver(app) }

@@ -15,7 +15,6 @@ import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.webdav.ChapterPageCountMemo
 import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.domain.base.BasePreferences
-import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.chapter.model.toDbChapter
 import eu.kanade.domain.manga.interactor.SetMangaViewerFlags
 import eu.kanade.domain.manga.model.readerOrientation
@@ -24,7 +23,10 @@ import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.DownloadManagerHandle
+import eu.kanade.tachiyomi.data.download.DownloadPendingDeleter
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.saver.Image
@@ -139,7 +141,7 @@ private const val KOMIHA_AUTOWEBTOON_TAG = "Waifu2xWebtoon"
 class ReaderViewModel @JvmOverloads constructor(
     private val savedState: SavedStateHandle,
     private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
+    private val downloadManagerHandle: DownloadManagerHandle = Injekt.get(),
     private val downloadProvider: DownloadProvider = Injekt.get(),
     private val tempFileManager: UniFileTempFileManager = Injekt.get(),
     private val imageSaver: ImageSaver = Injekt.get(),
@@ -156,11 +158,12 @@ class ReaderViewModel @JvmOverloads constructor(
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     // SY -->
     private val uiPreferences: UiPreferences = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    // SY -->
     private val bookmarkRepository: BookmarkRepository = Injekt.get(),
     // SY <--
 ) : ViewModel() {
+
+    private val downloadManager: DownloadManager by downloadManagerHandle
+    private val downloadCache: DownloadCache by lazy { Injekt.get() }
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
@@ -334,12 +337,13 @@ class ReaderViewModel @JvmOverloads constructor(
             getChaptersByMangaId.await(manga.id, applyScanlatorFilter = true)
         }
         fun isChapterDownloaded(chapter: Chapter): Boolean {
-            return downloadManager.isChapterDownloaded(
+            return downloadCache.isChapterDownloaded(
                 chapterName = chapter.name,
                 chapterScanlator = chapter.scanlator,
                 chapterUrl = chapter.url,
                 mangaTitle = manga.ogTitle,
                 sourceId = manga.source,
+                skipCache = false,
             )
         }
         // SY <--
@@ -603,7 +607,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     // val source = sourceManager.getOrStub(manga.source)
                     loader = ChapterLoader(
                         context = context,
-                        downloadManager = downloadManager,
+                        downloadManager = downloadManagerHandle,
                         downloadProvider = downloadProvider,
                         manga = manga,
                         source = source, /* SY --> */
@@ -781,13 +785,16 @@ class ReaderViewModel @JvmOverloads constructor(
             chapterList.getOrNull(chapterPos + 1),
         )
 
+        val queued = withIOContext {
+            downloadManagerHandle.queuedForReader(Injekt.get<Application>(), newChapters.currChapter.chapter.id!!)
+        }
         withUIContext {
+            chapterToDownload = queued?.also { downloadManager.cancelQueuedDownloads(listOf(it)) }
             mutableState.update {
                 // Add new references first to avoid unnecessary recycling
                 newChapters.ref()
                 it.viewerChapters?.unref()
 
-                chapterToDownload = cancelQueuedDownloads(newChapters.currChapter)
                 it.copy(
                     viewerChapters = newChapters,
                     currentPageBookmarked = false,
@@ -923,7 +930,7 @@ class ReaderViewModel @JvmOverloads constructor(
         if (chapter.pageLoader?.isLocal == false) {
             val manga = manga ?: return
             val dbChapter = chapter.chapter
-            val isDownloaded = downloadManager.isChapterDownloaded(
+            val isDownloaded = downloadCache.isChapterDownloaded(
                 dbChapter.name,
                 dbChapter.scanlator,
                 dbChapter.url,
@@ -1443,16 +1450,6 @@ class ReaderViewModel @JvmOverloads constructor(
                 manga,
                 chaptersToDownload,
             )
-        }
-    }
-
-    /**
-     * Removes [currentChapter] from download queue
-     * if setting is enabled and [currentChapter] is queued for download
-     */
-    private fun cancelQueuedDownloads(currentChapter: ReaderChapter): Download? {
-        return downloadManager.getQueuedDownloadOrNull(currentChapter.chapter.id!!)?.also {
-            downloadManager.cancelQueuedDownloads(listOf(it))
         }
     }
 
@@ -2385,7 +2382,9 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private fun deletePendingChapters() {
         viewModelScope.launchNonCancellable {
-            downloadManager.deletePendingChapters()
+            if (downloadManagerHandle.isInitialized() || DownloadPendingDeleter.hasPending(Injekt.get<Application>())) {
+                downloadManager.deletePendingChapters()
+            }
             tempFileManager.deleteTempFiles()
         }
     }
