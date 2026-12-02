@@ -3,4 +3,6 @@
     <string name="reader_chapter_page_count">Page %1$d of %2$d</string>
     <string name="reader_chapter_page_only">Page %1$d</string>
     <string name="reader_chapter_finished">Completed</string>
+    <string name="reader_bookmark_this_page">Bookmark this page</string>
+    <string name="reader_unbookmark_this_page">Remove bookmark from this page</string>
 </resources>

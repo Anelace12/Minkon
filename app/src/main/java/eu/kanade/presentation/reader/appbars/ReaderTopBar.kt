@@ -25,8 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource as androidStringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.presentation.components.AppBar
-import tachiyomi.i18n.MR
-import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 fun ReaderTopBar(
@@ -81,8 +79,8 @@ fun ReaderTopBar(
             ) {
                 Icon(
                     imageVector = if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd,
-                    contentDescription = stringResource(
-                        if (bookmarked) MR.strings.action_remove_bookmark else MR.strings.action_bookmark,
+                    contentDescription = androidStringResource(
+                        if (bookmarked) R.string.reader_unbookmark_this_page else R.string.reader_bookmark_this_page,
                     ),
                     // 已加书签时用主题色高亮，避免和未加状态时视觉上分不开
                     tint = if (bookmarked) MaterialTheme.colorScheme.primary else LocalContentColor.current,

@@ -3,4 +3,6 @@
     <string name="reader_chapter_page_count">第 %1$d 页，共 %2$d 页</string>
     <string name="reader_chapter_page_only">第 %1$d 页</string>
     <string name="reader_chapter_finished">已读完</string>
+    <string name="reader_bookmark_this_page">为当前页添加书签</string>
+    <string name="reader_unbookmark_this_page">移除当前页书签</string>
 </resources>
