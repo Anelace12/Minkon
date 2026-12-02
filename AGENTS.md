@@ -81,6 +81,8 @@ adb -s "$SERIAL" shell am start -W \
 4. 测 CPU 缩放时用相同倍率和输入，在「设置 → 阅读」用内置样图对比，或在「阅读器设置 → 图像」用当前页对比 Lanczos3 与 Catmull–Rom。内置测速统计内核耗时并估算工作内存。正式性能对照使用同类发行配置；验证整链路再测首图、翻页和长篇峰值内存。[历史实机数据与测量口径](docs/0.2.0-regression.md#cpu-超分)
 5. 启动回归还可用 AndroidX Macrobenchmark 对照冷／温／热启动。先用 `./gradlew :baseline-profile:tasks --all` 确认变体任务。现有测量等待 Activity 启动，书架稳定时间需单独采样。重建 Baseline Profile 前先把生成器中的上游导航替换为 Minkon 的实际路径；该模块配置使用 Gradle 管理的 Pixel 6 / API 34。[启动基准](baseline-profile/src/main/kotlin/mihon/baselineprofile/StartupBenchmarks.kt) · [生成器](baseline-profile/src/main/kotlin/mihon/baselineprofile/BaselineProfileGenerator.kt) · [模块配置](baseline-profile/build.gradle.kts)
 
+Air 3 Pro 的冷开卷与翻页归因可复用[0.3.1 交错对照和单变量记录](docs/air3pro-optimization-plan.md)。按进程首次／再次打开分组，分别记录系统生命周期、窗口获焦与首图提交；翻页保留 `dumpsys gfxinfo <包名> framestats` 的逐帧时间、截止时间及现代／旧版两种计数。
+
 用以下命令在复现期间收集日志，以 `Ctrl-C` 停止第一条命令。不同包变体和场景分别保存文件，统计时以该轮复现的时间窗口为准。
 
 ```sh
