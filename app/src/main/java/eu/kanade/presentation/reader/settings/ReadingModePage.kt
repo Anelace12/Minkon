@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.reader.ScopeSelector
 import eu.kanade.presentation.reader.rememberReaderTitles
@@ -46,33 +47,50 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
-    val readingMode = remember(scope, revision, chapter, manga) { screenModel.modeAt(scope) }
-    SettingsChipRow(MR.strings.pref_category_reading_mode) {
-        ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.map {
-            FilterChip(
-                selected = it == readingMode,
-                onClick = { screenModel.setModeAt(scope, it) },
-                label = { Text(stringResource(if (it == ReadingMode.DEFAULT) {
-                    if (scope == ReaderSettingScope.BOOK) SYMR.strings.reader_scope_follow_series else SYMR.strings.reader_scope_follow_global
-                } else it.stringRes)) },
-            )
-        }
-    }
-
-    val orientation = remember(scope, revision, chapter, manga) { screenModel.orientationAt(scope) }
-    SettingsChipRow(MR.strings.rotation_type) {
-        ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.map {
-            FilterChip(
-                selected = it == orientation,
-                onClick = { screenModel.setOrientationAt(scope, it) },
-                label = { Text(stringResource(if (it == ReaderOrientation.DEFAULT) {
-                    if (scope == ReaderSettingScope.BOOK) SYMR.strings.reader_scope_follow_series else SYMR.strings.reader_scope_follow_global
-                } else it.stringRes)) },
-            )
-        }
-    }
-
     val viewer by screenModel.viewerFlow.collectAsState()
+    val defaultMode by screenModel.preferences.defaultReadingMode.collectAsState()
+    val defaultOrientation by screenModel.preferences.defaultOrientationType.collectAsState()
+    val autoWebtoon by screenModel.preferences.useAutoWebtoon.collectAsState()
+    val readingMode = remember(scope, revision, chapter, manga, defaultMode) { screenModel.modeAt(scope) }
+    val orientation = remember(scope, revision, chapter, manga, defaultOrientation) { screenModel.orientationAt(scope) }
+    val inheritedMode = remember(scope, revision, chapter, manga, viewer, defaultMode, autoWebtoon) {
+        screenModel.inheritedModeAt(scope)
+    }
+    val inheritedOrientation = remember(scope, revision, chapter, manga, defaultOrientation) {
+        screenModel.inheritedOrientationAt(scope)
+    }
+    SettingsChipRow(MR.strings.pref_category_reading_mode) {
+        ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.forEach { mode ->
+            FilterChip(
+                selected = mode == readingMode,
+                onClick = { screenModel.setModeAt(scope, mode) },
+                label = {
+                    Text(if (mode == ReadingMode.DEFAULT) {
+                        inheritanceLabel(scope, inheritedMode.stringRes.takeIf { mode == readingMode })
+                    } else {
+                        stringResource(mode.stringRes)
+                    })
+                },
+            )
+        }
+    }
+
+    SettingsChipRow(MR.strings.rotation_type) {
+        ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.forEach { option ->
+            FilterChip(
+                selected = option == orientation,
+                onClick = { screenModel.setOrientationAt(scope, option) },
+                label = {
+                    Text(if (option == ReaderOrientation.DEFAULT) {
+                        inheritanceLabel(scope, inheritedOrientation.stringRes.takeIf { option == orientation })
+                    } else {
+                        stringResource(option.stringRes)
+                    })
+                },
+            )
+        }
+    }
+
     val automaticSettings = when (viewer) {
         null -> null
         is WebtoonViewer -> ViewerSettingsShortcut.WEBTOON
@@ -98,6 +116,22 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
             }
             null -> Unit
         }
+    }
+}
+
+@Composable
+private fun inheritanceLabel(scope: ReaderSettingScope, effectiveValue: StringResource?): String {
+    val label = stringResource(
+        if (scope == ReaderSettingScope.BOOK) {
+            SYMR.strings.reader_scope_follow_series
+        } else {
+            SYMR.strings.reader_scope_follow_global
+        },
+    )
+    return if (effectiveValue == null) {
+        label
+    } else {
+        stringResource(SYMR.strings.reader_scope_inherited_value, label, stringResource(effectiveValue))
     }
 }
 

@@ -516,6 +516,8 @@ class ReaderActivity : BaseActivity() {
                 readerState = viewModel.state,
                 modeAt = viewModel::modeAt,
                 orientationAt = viewModel::orientationAt,
+                inheritedModeAt = viewModel::inheritedModeAt,
+                inheritedOrientationAt = viewModel::inheritedOrientationAt,
                 setModeAt = viewModel::setModeAt,
                 setOrientationAt = viewModel::setOrientationAt,
             )

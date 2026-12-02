@@ -1745,11 +1745,17 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * Returns the viewer position used by this manga or the default one.
      */
-    fun getMangaReadingMode(resolveDefault: Boolean = true): Int {
+    fun getMangaReadingMode(resolveDefault: Boolean = true): Int =
+        resolveReadingMode(resolveDefault, includeBook = true)
+
+    fun inheritedModeAt(scope: ReaderSettingScope): ReadingMode =
+        ReadingMode.fromPreference(resolveReadingMode(resolveDefault = true, includeBook = scope == ReaderSettingScope.BOOK))
+
+    private fun resolveReadingMode(resolveDefault: Boolean, includeBook: Boolean): Int {
         val default = readerPreferences.defaultReadingMode.get()
         val manga = manga ?: return default
         val readingMode = ReadingMode.fromPreference(effectiveReaderFlag(
-            bookFlags()?.get() ?: 0, ReadingMode.MASK, manga.readingMode.toInt(),
+            bookFlags()?.takeIf { includeBook }?.get() ?: 0, ReadingMode.MASK, manga.readingMode.toInt(),
         ))
         // SY -->
         return when {
@@ -1811,10 +1817,16 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * Returns the orientation type used by this manga or the default one.
      */
-    fun getMangaOrientation(resolveDefault: Boolean = true): Int {
+    fun getMangaOrientation(resolveDefault: Boolean = true): Int =
+        resolveOrientation(resolveDefault, includeBook = true)
+
+    fun inheritedOrientationAt(scope: ReaderSettingScope): ReaderOrientation =
+        ReaderOrientation.fromPreference(resolveOrientation(resolveDefault = true, includeBook = scope == ReaderSettingScope.BOOK))
+
+    private fun resolveOrientation(resolveDefault: Boolean, includeBook: Boolean): Int {
         val default = readerPreferences.defaultOrientationType.get()
         val orientation = ReaderOrientation.fromPreference(effectiveReaderFlag(
-            bookFlags()?.get() ?: 0, ReaderOrientation.MASK, manga?.readerOrientation?.toInt() ?: 0,
+            bookFlags()?.takeIf { includeBook }?.get() ?: 0, ReaderOrientation.MASK, manga?.readerOrientation?.toInt() ?: 0,
         ))
         return when {
             resolveDefault && orientation == ReaderOrientation.DEFAULT -> default

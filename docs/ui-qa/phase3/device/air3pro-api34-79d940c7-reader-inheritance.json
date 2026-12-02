@@ -1,0 +1,28 @@
+{
+  "device": "iReader Air 3 Pro",
+  "androidApi": 34,
+  "firmware": "4.1.0.214.0",
+  "abi": "arm64-v8a",
+  "displayMode": "黑白墨水屏",
+  "locale": "zh-CN",
+  "package": "app.minkon.reader.debug",
+  "baselineApkSha256": "cd0119dbc34570553e9866200452167b4724f42357b9da64f86e87108e35d8c6",
+  "candidateApkSha256": "79d940c7fdbf592055c793a6cbdd96d814241d14eba4d5103a239a74b729c9f7",
+  "source": "local synthetic Komga fixture",
+  "series": "A-ALPHA-001",
+  "volume": "A-VOL-001-1",
+  "page": "11/24",
+  "renderedPageFingerprintBeforeAndAfterInstall": "c494fbbda25b56691d0f50a57c34ed393d7ac4e72cda5cf8bf81b7ad4f236f35",
+  "scopeAndTab": "本册 → 阅读模式",
+  "baselineSelectedLabels": ["跟随本系列", "跟随本系列"],
+  "candidateSelectedLabels": ["跟随本系列 · 单页式（从左到右）", "跟随本系列 · 跟随系统"],
+  "candidateSelectedLabelsAfterSeriesChange": ["跟随本系列 · 单页式（从上到下）", "跟随本系列 · 竖屏"],
+  "candidateSelectedLabelsAfterSeriesRestore": ["跟随本系列 · 单页式（从左到右）", "跟随本系列 · 跟随系统"],
+  "result": "pass",
+  "evidence": [
+    "air3pro-api34-cd0119db-reader-inheritance-before.png",
+    "air3pro-api34-79d940c7-reader-inheritance-after.png",
+    "air3pro-api34-79d940c7-reader-inheritance-series-change.png",
+    "air3pro-api34-79d940c7-reader-inheritance-restored.png"
+  ]
+}

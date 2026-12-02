@@ -2,6 +2,21 @@
 
 2026-12-02。Air 3 Pro 使用独立调试包 `app.minkon.reader.debug`。模拟器的 rc6 验收使用签名 Release，其余截图的构建见各节。[功能、构建与完整验收记录](../../air3pro-optimization-plan.md)
 
+## 阅读设置 · 本册显示继承值
+
+Air 3 Pro / API 34，黑白墨水屏模式，使用本地 Komga 测试服务的合成册 `A-ALPHA-001` 第 11/24 页。进入阅读设置的「阅读模式 → 本册」后，对照同一册、同一页的两组已选项。
+
+| 设置 | 改前 · rc6 Debug | 改后 · `79d940c7` Debug |
+| --- | --- | --- |
+| 阅读模式 | 跟随本系列 | 跟随本系列 · 单页式（从左到右） |
+| 屏幕方向 | 跟随本系列 | 跟随本系列 · 跟随系统 |
+
+两项都完整显示在选中的按钮内。[Air 3 Pro 改前](device/air3pro-api34-cd0119db-reader-inheritance-before.png) · [Air 3 Pro 改后](device/air3pro-api34-79d940c7-reader-inheritance-after.png)
+
+将本系列改为从上到下分页并设为竖屏，切回本册后，两项仍选中继承，文案同步显示「单页式（从上到下）」和「竖屏」。测后恢复原参数、来源和第 11 页进度。[更改系列后的本册面板](device/air3pro-api34-79d940c7-reader-inheritance-series-change.png) · [恢复后](device/air3pro-api34-79d940c7-reader-inheritance-restored.png) · [设备断言](device/air3pro-api34-79d940c7-reader-inheritance.json)
+
+API 35 模拟器以 320 dp 英文界面复核。较长的条漫选项可换行完整显示，显式指定阅读模式以及切回继承后，选中状态与显示值均正确。[窄屏记录与截图](emulator/api35-320dp-79d940c7-inheritance.md)
+
 ## rc6 · 旋转与安装回归
 
 ### Air 3 Pro · ARM64 Debug

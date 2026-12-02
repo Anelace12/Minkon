@@ -15,6 +15,8 @@ class ReaderSettingsScreenModel(
     readerState: StateFlow<ReaderViewModel.State>,
     val modeAt: (ReaderSettingScope) -> ReadingMode,
     val orientationAt: (ReaderSettingScope) -> ReaderOrientation,
+    val inheritedModeAt: (ReaderSettingScope) -> ReadingMode,
+    val inheritedOrientationAt: (ReaderSettingScope) -> ReaderOrientation,
     val setModeAt: (ReaderSettingScope, ReadingMode) -> Unit,
     val setOrientationAt: (ReaderSettingScope, ReaderOrientation) -> Unit,
     val preferences: ReaderPreferences = Injekt.get(),

@@ -202,6 +202,7 @@
     <string name="reader_scope_global_settings">Global viewer options</string>
     <string name="reader_scope_follow_series">Follow this series</string>
     <string name="reader_scope_follow_global">Follow global</string>
+    <string name="reader_scope_inherited_value">%1$s · %2$s</string>
     <string name="reader_title_source">Reader title bar</string>
     <string name="reader_title_metadata">Metadata title</string>
     <string name="reader_title_filename">File name</string>
