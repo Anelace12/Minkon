@@ -6,20 +6,22 @@
 > 2. 真实书库采样仅限打开 **「样本 A」** 或 **「样本 B」**；
 > 3. **禁止在「最近」页复用固定坐标点击**（开卷返回后最近列表会按阅读时间重排）；每次开卷前必须先 `uiautomator dump` 动态匹配且仅允许与本地授权清单中 A、B 标题匹配的节点，未匹配立即中止。
 
-## 当前交接 · Phase 3 与 `0.3.1-rc4` 候选（12 月 2 日）
+## 当前交接 · Phase 3 与 `0.3.1-rc5` 候选（12 月 2 日）
 
-Phase 1+2 已按本轮口径结项，Phase 3 在 `codex/phase3-reader` 完成并与 `0.3.1` 合并收尾。在 `b24fad9` / `6e99d16` 基础上，提交 `8e8b65a` 完成了审阅收口并交付了合并 Phase 1+2+3 的双 ABI 签名 Release 候选 `dist/v0.3.1-rc4/`：
+Phase 1+2 已按本轮口径结项，Phase 3 在 `codex/phase3-reader` 完成并与 `0.3.1` 合并收尾。在 `b24fad9` / `6e99d16` 基础上，`8e8b65a` 与 `6af630c` 完成了审阅收口并交付了最终双 ABI 签名 Release 候选 `dist/v0.3.1-rc5/`：
 
-1. **审阅修复（`8e8b65a`）**：提升黑白墨水屏章节列表 `readProgress` 对比度；修正 `ReadingModePage` 全局快捷芯片点击收起与切回范围后的状态；为 `PageJumpDialog` 越界输入补充 `supportingText` 提示（4 份 `phase3_page_jump.xml`）；`ChapterListDialog` 仅在非 Komga / 非本地来源时按需获取上游 `DownloadManager`；新增 [Phase3ReviewFixesTest.kt](../app/src/test/java/eu/kanade/presentation/reader/Phase3ReviewFixesTest.kt)。
+1. **审阅修复（`8e8b65a` + `6af630c`）**：提升黑白墨水屏章节列表 `readProgress` 对比度；修正 `ReadingModePage` 全局快捷芯片点击收起、范围切换及旋转/viewer 延迟恢复（`null → WebtoonViewer`）时的状态保持；为 `PageJumpDialog` 越界输入补充 `supportingText` 提示（4 份 `phase3_page_jump.xml`）；`ChapterListDialog` 仅在非 Komga / 非本地来源时按需获取上游 `DownloadManager`；新增 [Phase3ReviewFixesTest.kt](../app/src/test/java/eu/kanade/presentation/reader/Phase3ReviewFixesTest.kt)（7 项全过）。
 2. **发布文档同步**：`release-notes/v0.3.1.md` 与简/繁/英三份 `changelog_release.xml` 已合并 Phase 1+2+3 更新条目。
-3. **干净构建与签名校验（`dist/v0.3.1-rc4/`）**：
-   - 独立干净 worktree 执行 ARM64 CI 命令：`tests=173, failures=0, errors=0, skipped=0`。
-   - 默认双 ABI R8 Release 构建通过：通用包 `dist/v0.3.1-rc4/Minkon-0.3.1.apk` SHA-256 `27d581f834f646928f72fa789cecd60d7960cb042c07277ba9a7f1eb5b417e58`；ARM64 Debug 包 `dist/v0.3.1-rc4/Minkon-0.3.1-arm64-debug.apk` SHA-256 `5289d86ec1ad0a777fce48909344a953d582d1ebce3a120c59734109138222ec`；沿用设置工具 `Minkon-Settings-1.2.apk`（SHA-256 `ebb5b2ea01638cc42c32db0291a7894299e9ee04ed121bf7157f5b1e96ca5218`）。
-   - `aapt`、`apksigner` 与 `unzip -Z1` 核验通过：`app.minkon.reader`、`versionCode 20`、`versionName 0.3.1`、`minSdk 26`、双 ARM ABI（`arm64-v8a` / `armeabi-v7a`）、`assets/licenses/` 齐全、无可选 ncnn/QNN 运行时或模型；签名证书 SHA-256 为 `c3187365bf09fea42b7e9fe61e4af2fe3bcadd36eb5d45b689921792591c62db`，与 `v0.3.0` / `rc3` 完全一致。
+3. **干净构建与签名校验（`dist/v0.3.1-rc5/`）**：
+   - 独立干净 worktree（`6af630c`）执行 ARM64 CI 命令：`tests=177, failures=0, errors=0, skipped=0`。
+   - 默认双 ABI R8 Release 构建通过：通用包 `dist/v0.3.1-rc5/Minkon-0.3.1.apk` SHA-256 `7ce203695af7c6785e5e42e15284e58ecb6f40dfbbaba1dd6c4010727efddbe0`；ARM64 Debug 包 `dist/v0.3.1-rc5/Minkon-0.3.1-arm64-debug.apk` SHA-256 `d345b9432f7c4938b00550e78babc69c6c1f120cfe7e3bc7f396fc077d8a76bc`；沿用设置工具 `Minkon-Settings-1.2.apk`（SHA-256 `ebb5b2ea01638cc42c32db0291a7894299e9ee04ed121bf7157f5b1e96ca5218`）。
+   - `aapt`、`apksigner` 与 `unzip -Z1` 核验通过：`app.minkon.reader`、`versionCode 20`、`versionName 0.3.1`、`minSdk 26`、双 ARM ABI（`arm64-v8a` / `armeabi-v7a`）、`assets/licenses/` 齐全、无可选 ncnn/QNN 运行时或模型；签名证书 SHA-256 为 `c3187365bf09fea42b7e9fe61e4af2fe3bcadd36eb5d45b689921792591c62db`，与 `v0.3.0` / `rc3` / `rc4` 完全一致。
 4. **API 35 模拟器验收（`dist/v0.3.1-rc4/qa/`）**：
    - `v0.3.0 → v0.3.1-rc4` 同签名覆盖升级通过（`upgrade.log`）：弹出包含 Phase 1+2+3 的 `0.3.1` 更新日志，SAF 授权保留，合成 CBZ 续读第 2/4 页，0 崩溃。
-   - 黑白墨水屏干净安装复核（`clean.log`）：章节列表 `Current chapter · Page 1 of 4` 高对比显示，页码输入 `0` 显示 `Enter a page between 1 and 4` 且 `Go` 保持禁用，全局默认范围展开分页设置，0 崩溃；修复后截图已归档至 [Phase 3 界面截图索引](ui-qa/phase3/README.md)。
-5. **待人工门禁**：仍需在 Air 3 Pro 实体面板上现场目视确认水波纹方向、工具栏硬件全刷与残影表现，获授权后再合并回 `main` 并打 `v0.3.1` 标签发布。
+   - 黑白墨水屏干净安装复核（`clean.log`）：章节列表 `Current chapter · Page 1 of 4` 高对比显示与页码输入 `0` 显示 `Enter a page between 1 and 4`（点击 `Go` 不关闭）两项通过并归档截图；该轮自动滚动超出了「Paged settings」芯片位置导致后续脚本超时，未完成该轮的模拟器快捷收起与干净安装崩溃缓冲区检查（快捷收起与崩溃检查已在下方 Air 3 Pro 真机复测补齐）。
+5. **Air 3 Pro 真机验收 · `0.3.1-rc5`（`6af630c`）**：
+   - 在 Air 3 Pro（Android 14 / API 34，`app.minkon.reader.debug`，设备端 SHA-256 与 `d345b9432f7c4938b00550e78babc69c6c1f120cfe7e3bc7f396fc077d8a76bc` 一致；正式包 `app.minkon.reader` 保持 `0.3.0` 未动）使用合成样本 `A-ALPHA-001` 验证：工具栏硬件「全刷屏幕」点按通过、章节列表 `当前卷 · 第 11 页，共 24 页` 高对比显示、页码输入 `0` 与 `25` 均提示 `请输入 1–24 之间的页码` 且 `跳转` 保持弹窗、`10 → 11` 跳转与返回后像素一致、「全局默认」下点击高亮「分页设置」收起且切回「本册」保持收起、正常返回调试版书架；`logcat -d -b crash` 0 崩溃，`logcat` 0 次 `SmartOS page effect unavailable`。记录见 [真机断言](ui-qa/phase3/device/air3pro-api34-6af630c-checks.json) 与 [Phase 3 界面截图索引](ui-qa/phase3/README.md)。
+6. **待人工门禁**：仍需在 Air 3 Pro 实体面板上现场目视确认水波纹方向、工具栏硬件全刷视觉效果与残影表现，获授权后再合并回 `main` 并打 `v0.3.1` 标签发布。
 
 > 原 `b24fad9` 阶段记录保留如下：Phase 1+2 已按本轮口径结项，原候选和实测记录保留在下文。Phase 3 在 `codex/phase3-reader` 开发，基线为 `c008faa`。Phase 1+2 签名包仍位于 `dist/v0.3.1-rc3/`。
 

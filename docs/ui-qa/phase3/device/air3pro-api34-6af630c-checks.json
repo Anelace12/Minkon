@@ -1,0 +1,30 @@
+{
+  "commit": "6af630c",
+  "sha256": "d345b9432f7c4938b00550e78babc69c6c1f120cfe7e3bc7f396fc077d8a76bc",
+  "sdk": 34,
+  "scope": "app.minkon.reader.debug",
+  "checks": {
+    "start_page": [
+      11,
+      24
+    ],
+    "toolbar_visible": true,
+    "hardware_full_refresh_tapped": true,
+    "current_chapter_and_progress": true,
+    "invalid_page_zero_and_25_supporting_text": true,
+    "page_jump_to_10_rendered": true,
+    "page_restored_same_image": true,
+    "reading_mode_global_shortcut_collapses": true,
+    "returned_to_shelf": true,
+    "prod_package_untouched": "versionName=0.3.0",
+    "crash_count": 0,
+    "smartos_unavailable_count": 0
+  },
+  "sample": "synthetic fixture A-ALPHA-001, warm cache",
+  "screenshots": [
+    "air3pro-api34-6af630c-reader-toolbar.png",
+    "air3pro-api34-6af630c-chapter-progress.png",
+    "air3pro-api34-6af630c-page-jump-invalid.png",
+    "air3pro-api34-6af630c-reading-settings-global-collapsed.png"
+  ]
+}

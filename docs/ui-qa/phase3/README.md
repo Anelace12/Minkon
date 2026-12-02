@@ -14,6 +14,17 @@ Android 14 / API 34，黑白墨水屏应用模式，中文界面。以下是 `b2
 | 打开阅读模式设置 | 看分页、条漫快捷入口；两个入口均已实际打开对应面板。 | [设置入口](device/air3pro-api34-b24fad9-reading-settings-shortcuts.png) |
 | 临时启用已保存的 16 级量化，打开灰阶曲线 | 核对五个预设及选中态。结束后恢复原“不量化”设置、页码和书架。 | [灰阶曲线](device/air3pro-api34-b24fad9-gray-curve-presets.png) |
 
+### Air 3 Pro 真机 · `0.3.1-rc5`（`6af630c`）审阅修复复测
+
+Android 14 / API 34，黑白墨水屏应用模式，中文界面。独立调试包 `dist/v0.3.1-rc5/Minkon-0.3.1-arm64-debug.apk`（SHA-256 `d345b9432f7c4938b00550e78babc69c6c1f120cfe7e3bc7f396fc077d8a76bc`），使用已缓存的 24 页合成样本 `A-ALPHA-001`；正式包 `app.minkon.reader` 保持 `0.3.0` 未动。[真机断言与日志检查](device/air3pro-api34-6af630c-checks.json)
+
+| 操作 | 人工审视点 | 原图 |
+| --- | --- | --- |
+| 触发工具栏「全刷屏幕」 | 确认全刷按钮可点按且未触发 `SmartOS page effect unavailable`；工具栏不透明描边与第 11/24 页正常。 | [rc5 阅读工具栏](device/air3pro-api34-6af630c-reader-toolbar.png) |
+| 打开章节目录 | 黑白模式下 `当前卷 · 第 11 页，共 24 页` 提升不透明度后清晰可读。 | [rc5 章节进度](device/air3pro-api34-6af630c-chapter-progress.png) |
+| 页码跳转输入 `0` | 显示 `请输入 1–24 之间的页码`，`跳转` 禁用且点击不关闭弹窗；另验 `25` 越界、`10 → 11` 跳转前后画面一致。 | [rc5 无效页码](device/air3pro-api34-6af630c-page-jump-invalid.png) |
+| 全局默认范围收起分页设置 | 在「全局默认」下点按已高亮的「分页设置」芯片后收起选项，切回「本册」保持收起。 | [rc5 全局快捷收起](device/air3pro-api34-6af630c-reading-settings-global-collapsed.png) |
+
 ## 模拟器 · 窄屏工具栏改前与改后
 
 Android 15 / API 35，ARM64，320 dp 宽，黑白墨水屏应用模式，英文。样本为本地合成渐变 CBZ。
