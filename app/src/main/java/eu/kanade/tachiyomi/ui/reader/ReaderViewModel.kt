@@ -1967,8 +1967,8 @@ class ReaderViewModel @JvmOverloads constructor(
     }
     // SY <--
 
-    fun showLoadingDialog() {
-        mutableState.update { it.copy(dialog = Dialog.Loading) }
+    fun setLoadingDialogVisible(visible: Boolean) {
+        mutableState.update { it.withLoadingDialogVisible(visible) }
     }
 
     fun openReadingModeSelectDialog() {
@@ -2403,6 +2403,13 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val totalPages: Int
             get() = currentChapter?.pages?.size ?: -1
+
+        // The loading observer also emits its current value after an Activity is recreated.
+        internal fun withLoadingDialogVisible(visible: Boolean): State = when {
+            visible -> copy(dialog = Dialog.Loading)
+            dialog == Dialog.Loading -> copy(dialog = null)
+            else -> this
+        }
     }
 
     sealed interface Dialog {

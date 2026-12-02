@@ -1,0 +1,651 @@
+{
+  "device": {
+    "model": "iReader Air 3 Pro",
+    "android_api": 34,
+    "firmware": "4.1.0.214.0"
+  },
+  "package": "app.minkon.reader.debug",
+  "started_at_device_local_time": "12-02 21:32:41.000",
+  "system_rotation_before": {
+    "accelerometer_rotation": "1",
+    "user_rotation": "0"
+  },
+  "page_image_method": "Central 920x1120 pixels at +260+400 of portrait screenshot, resized to 112x136 grayscale bytes, SHA-256.",
+  "log_scope": "Each log collection covers the entire session from started_at_device_local_time.",
+  "builds": {
+    "rc5": "d345b9432f7c4938b00550e78babc69c6c1f120cfe7e3bc7f396fc077d8a76bc",
+    "fixed": "235f46e5573b05d09895a5a416fb31eab7a90d997f63ceca137bcffcf0bf7b2b"
+  },
+  "observations": [
+    {
+      "step": 2,
+      "phase": "rc5",
+      "page": [
+        11,
+        24
+      ],
+      "image_fingerprint": "826d59d47d69885e027c97a7090ffa44c32355911547599ea237532cc7485eef"
+    },
+    {
+      "step": 3,
+      "phase": "rc5",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 180
+      },
+      "reading_settings_tabs_in_view": [
+        "图像",
+        "常规",
+        "滤镜",
+        "阅读模式"
+      ],
+      "settings_visible": true,
+      "page_footer": null
+    },
+    {
+      "step": 4,
+      "phase": "rc5",
+      "scopes_in_view": {
+        "本系列": false,
+        "全局默认": false,
+        "本册": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 5,
+      "phase": "rc5",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": true
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 6,
+      "phase": "rc5",
+      "scopes_in_view": {
+        "本系列": false,
+        "全局默认": false,
+        "本册": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": true,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 7,
+      "phase": "rc5",
+      "requested_turn": "land",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      }
+    },
+    {
+      "step": 8,
+      "phase": "rc5",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      },
+      "reading_settings_tabs_in_view": [],
+      "settings_visible": false,
+      "page_footer": "11 / 24"
+    },
+    {
+      "step": 9,
+      "phase": "rc5",
+      "requested_turn": "port",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 0
+      }
+    },
+    {
+      "step": 10,
+      "phase": "rc5",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 0
+      },
+      "reading_settings_tabs_in_view": [],
+      "settings_visible": false,
+      "page_footer": "11 / 24"
+    },
+    {
+      "step": 11,
+      "phase": "rc5",
+      "requested_turn": "land",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      }
+    },
+    {
+      "step": 12,
+      "phase": "rc5",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      },
+      "reading_settings_tabs_in_view": [],
+      "settings_visible": false,
+      "page_footer": "11 / 24"
+    },
+    {
+      "step": 13,
+      "phase": "rc5",
+      "requested_turn": "port",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 0
+      }
+    },
+    {
+      "step": 14,
+      "phase": "rc5",
+      "scopes_in_view": {
+        "本系列": false,
+        "全局默认": false,
+        "本册": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": true,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 15,
+      "phase": "rc5",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 0
+      },
+      "reading_settings_tabs_in_view": [],
+      "settings_visible": false,
+      "page_footer": null
+    },
+    {
+      "step": 16,
+      "phase": "rc5-full",
+      "device_local_time": "12-02 21:37:23.000"
+    },
+    {
+      "step": 17,
+      "phase": "rc5-full",
+      "page": [
+        11,
+        24
+      ],
+      "image_fingerprint": "826d59d47d69885e027c97a7090ffa44c32355911547599ea237532cc7485eef"
+    },
+    {
+      "step": 18,
+      "phase": "rc5-full",
+      "page": [
+        12,
+        24
+      ],
+      "image_fingerprint": "cc328dcd572c45c1743fb58dbc7dd09bdee3c237cc62c11ccfbbe19c1b727225"
+    },
+    {
+      "step": 19,
+      "phase": "rc5-full",
+      "page": [
+        11,
+        24
+      ],
+      "image_fingerprint": "826d59d47d69885e027c97a7090ffa44c32355911547599ea237532cc7485eef"
+    },
+    {
+      "step": 20,
+      "phase": "rc5-full",
+      "system_rotation_after": {
+        "accelerometer_rotation": "1",
+        "user_rotation": "0"
+      },
+      "bookshelf_focused": true,
+      "installed_apk_sha256": "d345b9432f7c4938b00550e78babc69c6c1f120cfe7e3bc7f396fc077d8a76bc",
+      "starting_source_restored": true
+    },
+    {
+      "step": 21,
+      "phase": "rc5-full",
+      "reader_lifecycle_events": [
+        {
+          "device_local_time": "12-02 21:34:54.382",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:35:24.179",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:35:37.420",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:35:42.700",
+          "tag": "wm_relaunch_resume_activity"
+        }
+      ]
+    },
+    {
+      "step": 22,
+      "phase": "rc5-full",
+      "buffer": "main",
+      "page_effect_warnings": 0,
+      "full_refresh_warnings": 0,
+      "debug_crashes": 0
+    },
+    {
+      "step": 23,
+      "phase": "rc5-full",
+      "buffer": "crash",
+      "page_effect_warnings": 0,
+      "full_refresh_warnings": 0,
+      "debug_crashes": 0
+    },
+    {
+      "step": 24,
+      "phase": "fixed",
+      "device_local_time": "12-02 21:38:16.000"
+    },
+    {
+      "step": 26,
+      "phase": "fixed",
+      "page": [
+        11,
+        24
+      ],
+      "image_fingerprint": "826d59d47d69885e027c97a7090ffa44c32355911547599ea237532cc7485eef"
+    },
+    {
+      "step": 27,
+      "phase": "fixed",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": true
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 28,
+      "phase": "fixed",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 29,
+      "phase": "fixed",
+      "scopes_in_view": {
+        "本系列": false,
+        "全局默认": false,
+        "本册": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": true,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 30,
+      "phase": "fixed",
+      "requested_turn": "land",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      }
+    },
+    {
+      "step": 31,
+      "phase": "fixed",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      },
+      "reading_settings_tabs_in_view": [
+        "图像",
+        "常规",
+        "滤镜",
+        "阅读模式"
+      ],
+      "settings_visible": true,
+      "page_footer": null
+    },
+    {
+      "step": 32,
+      "phase": "fixed",
+      "scopes_in_view": {},
+      "shortcuts_in_view": {
+        "分页设置": true,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 33,
+      "phase": "fixed",
+      "requested_turn": "port",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 0
+      }
+    },
+    {
+      "step": 34,
+      "phase": "fixed",
+      "scopes_in_view": {},
+      "shortcuts_in_view": {
+        "分页设置": true,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 35,
+      "phase": "fixed",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 36,
+      "phase": "fixed",
+      "scopes_in_view": {
+        "本系列": false,
+        "全局默认": false,
+        "本册": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": true,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 37,
+      "phase": "fixed-auto",
+      "device_local_time": "12-02 21:40:40.000"
+    },
+    {
+      "step": 38,
+      "phase": "fixed-auto",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": true
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 39,
+      "phase": "fixed-auto",
+      "requested_turn": "land",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      }
+    },
+    {
+      "step": 40,
+      "phase": "fixed-auto",
+      "display": {
+        "orientation": "landscape",
+        "rotation_degrees": 90
+      },
+      "reading_settings_tabs_in_view": [
+        "图像",
+        "常规",
+        "滤镜",
+        "阅读模式"
+      ],
+      "settings_visible": true,
+      "page_footer": null
+    },
+    {
+      "step": 41,
+      "phase": "fixed-auto",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": true
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 42,
+      "phase": "fixed-auto",
+      "requested_turn": "port",
+      "display": {
+        "orientation": "portrait",
+        "rotation_degrees": 0
+      }
+    },
+    {
+      "step": 43,
+      "phase": "fixed-auto",
+      "scopes_in_view": {
+        "本册": false,
+        "本系列": false,
+        "全局默认": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": true
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 44,
+      "phase": "fixed-auto",
+      "scopes_in_view": {
+        "本系列": false,
+        "全局默认": false,
+        "本册": true
+      },
+      "shortcuts_in_view": {
+        "分页设置": false,
+        "条漫设置": false
+      },
+      "selected_tabs": [
+        "阅读模式"
+      ]
+    },
+    {
+      "step": 45,
+      "phase": "fixed-full",
+      "device_local_time": "12-02 21:41:56.000"
+    },
+    {
+      "step": 46,
+      "phase": "fixed-full",
+      "page": [
+        11,
+        24
+      ],
+      "image_fingerprint": "826d59d47d69885e027c97a7090ffa44c32355911547599ea237532cc7485eef"
+    },
+    {
+      "step": 47,
+      "phase": "fixed-full",
+      "page": [
+        12,
+        24
+      ],
+      "image_fingerprint": "cc328dcd572c45c1743fb58dbc7dd09bdee3c237cc62c11ccfbbe19c1b727225"
+    },
+    {
+      "step": 48,
+      "phase": "fixed-full",
+      "page": [
+        11,
+        24
+      ],
+      "image_fingerprint": "826d59d47d69885e027c97a7090ffa44c32355911547599ea237532cc7485eef"
+    },
+    {
+      "step": 49,
+      "phase": "fixed-full",
+      "system_rotation_after": {
+        "accelerometer_rotation": "1",
+        "user_rotation": "0"
+      },
+      "bookshelf_focused": true,
+      "installed_apk_sha256": "235f46e5573b05d09895a5a416fb31eab7a90d997f63ceca137bcffcf0bf7b2b",
+      "starting_source_restored": true
+    },
+    {
+      "step": 50,
+      "phase": "fixed-full",
+      "reader_lifecycle_events": [
+        {
+          "device_local_time": "12-02 21:34:54.382",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:35:24.179",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:35:37.420",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:35:42.700",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:39:12.811",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:39:44.209",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:41:04.000",
+          "tag": "wm_relaunch_resume_activity"
+        },
+        {
+          "device_local_time": "12-02 21:41:15.883",
+          "tag": "wm_relaunch_resume_activity"
+        }
+      ]
+    },
+    {
+      "step": 51,
+      "phase": "fixed-full",
+      "buffer": "main",
+      "page_effect_warnings": 0,
+      "full_refresh_warnings": 0,
+      "debug_crashes": 0
+    },
+    {
+      "step": 52,
+      "phase": "fixed-full",
+      "buffer": "crash",
+      "page_effect_warnings": 0,
+      "full_refresh_warnings": 0,
+      "debug_crashes": 0
+    }
+  ],
+  "screenshots": {
+    "air3pro-api34-6af630c-rotation-rc5-book.png": "82f14943eb294fdbcd19ebee3b351e18961ab04adb438a847c82b72bcab2a29b",
+    "air3pro-api34-6af630c-rotation-rc5-land-lost.png": "0951997f53fe81001df9c58285c2bd306af2e866f2ab067877c78e6b6bae643d",
+    "air3pro-api34-235f46e5-rotation-fixed-land-pager.png": "4d4dc4435dc6f55453f367a9996a2dff21c08240a732acac14a5c9c84409062f",
+    "air3pro-api34-235f46e5-rotation-fixed-port-global.png": "979bd2f082eb731f5410c838828234da734a1c662ed94185e10676f1fe4d5f62",
+    "air3pro-api34-235f46e5-rotation-fixed-land-auto.png": "2bd2fcd628b2d8152a80a585e23c8442b290f23f2fd7a98b6348fc81618af2f2"
+  },
+  "full_refresh_and_page_turn_windows": {
+    "rc5": {
+      "start": "12-02 21:37:23.000",
+      "end_exclusive": "12-02 21:38:16.000",
+      "counts": {
+        "SmartOS full refresh unavailable": 0,
+        "SmartOS page effect unavailable": 0,
+        "Process: app.minkon.reader.debug,": 0
+      }
+    },
+    "fixed": {
+      "start": "12-02 21:41:56.000",
+      "end_exclusive": "12-02 21:43:49.999",
+      "counts": {
+        "SmartOS full refresh unavailable": 0,
+        "SmartOS page effect unavailable": 0,
+        "Process: app.minkon.reader.debug,": 0
+      }
+    }
+  },
+  "sample": "Komga A-ALPHA-001 / A-VOL-001-1, 24 pages, warm cache"
+}

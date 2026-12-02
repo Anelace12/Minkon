@@ -2,6 +2,19 @@
 
 2026-12-02。所有截图均来自独立调试包 `app.minkon.reader.debug`。[功能、构建与完整验收记录](../../air3pro-optimization-plan.md)
 
+## Air 3 Pro 真机 · 打开设置时旋转
+
+2026-12-02，Air 3 Pro，SmartOS `4.1.0.214.0`，Android 14 / API 34，ARM64，黑白墨水屏模式。两轮均从独立 Debug 安装的 Komga 暖缓存样本 `A-ALPHA-001` 第 11/24 页开始。对照为 rc5（`6af630c`），修复包为 `d18103a` 加本轮阅读器加载弹窗补丁。以下图片均为 Android 系统截图。[设备断言、APK SHA-256、窗口方向和生命周期事件](device/air3pro-api34-235f46e5-rotation.json)
+
+| 操作 | 实测 |
+| --- | --- |
+| rc5 将本册设为条漫，打开设置并转横屏 | **失败，复现两次**。分别从本册显式分页设置、全局默认条漫设置开始，Activity 重建后弹窗均消失，页脚仍为 11/24。[旋转前](device/air3pro-api34-6af630c-rotation-rc5-book.png) · [旋转后](device/air3pro-api34-6af630c-rotation-rc5-land-lost.png) |
+| 修复包将全局快捷项收起、本册展开分页设置，横竖往返 | **通过**。横屏和竖屏下分页设置均保持选中，回到全局时两项均收起，再切本册仍选中分页。[横屏分页设置](device/air3pro-api34-235f46e5-rotation-fixed-land-pager.png) · [竖屏全局收起](device/air3pro-api34-235f46e5-rotation-fixed-port-global.png) |
+| 修复包重新打开设置，切至全局，按当前条漫视图自动展开，再横竖往返 | **通过**。全局范围保留，横、竖屏稳定后的条漫设置均选中。两轮各有两条阅读 Activity 的 `wm_relaunch_resume_activity`。视图恢复瞬间是否短暂显示可点击的分页项未判定。[重建后的全局设置](device/air3pro-api34-235f46e5-rotation-fixed-land-auto.png) |
+| 两版均恢复本册继承，点工具栏全刷并翻页 | **通过**。11 → 12 时页图指纹改变，返回 11 后复原。测试窗口两类 SmartOS 告警及 Debug 崩溃均为 0。硬件调用或软件回退的实际路径未判定，面板方向、全刷效果及残影待目视。 |
+
+两轮结束均复核原来源、系统旋转值（自动旋转 1、用户角度 0）和 Debug 书架。最终机内为修复 Debug 包，本册阅读模式与屏幕方向均恢复「跟随本系列」。ARM64 CI 命令通过 179 项单测，0 失败、错误或跳过。
+
 ## Air 3 Pro 真机 · 阅读流程
 
 Android 14 / API 34，黑白墨水屏应用模式，中文界面。以下是 `b24fad9` 的 1440×1920 原始系统截图，使用已缓存的 24 页合成渐变样本。本次记录应用绘制结果；面板实际残影与刷新方向需现场观察。[真机测试断言与 APK 校验和](device/air3pro-api34-b24fad9-checks.json)
