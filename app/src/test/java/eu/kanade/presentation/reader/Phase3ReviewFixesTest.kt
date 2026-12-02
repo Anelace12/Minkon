@@ -3,7 +3,7 @@ package eu.kanade.presentation.reader
 import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.presentation.manga.components.chapterReadProgressAlpha
 import eu.kanade.presentation.reader.settings.ViewerSettingsShortcut
-import eu.kanade.presentation.reader.settings.defaultViewerSettingsShortcut
+import eu.kanade.presentation.reader.settings.ViewerSettingsShortcutChoice
 import eu.kanade.presentation.reader.settings.toggleViewerSettingsShortcut
 import eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
@@ -30,26 +32,53 @@ class Phase3ReviewFixesTest {
 
     @Test
     fun readingModeShortcutDefaultsAndTogglesCleanly() {
-        assertNull(defaultViewerSettingsShortcut(ReaderSettingScope.BOOK, isWebtoon = false))
-        assertNull(defaultViewerSettingsShortcut(ReaderSettingScope.SERIES, isWebtoon = true))
+        val automatic = ViewerSettingsShortcutChoice.AUTO
+        assertNull(automatic.resolve(ReaderSettingScope.BOOK, isWebtoon = false))
+        assertNull(automatic.resolve(ReaderSettingScope.SERIES, isWebtoon = true))
         assertEquals(
             ViewerSettingsShortcut.PAGER,
-            defaultViewerSettingsShortcut(ReaderSettingScope.GLOBAL, isWebtoon = false),
+            automatic.resolve(ReaderSettingScope.GLOBAL, isWebtoon = false),
         )
         assertEquals(
             ViewerSettingsShortcut.WEBTOON,
-            defaultViewerSettingsShortcut(ReaderSettingScope.GLOBAL, isWebtoon = true),
+            automatic.resolve(ReaderSettingScope.GLOBAL, isWebtoon = true),
         )
 
-        assertNull(toggleViewerSettingsShortcut(ViewerSettingsShortcut.PAGER, ViewerSettingsShortcut.PAGER))
         assertEquals(
-            ViewerSettingsShortcut.WEBTOON,
+            ViewerSettingsShortcutChoice.NONE,
+            toggleViewerSettingsShortcut(ViewerSettingsShortcut.PAGER, ViewerSettingsShortcut.PAGER),
+        )
+        assertEquals(
+            ViewerSettingsShortcutChoice.WEBTOON,
             toggleViewerSettingsShortcut(ViewerSettingsShortcut.PAGER, ViewerSettingsShortcut.WEBTOON),
         )
         assertEquals(
-            ViewerSettingsShortcut.PAGER,
+            ViewerSettingsShortcutChoice.PAGER,
             toggleViewerSettingsShortcut(null, ViewerSettingsShortcut.PAGER),
         )
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReaderSettingScope::class, names = ["BOOK", "GLOBAL"])
+    fun readingModeShortcutKeepsExplicitPagerWhenWebtoonReturnsAfterRotation(scope: ReaderSettingScope) {
+        val beforeRotation = ViewerSettingsShortcutChoice.AUTO.resolve(scope, isWebtoon = true)
+        val restoredChoice = toggleViewerSettingsShortcut(beforeRotation, ViewerSettingsShortcut.PAGER)
+
+        assertEquals(ViewerSettingsShortcut.PAGER, restoredChoice.resolve(scope, isWebtoon = false))
+        assertEquals(ViewerSettingsShortcut.PAGER, restoredChoice.resolve(scope, isWebtoon = true))
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReaderSettingScope::class, names = ["BOOK", "GLOBAL"])
+    fun readingModeShortcutStaysCollapsedWhenWebtoonReturnsAfterRotation(scope: ReaderSettingScope) {
+        val automatic = ViewerSettingsShortcutChoice.AUTO.resolve(scope, isWebtoon = true)
+        val expanded = automatic
+            ?: toggleViewerSettingsShortcut(null, ViewerSettingsShortcut.WEBTOON).resolve(scope, isWebtoon = true)
+        val restoredChoice = toggleViewerSettingsShortcut(expanded, ViewerSettingsShortcut.WEBTOON)
+
+        assertEquals(ViewerSettingsShortcutChoice.NONE, restoredChoice)
+        assertNull(restoredChoice.resolve(scope, isWebtoon = false))
+        assertNull(restoredChoice.resolve(scope, isWebtoon = true))
     }
 
     @Test

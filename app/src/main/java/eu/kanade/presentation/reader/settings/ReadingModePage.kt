@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import eu.kanade.domain.ui.UiPreferences
@@ -73,25 +74,26 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
 
     val viewer by screenModel.viewerFlow.collectAsState()
     val isWebtoon = viewer is WebtoonViewer
-    var selectedSettings by rememberSaveable(scope, isWebtoon) {
-        mutableStateOf(defaultViewerSettingsShortcut(scope, isWebtoon))
-    }
-    SettingsChipRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
-        ViewerSettingsShortcut.entries.forEach { option ->
-            FilterChip(
-                selected = option == selectedSettings,
-                onClick = { selectedSettings = toggleViewerSettingsShortcut(selectedSettings, option) },
-                label = { Text(androidStringResource(option.label)) },
-            )
+    rememberSaveableStateHolder().SaveableStateProvider(scope) {
+        var shortcutChoice by rememberSaveable(scope) { mutableStateOf(ViewerSettingsShortcutChoice.AUTO) }
+        val selectedSettings = shortcutChoice.resolve(scope, isWebtoon)
+        SettingsChipRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
+            ViewerSettingsShortcut.entries.forEach { option ->
+                FilterChip(
+                    selected = option == selectedSettings,
+                    onClick = { shortcutChoice = toggleViewerSettingsShortcut(selectedSettings, option) },
+                    label = { Text(androidStringResource(option.label)) },
+                )
+            }
         }
-    }
-    when (selectedSettings) {
-        ViewerSettingsShortcut.PAGER -> PagerViewerSettings(screenModel)
-        ViewerSettingsShortcut.WEBTOON -> {
-            WebtoonViewerSettings(screenModel)
-            WebtoonWithGapsViewerSettings(screenModel)
+        when (selectedSettings) {
+            ViewerSettingsShortcut.PAGER -> PagerViewerSettings(screenModel)
+            ViewerSettingsShortcut.WEBTOON -> {
+                WebtoonViewerSettings(screenModel)
+                WebtoonWithGapsViewerSettings(screenModel)
+            }
+            null -> Unit
         }
-        null -> Unit
     }
 }
 
@@ -100,19 +102,29 @@ internal enum class ViewerSettingsShortcut(val label: Int) {
     WEBTOON(R.string.reader_webtoon_settings_shortcut),
 }
 
-internal fun defaultViewerSettingsShortcut(
-    scope: ReaderSettingScope,
-    isWebtoon: Boolean,
-): ViewerSettingsShortcut? = if (scope == ReaderSettingScope.GLOBAL) {
-    if (isWebtoon) ViewerSettingsShortcut.WEBTOON else ViewerSettingsShortcut.PAGER
-} else {
-    null
+internal enum class ViewerSettingsShortcutChoice(private val shortcut: ViewerSettingsShortcut? = null) {
+    AUTO,
+    NONE,
+    PAGER(ViewerSettingsShortcut.PAGER),
+    WEBTOON(ViewerSettingsShortcut.WEBTOON),
+    ;
+
+    fun resolve(scope: ReaderSettingScope, isWebtoon: Boolean): ViewerSettingsShortcut? = when {
+        this != AUTO -> shortcut
+        scope != ReaderSettingScope.GLOBAL -> null
+        isWebtoon -> ViewerSettingsShortcut.WEBTOON
+        else -> ViewerSettingsShortcut.PAGER
+    }
 }
 
 internal fun toggleViewerSettingsShortcut(
     current: ViewerSettingsShortcut?,
     tapped: ViewerSettingsShortcut,
-): ViewerSettingsShortcut? = tapped.takeUnless { it == current }
+): ViewerSettingsShortcutChoice = when {
+    tapped == current -> ViewerSettingsShortcutChoice.NONE
+    tapped == ViewerSettingsShortcut.PAGER -> ViewerSettingsShortcutChoice.PAGER
+    else -> ViewerSettingsShortcutChoice.WEBTOON
+}
 
 /**
  * Komiho (2026-10-04): E-Ink 生效期间阅读器不播翻页动画。
