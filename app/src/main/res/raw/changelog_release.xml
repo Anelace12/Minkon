@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.5.2" changeDate="December 12,2026">
+        <changelogtext>「最近」、主页和库已有书目时，服务器暂时连不上只在标题行显示小图标和「重试」，书目留在原位。</changelogtext>
+        <changelogtext>点「重试」可重新加载对应来源或分区。没有可显示的记录、登录失效或权限丢失时，仍会显示完整提示。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.1" changeDate="December 12,2026">
         <changelogtext>「最近」与主页、书库采用一致的分区和列表样式。继续阅读仍在顶部，点来源名称可进入书库。</changelogtext>
         <changelogtext>页码、服务器进度、同步状态和阅读时间按文字基线对齐。窄屏上放不下的状态会自动换行。</changelogtext>

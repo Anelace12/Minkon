@@ -5,6 +5,10 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.5.2" changeDate="December 12,2026">
+        <changelogtext>「最近」、首頁和書庫已有書目時，若暫時無法連上伺服器，標題列只會顯示小圖示和「重試」，書目留在原位。</changelogtext>
+        <changelogtext>點選「重試」可重新載入對應來源或分區。沒有可顯示的記錄、登入失效或權限遺失時，仍會顯示完整提示。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.1" changeDate="December 12,2026">
         <changelogtext>「最近」與首頁、書庫採用一致的分區和清單樣式。繼續閱讀仍在頂部，點選來源名稱可進入書庫。</changelogtext>
         <changelogtext>頁碼、伺服器進度、同步狀態與閱讀時間按文字基線對齊。窄螢幕上放不下的狀態會自動換行。</changelogtext>
