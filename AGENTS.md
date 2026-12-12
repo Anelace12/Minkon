@@ -37,6 +37,8 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 - UI 改前、改后、关键操作和异常截图按 `docs/ui-qa/<迭代>/{emulator,device}/` 分类，文件名含设备、提交或 APK 哈希前缀、界面和状态。索引记录系统、固件、ABI、模式、样本、完整 SHA-256、步骤、预期和观察。移除地址、凭据与个人书目。
 - 性能对照固定设备、固件、供电、显示模式、素材和缓存状态。区分冷启动、开卷、预取命中和需加载翻页，报告样本量、中位数、P95、失败数、请求量及内存。用 `KomgaStartup`、`MinkonFrame` 和 `dumpsys gfxinfo` 核对应用帧，实体刷新方向和残影单独目视。[历史采样命令](docs/releases/agents-v0.4.0.md#性能定位和优化)
 
+分页与条漫共用 [ReaderPageKeys](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageKeys.kt)。在阅读工具栏展开和隐藏时分别验证按下、松开及长按。关闭音量键翻页后音量键应交给系统，独立翻页键仍可翻页。
+
 ## 真机边界
 
 - Air 3 Pro 上绝不动用或覆盖原正式包 `app.minkon.reader`。只使用独立调试包 `app.minkon.reader.debug`。用户另行批准的独立调试安装仅限获批当轮。用 `adb devices -l` 确认目标，所有操作指定 `-s SERIAL`。签名不符时保留原安装和数据。

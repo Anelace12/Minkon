@@ -31,6 +31,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderItem
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderNetworkPanel
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageKeys
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
 import eu.kanade.tachiyomi.util.EnhanceBurst
@@ -1106,46 +1107,18 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
     override fun flushImagePropertyRefresh() = config.flushImagePropertyRefresh()
 
-    private var lastKeyPageTurnAt = 0L
+    private val pageKeys = ReaderPageKeys(::moveUp, ::moveDown)
 
     /**
      * Called from the containing activity when a key [event] is received. It should return true
      * if the event was handled, false otherwise.
      */
     override fun handleKeyEvent(event: KeyEvent): Boolean {
-        val isDown = event.action == KeyEvent.ACTION_DOWN
+        if (pageKeys.handle(event, config)) return true
         val isUp = event.action == KeyEvent.ACTION_UP
         val ctrlPressed = event.metaState.and(KeyEvent.META_CTRL_ON) > 0
 
-        fun shouldTriggerOnDown(): Boolean {
-            if (!isDown) return false
-            if (event.repeatCount == 0) {
-                lastKeyPageTurnAt = SystemClock.uptimeMillis()
-                return true
-            }
-            val now = SystemClock.uptimeMillis()
-            if (now - lastKeyPageTurnAt >= KEY_REPEAT_INTERVAL_MS) {
-                lastKeyPageTurnAt = now
-                return true
-            }
-            return false
-        }
-
         when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                if (!config.volumeKeysEnabled || activity.viewModel.state.value.menuVisible) {
-                    return false
-                } else if (shouldTriggerOnDown()) {
-                    if (!config.volumeKeysInverted) moveDown() else moveUp()
-                }
-            }
-            KeyEvent.KEYCODE_VOLUME_UP -> {
-                if (!config.volumeKeysEnabled || activity.viewModel.state.value.menuVisible) {
-                    return false
-                } else if (shouldTriggerOnDown()) {
-                    if (!config.volumeKeysInverted) moveUp() else moveDown()
-                }
-            }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (isUp) {
                     if (ctrlPressed) moveToNext() else moveRight()
@@ -1158,18 +1131,6 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> if (isUp) moveDown()
             KeyEvent.KEYCODE_DPAD_UP -> if (isUp) moveUp()
-            KeyEvent.KEYCODE_PAGE_DOWN -> {
-                if (activity.viewModel.state.value.menuVisible) return false
-                if (shouldTriggerOnDown()) {
-                    if (!config.volumeKeysInverted) moveDown() else moveUp()
-                }
-            }
-            KeyEvent.KEYCODE_PAGE_UP -> {
-                if (activity.viewModel.state.value.menuVisible) return false
-                if (shouldTriggerOnDown()) {
-                    if (!config.volumeKeysInverted) moveUp() else moveDown()
-                }
-            }
             KeyEvent.KEYCODE_MENU -> if (isUp) activity.toggleMenu()
             else -> return false
         }
@@ -1259,5 +1220,3 @@ private const val REFRESH_COALESCE_DELAY_MS = 120L
 
 /** Komiho: 宽页居中留白结果的缓存上限（处理后的图片字节，约 24MB）。 */
 private const val MAX_WIDE_PAGE_CACHE_BYTES = 24 * 1024 * 1024
-
-private const val KEY_REPEAT_INTERVAL_MS = 200L
