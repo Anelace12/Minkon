@@ -30,4 +30,8 @@
     <string name="ui_port_default">默认 %1$s</string>
     <string name="ui_port_error">请输入 1 到 65535 之间的端口，或留空使用默认值。</string>
     <string name="ui_optional_access">如需浏览设备上所有文件夹，可授予所有文件访问权限。</string>
+    <string name="ui_create_folder">新建文件夹</string>
+    <string name="ui_folder_name">文件夹名称</string>
+    <string name="ui_folder_created">已创建文件夹「%1$s」</string>
+    <string name="ui_folder_create_failure">创建失败，请检查写入权限和文件夹名称是否重复。</string>
 </resources>

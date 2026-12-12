@@ -2350,6 +2350,10 @@ class ReaderViewModel @JvmOverloads constructor(
         scheduleProgressDraw()
     }
 
+    internal fun onPagerSettled() {
+        if (waitingForDraw != null && progressDraw == null) scheduleProgressDraw()
+    }
+
     /** Coalesce selections made before drawing. Recheck the active view and spread at the frame boundary. */
     private fun scheduleProgressDraw() {
         if (closingReader || !komgaRecovery.state.value.foreground) return
@@ -2362,8 +2366,11 @@ class ReaderViewModel @JvmOverloads constructor(
             if (closingReader || waitingForDraw !== candidate || state.value.viewer !== viewer ||
                 !komgaRecovery.state.value.foreground || !view.isShown
             ) return@doOnPreDraw
-            waitingForDraw = null
             val (page, position) = candidate
+            // A prepared off-screen holder can finish decoding before the scroll starts.
+            // Keep the candidate until idle or replacement, without polling on every frame.
+            if (viewer is PagerViewer && !viewer.showsPage(page)) return@doOnPreDraw
+            waitingForDraw = null
             if (renderedProgress.visiblePosition(page) != position || page.status is Page.State.Error) return@doOnPreDraw
             persistDrawnPage(page, position)
         }

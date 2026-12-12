@@ -647,8 +647,10 @@ object KomihoBackup {
         // Restore credentials by the payload's omission flag; an empty field in a redacted snapshot is not a deletion.
         // 返回值是「备份侧 connId → 本机 connId」的重映射（同路径连接合并时保留本机 id），
         // 供第 5 步改写备份里内嵌旧 id 的章节/历史/书签 URL。
-        val smbIdRemap = restoreSmbConnections(payload.smbConnections, fileEncrypted, payload.credentialsOmitted)
-        val webdavIdRemap = restoreWebDavConnections(payload.webDavConnections, fileEncrypted, payload.credentialsOmitted)
+        val smb = readSmbConnections()
+        val dav = readWebDavConnections()
+        val smbIdRemap = restoreSmbConnections(smb, payload.smbConnections, fileEncrypted, payload.credentialsOmitted)
+        val webdavIdRemap = restoreWebDavConnections(dav, payload.webDavConnections, fileEncrypted, payload.credentialsOmitted)
         // Komiho: 115 连接（只含 userId / 名称 / 根目录，**不含令牌**）。
         // 章节 URL 的主键本来就是 userId，所以这里不需要像 SMB/WebDAV 那样改写 connId。
         Cloud115ConnectionStore.mergeFromSync(payload.cloud115Connections)
@@ -671,7 +673,35 @@ object KomihoBackup {
         restoreDashboard(payload.dashboard?.let(ids::dashboard))
 
         // 5) 非 Komga 本地数据
-        return restoreLocalData(payload, smbIdRemap, webdavIdRemap)
+        // History can be exported without connection settings. There is then no endpoint to
+        // restore under a new ID, so leave an unverified local account's library untouched.
+        val safe = if (payload.credentialsOmitted) {
+            excludeUnmappedLogins(
+                payload,
+                smb.filter { it.user.isNotEmpty() || it.passEnc.isNotEmpty() }.map { it.id }.toSet() - smbIdRemap.keys,
+                dav.filter { it.user.isNotEmpty() || it.passEnc.isNotEmpty() }.map { it.id }.toSet() - webdavIdRemap.keys,
+            )
+        } else payload
+        return restoreLocalData(safe, smbIdRemap, webdavIdRemap)
+    }
+
+    internal fun excludeUnmappedLogins(payload: BackupPayload, smb: Set<String>, dav: Set<String>): BackupPayload {
+        if (smb.isEmpty() && dav.isEmpty()) return payload
+        fun blocked(url: String) = when {
+            url.startsWith(SmbConnectionStore.CONN_URL_PREFIX) ->
+                url.removePrefix(SmbConnectionStore.CONN_URL_PREFIX).substringBefore('/') in smb
+            url.startsWith(WebDavConnectionStore.CONN_URL_PREFIX) ->
+                url.removePrefix(WebDavConnectionStore.CONN_URL_PREFIX).substringBefore('/') in dav
+            url.startsWith("webdav:") -> dav.isNotEmpty()
+            else -> false
+        }
+        return payload.copy(
+            localMangas = payload.localMangas.filterNot { blocked(it.url) },
+            localChapters = payload.localChapters.filterNot { blocked(it.mangaUrl) || blocked(it.url) },
+            localHistory = payload.localHistory.filterNot { blocked(it.mangaUrl) || blocked(it.chapterUrl) },
+            localBookmarks = payload.localBookmarks.filterNot { blocked(it.mangaUrl) || blocked(it.chapterUrl) },
+            categoryLinks = payload.categoryLinks.filterNot { blocked(it.mangaUrl) },
+        )
     }
 
     private fun restoreRawPrefs(context: Context, name: String, entries: List<PrefEntry>) {
@@ -701,55 +731,49 @@ object KomihoBackup {
      * @return 备份 connId → 本机 connId（仅两者不同时才有条目）
      */
     private suspend fun restoreSmbConnections(
+        existing: List<SmbStored>,
         conns: List<SmbConn>,
         payloadIsEncrypted: Boolean,
         omitted: Boolean,
     ): Map<String, String> {
-        val existing = readSmbConnections()
-        val redactedIds = mutableMapOf<String, String>()
+        if (conns.isEmpty()) return emptyMap()
+        val idRemap = mutableMapOf<String, String>()
         val backupList = conns.map { c ->
-            val id = if (omitted) {
-                redactedTargetId(c.id, listOf(c.host.lowercase(), c.port.toString(), c.share.lowercase(), c.path, c.domain.lowercase())) { candidate ->
-                    val old = existing.firstOrNull { it.id == candidate }
-                    old == null || (old.host.equals(c.host, true) && old.port == c.port && old.share.equals(c.share, true) &&
-                        old.path == c.path && old.domain.equals(c.domain, true))
-                }
-            } else c.id
-            if (id != c.id) redactedIds[c.id] = id
-            val original = if (omitted) existing.firstOrNull { it.id == id } else null
             SmbStored(
-                id = id, name = c.name, host = c.host, port = c.port,
-                share = c.share, path = c.path, domain = c.domain, user = if (omitted) original?.user.orEmpty() else c.user,
-                passEnc = if (omitted) original?.passEnc.orEmpty() else protectLegacy(c.password, payloadIsEncrypted, WebDavCredentialCrypto::encrypt),
+                id = c.id, name = c.name, host = c.host, port = c.port,
+                share = c.share, path = c.path, domain = c.domain, user = if (omitted) "" else c.user,
+                passEnc = if (omitted) "" else protectLegacy(c.password, payloadIsEncrypted, WebDavCredentialCrypto::encrypt),
             )
         }
+        val merged = mergeSmbConnections(existing, backupList, omitted, idRemap)
+        val prefStore = Injekt.get<PreferenceStore>()
+        prefStore.getString(Preference.appStateKey("smb_connections_v1"), "[]")
+            .set(json.encodeToString(merged))
+        return idRemap
+    }
+
+    internal fun mergeSmbConnections(
+        existing: List<SmbStored>,
+        incoming: List<SmbStored>,
+        omitted: Boolean,
+        idRemap: MutableMap<String, String>,
+    ): List<SmbStored> {
         fun identity(s: SmbStored) = listOf(
             s.host.lowercase(), s.port.toString(), s.share.lowercase(), s.path, s.domain.lowercase(), s.user,
         )
-
         val merged = existing.associateByTo(linkedMapOf()) { it.id }
-        val backupByIdentity = backupList.groupBy(::identity)
-        val idRemap = redactedIds
-        backupList.forEach { saved ->
-            val sameId = merged[saved.id]
-            val sameSource = if (!omitted && backupByIdentity[identity(saved)]?.size == 1) {
-                merged.values.singleOrNull { identity(it) == identity(saved) }
-            } else {
-                null
+        val counts = incoming.groupingBy(::identity).eachCount()
+        for (saved in incoming) {
+            val key = identity(saved)
+            val sameAccount = if (!omitted && counts[key] == 1) merged.values.singleOrNull { identity(it) == key } else null
+            val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key) { id ->
+                val old = merged[id]
+                old == null || (identity(old) == key && (!omitted || (old.user.isEmpty() && old.passEnc.isEmpty())))
             }
-            val restoredId = when {
-                sameSource != null -> sameSource.id
-                sameId != null && identity(sameId) != identity(saved) ->
-                    redactedTargetId(saved.id, identity(saved)) { id -> merged[id]?.let { identity(it) == identity(saved) } ?: true }
-                else -> saved.id
-            }
-            if (restoredId != saved.id) idRemap[saved.id] = restoredId
-            merged[restoredId] = saved.copy(id = restoredId)
+            if (targetId != saved.id) idRemap[saved.id] = targetId
+            if (!omitted || targetId !in merged) merged[targetId] = saved.copy(id = targetId)
         }
-        val prefStore = Injekt.get<PreferenceStore>()
-        prefStore.getString(Preference.appStateKey("smb_connections_v1"), "[]")
-            .set(json.encodeToString(merged.values.toList()))
-        return idRemap
+        return merged.values.toList()
     }
 
     /**
@@ -757,22 +781,18 @@ object KomihoBackup {
      * 并保留各连接的「忽略 HTTPS 证书校验」开关。
      */
     private suspend fun restoreWebDavConnections(
+        existing: List<WebDavStored>,
         conns: List<WebDavConn>,
         payloadIsEncrypted: Boolean,
         omitted: Boolean,
     ): Map<String, String> {
-        val existing = readWebDavConnections()
+        if (conns.isEmpty()) return emptyMap()
         val idRemap = mutableMapOf<String, String>()
         val backupList = conns.map { c ->
-            val id = if (omitted) redactedTargetId(c.id, listOf(c.baseUrl)) { candidate ->
-                existing.none { it.id == candidate && it.baseUrl != c.baseUrl }
-            } else c.id
-            if (id != c.id) idRemap[c.id] = id
-            val original = if (omitted) existing.firstOrNull { it.id == id } else null
             WebDavStored(
-                id = id, name = c.name, baseUrl = c.baseUrl, user = if (omitted) original?.user.orEmpty() else c.user,
-                passEnc = if (omitted) original?.passEnc.orEmpty() else protectLegacy(c.password, payloadIsEncrypted, WebDavCredentialCrypto::encrypt),
-                insecureTls = original?.insecureTls ?: c.insecureTls,
+                id = c.id, name = c.name, baseUrl = c.baseUrl, user = if (omitted) "" else c.user,
+                passEnc = if (omitted) "" else protectLegacy(c.password, payloadIsEncrypted, WebDavCredentialCrypto::encrypt),
+                insecureTls = c.insecureTls,
             )
         }
         val merged = mergeWebDavConnections(existing, backupList, omitted, idRemap)
@@ -798,9 +818,14 @@ object KomihoBackup {
         val merged = existing.associateByTo(linkedMapOf()) { it.id }
         val counts = incoming.groupingBy(::identity).eachCount()
         for (saved in incoming) {
-            // A redacted backup has already been matched by id and endpoint above.
+            // A connection ID survives account edits. Anonymous imports must never inherit a login.
             if (omitted) {
-                merged[saved.id] = saved
+                val targetId = redactedTargetId(saved.id, listOf(saved.baseUrl)) { id ->
+                    val old = merged[id]
+                    old == null || (old.baseUrl == saved.baseUrl && old.user.isEmpty() && old.passEnc.isEmpty())
+                }
+                if (targetId != saved.id) idRemap[saved.id] = targetId
+                if (targetId !in merged) merged[targetId] = saved.copy(id = targetId)
                 continue
             }
             val key = identity(saved)
@@ -1140,7 +1165,7 @@ object KomihoBackup {
     )
 
     @Serializable
-    private data class SmbStored(
+    internal data class SmbStored(
         val id: String, val name: String, val host: String, val port: Int,
         val share: String, val path: String, val domain: String, val user: String, val passEnc: String,
     )

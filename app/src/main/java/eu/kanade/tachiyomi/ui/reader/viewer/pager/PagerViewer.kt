@@ -254,6 +254,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         pagerFrame.doOnPreDraw {
             if (!isCurrentItem(holder.item) || !holder.displayReady) return@doOnPreDraw
             clearHeldFrame()
+            activity.viewModel.onPagerSettled()
             val opened = activity.onPageDisplayReady(holder.page)
             if (opened) {
                 pagerFrame.post {
@@ -353,6 +354,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             // Komiho: 停稳即收尾（复位透明度/位移/叠加层）。放在这里而不是 onPageSelected，
             // 因为取消回弹（拖了一点又回去）不会触发 onPageSelected。
             pageFlip.onScrollStateChanged(state)
+            if (isIdle) activity.viewModel.onPagerSettled()
         }
     }
 
@@ -544,6 +546,14 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * [item] 是否为当前显示项（Komiho P3 判「可见页」用；双页时 item = page to extraPage）。
      */
     fun isCurrentItem(item: Any): Boolean = adapter.joinedItems.getOrNull(pager.currentItem) == item
+
+    /** setCurrentItem may select an already decoded page before a smooth scroll reaches it. */
+    internal fun showsPage(page: ReaderPage): Boolean {
+        if (!isIdle || heldFrame != null) return false
+        val holder = getPageHolder(page) ?: return false
+        return holder.displayReady && holder.isShown && isCurrentItem(holder.item) &&
+            holder.getGlobalVisibleRect(android.graphics.Rect())
+    }
 
     /**
      * Komiho P3：可见页优先。

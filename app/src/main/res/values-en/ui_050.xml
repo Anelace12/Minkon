@@ -30,4 +30,8 @@
     <string name="ui_port_default">Default %1$s</string>
     <string name="ui_port_error">Enter a port from 1 to 65535, or leave blank for the default.</string>
     <string name="ui_optional_access">You can allow access to all files to browse every folder on this device.</string>
+    <string name="ui_create_folder">New folder</string>
+    <string name="ui_folder_name">Folder name</string>
+    <string name="ui_folder_created">Created “%1$s”</string>
+    <string name="ui_folder_create_failure">Could not create the folder. Check write access and look for a folder with the same name.</string>
 </resources>

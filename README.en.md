@@ -59,6 +59,8 @@ Choose a Minkon folder in Settings → Storage. Whole books, backups and saved p
 
 Backups can include reader preferences, header and footer layouts and source settings. **To move login credentials, include source settings and set a backup password.** New plain ZIP backups omit credentials but can still contain server addresses, paths and reading history. Keep the password for encrypted `.kmh` backups safe. Copy your original comics and downloaded books separately.
 
+Restoring an SMB or WebDAV backup without credentials leaves existing logins intact. If source identities clash, sign in again on the separately imported source. History-only imports skip conflicting records when the account cannot be verified.
+
 When [reporting an issue](https://github.com/Anelace12/Minkon/issues), include the app version, device, firmware, display mode, source type and steps to reproduce it. Remove private titles, addresses, account details and keys from logs and screenshots.
 
 ## Development and credits

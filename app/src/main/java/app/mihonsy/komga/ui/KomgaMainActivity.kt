@@ -6493,12 +6493,12 @@ private fun LocalFileBrowser(
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("新建文件夹") },
+            title = { Text(composeStringResource(R.string.ui_create_folder)) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
-                    label = { Text("文件夹名称") },
+                    label = { Text(composeStringResource(R.string.ui_folder_name)) },
                     singleLine = true,
                 )
             },
@@ -6523,17 +6523,18 @@ private fun LocalFileBrowser(
                                 }
                                 Toast.makeText(
                                     context,
-                                    if (ok) "已创建文件夹「$name」" else "创建失败：无写入权限或同名已存在",
+                                    if (ok) context.getString(R.string.ui_folder_created, name)
+                                    else context.getString(R.string.ui_folder_create_failure),
                                     Toast.LENGTH_SHORT,
                                 ).show()
                                 if (ok) refreshTick++
                             }
                         }
                     },
-                ) { Text("确定") }
+                ) { Text(composeStringResource(android.R.string.ok)) }
             },
             dismissButton = {
-                TextButton(onClick = { showNewFolderDialog = false }) { Text("取消") }
+                TextButton(onClick = { showNewFolderDialog = false }) { Text(composeStringResource(android.R.string.cancel)) }
             },
         )
     }
@@ -7132,7 +7133,7 @@ private fun LocalFileBrowser(
             IconButton(onClick = { newFolderName = ""; showNewFolderDialog = true }) {
                 Icon(
                     imageVector = Icons.Filled.CreateNewFolder,
-                    contentDescription = "新建文件夹",
+                    contentDescription = composeStringResource(R.string.ui_create_folder),
                 )
             }
             IconButton(onClick = { searchActive = true }) {

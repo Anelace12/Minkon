@@ -30,4 +30,8 @@
     <string name="ui_port_default">預設 %1$s</string>
     <string name="ui_port_error">請輸入 1 到 65535 之間的連接埠，或留空使用預設值。</string>
     <string name="ui_optional_access">如需瀏覽裝置上所有資料夾，可授予所有檔案存取權限。</string>
+    <string name="ui_create_folder">新增資料夾</string>
+    <string name="ui_folder_name">資料夾名稱</string>
+    <string name="ui_folder_created">已建立資料夾「%1$s」</string>
+    <string name="ui_folder_create_failure">建立失敗，請檢查寫入權限和資料夾名稱是否重複。</string>
 </resources>
