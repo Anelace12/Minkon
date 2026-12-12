@@ -217,18 +217,21 @@ class KomgaPreferences(context: Context) {
     /**
      * 应用语言："" = 跟随系统（默认），"zh-CN" / "zh-TW" / "en"。
      *
-     * 由 [app.mihonsy.komga.data.withAppLanguage] 在 Context 上包装，覆盖
-     * **ComponentActivity**（KomgaBaseActivity）界面；AppCompatActivity 界面（阅读器）则由
-     * AppCompat 的 per-app locale 决定，因此进程启动时会用
-     * [app.mihonsy.komga.applyAppLanguageToPlatform] 把本偏好对齐到平台 per-app locale。
-     *
-     * 注意：这里和平台 per-app locale 是两份状态，**不能只依赖设置页那次调用**
-     * （旧版本写入的偏好、或从未点过语言项，都会让两者分叉 → 阅读器回退系统语言）。
+     * 供早期系统的界面及勾选了外观与语言的备份使用。
+     * Android 13 起同步系统「应用语言」，保留用户在系统设置内的修改。
      */
     var appLanguage: String
-        get() = prefs.getString(KEY_APP_LANGUAGE, "").orEmpty()
+        get() = storedAppLanguage.orEmpty()
         set(v) = prefs.edit().putString(KEY_APP_LANGUAGE, v).apply()
 
+    // Older imports could write any preference type. Do not let a bad backup
+    // poison startup or confuse a missing preference with "follow system".
+    val storedAppLanguage: String?
+        get() = try {
+            prefs.getString(KEY_APP_LANGUAGE, null)?.takeIf(::isSupportedAppLanguage)
+        } catch (_: ClassCastException) {
+            null
+        }
 
     // ---- 多服务器连接（JSON 列表 + 激活 id）----
     // 兼容旧版：首次访问时若没有连接列表、但存在旧的 flat 单连接字段，
@@ -272,7 +275,8 @@ class KomgaPreferences(context: Context) {
     fun connection(): KomgaConnection {
         val list = connections()
         if (list.isEmpty()) return KomgaConnection(baseUrl = "")
-        return list.firstOrNull { it.id == activeConnectionId } ?: list.first()
+        val active = activeConnectionId
+        return list.singleOrNull { it.selectionId == active } ?: list.first()
     }
 
     fun getConnection(id: String): KomgaConnection? =
@@ -284,7 +288,7 @@ class KomgaPreferences(context: Context) {
         val idx = list.indexOfFirst { it.id == conn.id }
         if (idx >= 0) list[idx] = conn else list.add(conn)
         if (activeConnectionId.isEmpty() && list.isNotEmpty()) {
-            activeConnectionId = if (idx >= 0) conn.id else list.last().id
+            activeConnectionId = conn.selectionId
         }
         persist(list)
     }
@@ -297,10 +301,11 @@ class KomgaPreferences(context: Context) {
     /** 删除一条连接；若删的是激活项，自动回退到列表中第一条（无则清空）。 */
     fun deleteConnection(id: String) {
         val list = connections().toMutableList()
-        list.removeAll { it.id == id }
+        val removed = list.singleOrNull { it.id == id } ?: return
+        list.remove(removed)
         persist(list)
-        if (activeConnectionId == id) {
-            activeConnectionId = list.firstOrNull()?.id.orEmpty()
+        if (activeConnectionId == removed.selectionId) {
+            activeConnectionId = list.firstOrNull()?.selectionId.orEmpty()
         }
     }
 
@@ -520,5 +525,10 @@ class KomgaPreferences(context: Context) {
         const val KEY_APP_THEME = "app_theme"
         const val KEY_THEME_DARK_AMOLED = "theme_dark_amoled"
         const val KEY_APP_LANGUAGE = "app_language"
+
+        fun isSupportedAppLanguage(tag: String): Boolean = when (tag) {
+            "", "en", "zh-CN", "zh-TW" -> true
+            else -> false
+        }
     }
 }

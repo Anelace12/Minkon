@@ -137,6 +137,7 @@ private fun KomgaCollectionScreen(client: KomgaApiClient, collectionId: String, 
     pendingRemove?.let { target ->
         val snapshot = state.details
         ListChangeConfirmation(
+            client = client,
             title = R.string.confirm_remove_title,
             message = composeStringResource(
                 R.string.confirm_remove_series_message, KomgaTitles.series(target),

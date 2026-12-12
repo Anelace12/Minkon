@@ -4,7 +4,7 @@
     <string name="resume_upload_detail">Sync this position to the server.</string>
     <string name="resume_jump_detail">Continue from the server position.</string>
     <string name="resume_server_position">Server</string>
-    <string name="resume_invalid_page">This copy has %1$d pages. Check the edition before syncing.</string>
+    <string name="resume_invalid_page">This copy ends on page %1$d. Check the edition before syncing.</string>
     <string name="resume_completed">Finished</string>
     <string name="resume_unread">Unread</string>
     <string name="resume_page">Page %1$d</string>

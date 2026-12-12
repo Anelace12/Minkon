@@ -18,7 +18,10 @@ import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
 
 /** A failed opening has no reader toolbar. A held page keeps the normal navigation. */
-internal class ReaderNetworkPanel(context: Context, onBack: (() -> Unit)? = null) : LinearLayout(context) {
+internal class ReaderNetworkPanel @JvmOverloads constructor(
+    context: Context,
+    onBack: (() -> Unit)? = null,
+) : LinearLayout(context) {
     private val message = TextView(context)
     private val retry = Button(context)
 

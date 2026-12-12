@@ -1,0 +1,12 @@
+<resources>
+    <string name="minkon_folder_title">Minkon 主資料夾</string>
+    <string name="minkon_folder_choose">選擇主資料夾</string>
+    <string name="minkon_folder_children">download/ 離線下載 · backup/ 備份 · local/ 本機漫畫 · pictures/ 已儲存的圖片</string>
+    <string name="minkon_folder_error">無法設定主資料夾，請選擇可讀寫的位置。%1$s</string>
+    <string name="minkon_folder_unavailable">無法讀寫主資料夾，請到「設定 → 儲存」重新授權。</string>
+    <string name="minkon_folder_other">選擇其他資料夾</string>
+    <string name="minkon_folder_use_local">使用 local/</string>
+    <string name="minkon_local_folder">本機漫畫資料夾</string>
+    <string name="minkon_local_folder_choice">使用主資料夾中的 local/，或選擇現有的漫畫資料夾。</string>
+    <string name="minkon_picker_missing">此裝置未提供系統資料夾選擇器</string>
+</resources>

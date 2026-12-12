@@ -1694,7 +1694,7 @@ class ReaderActivity : BaseActivity() {
     private fun showOpeningHint() {
         if (openingHint != null) return
         val openedAt = komgaOpenedAt
-        openingHint = object : TextView(this) {
+        openingHint = object : androidx.appcompat.widget.AppCompatTextView(this) {
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
                 if (openedAt <= 0L || openingFeedbackDrawn) return

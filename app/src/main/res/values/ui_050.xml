@@ -17,6 +17,7 @@
     <string name="ui_tab_read">阅读</string>
     <string name="ui_tab_display">显示</string>
     <string name="ui_tab_image">图像</string>
+    <string name="ui_image_enhance">增强</string>
     <string name="ui_tab_panel">墨水屏</string>
     <string name="ui_tab_more">高级</string>
     <string name="ui_next_volume">下一卷</string>

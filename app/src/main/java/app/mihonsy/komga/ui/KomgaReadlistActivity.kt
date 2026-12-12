@@ -127,6 +127,7 @@ private fun KomgaReadlistScreen(client: KomgaApiClient, readlistId: String, read
         val title = listOfNotNull(target.titledWithNumber(), target.seriesTitle?.takeIf(String::isNotBlank))
             .distinct().joinToString(" · ")
         ListChangeConfirmation(
+            client = client,
             title = R.string.confirm_remove_book_title,
             message = composeStringResource(
                 R.string.confirm_remove_book_message, title,

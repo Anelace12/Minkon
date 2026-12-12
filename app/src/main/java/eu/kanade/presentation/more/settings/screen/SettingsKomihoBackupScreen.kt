@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import app.mihonsy.komga.data.backup.KomihoBackup
 import app.mihonsy.komga.data.backup.KomihoSync
@@ -66,6 +67,7 @@ object SettingsKomihoBackupScreen : SearchableSettings {
     @Composable
     private fun buildBackupPreferences(): List<Preference> {
         val context = LocalContext.current
+        val resources = LocalResources.current
         val scope = rememberCoroutineScope()
         val prefs = remember { Injekt.get<PreferenceStore>() }
 
@@ -130,7 +132,7 @@ object SettingsKomihoBackupScreen : SearchableSettings {
             if (uri == null) return@rememberLauncherForActivityResult
             if (pending == null) {
                 // The process was recreated while the picker was open. Never downgrade to a passwordless archive.
-                context.toast(context.getString(R.string.backup_choose_again))
+                context.toast(resources.getString(R.string.backup_choose_again))
                 return@rememberLauncherForActivityResult
             }
             runFileJob(true) {
@@ -141,7 +143,7 @@ object SettingsKomihoBackupScreen : SearchableSettings {
                 try {
                     temp.outputStream().use { KomihoBackup.writeBackupFile(context, pending.second, it) }
                     val output = context.contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IOException(context.getString(R.string.backup_cannot_write))
+                        ?: throw IOException(resources.getString(R.string.backup_cannot_write))
                     output.use { out -> temp.inputStream().use { it.copyTo(out) } }
                 } catch (e: Exception) {
                     if (emptyDocument) runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
@@ -163,7 +165,7 @@ object SettingsKomihoBackupScreen : SearchableSettings {
                     MinkonFolder.backupDir(context)
                 } catch (e: IOException) {
                     withUIContext {
-                        folderError = context.getString(R.string.backup_directory_unavailable)
+                        folderError = resources.getString(R.string.backup_directory_unavailable)
                         folderBackups = emptyList()
                     }
                     return@runFileJob
@@ -173,7 +175,7 @@ object SettingsKomihoBackupScreen : SearchableSettings {
                 } else {
                     val result = runCatching { KomihoBackup.listBackups(directory) }
                     withUIContext {
-                        folderError = if (result.isFailure) context.getString(R.string.backup_directory_unavailable) else null
+                        folderError = if (result.isFailure) resources.getString(R.string.backup_directory_unavailable) else null
                         folderBackups = result.getOrDefault(emptyList())
                     }
                 }
@@ -218,7 +220,7 @@ object SettingsKomihoBackupScreen : SearchableSettings {
                         val directory = MinkonFolder.backupDir(context)
                         if (directory != null) {
                             val name = KomihoBackup.writeInDirectory(context, directory, pwd)
-                            withUIContext { context.toast(context.getString(R.string.backup_in_folder, name)) }
+                            withUIContext { context.toast(resources.getString(R.string.backup_in_folder, name)) }
                         } else {
                             withUIContext {
                                 val token = UUID.randomUUID().toString()

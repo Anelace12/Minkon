@@ -75,6 +75,7 @@
     <string name="search_action">Search</string>
     <string name="no_match_results">No matches</string>
     <string name="search_failed">Search failed: %1$s</string>
+    <string name="search_current_dir_hint">Search this folder…</string>
     <string name="search_subdir">Search subfolders</string>
     <string name="searching">Searching…</string>
 
@@ -87,6 +88,7 @@
     <string name="cancel">Cancel</string>
     <string name="delete">Delete</string>
     <string name="confirm_delete_title">Confirm delete</string>
+    <string name="shelf_source_context">Source  %1$s</string>
     <string name="confirm_delete_message">Delete the %1$s "%2$s"? This cannot be undone.</string>
     <string name="delete_failed">Delete failed: %1$s</string>
     <string name="remove">Remove</string>
@@ -125,6 +127,7 @@
     <string name="filter_clear">Clear filters</string>
     <string name="detail_genres_label">Genres</string>
     <string name="detail_tags_label">Tags</string>
+    <string name="clear">Clear</string>
     <string name="cd_filter_sort">Filter/sort</string>
     <string name="read_status_header">Read status</string>
     <string name="sort_header">Sort</string>
@@ -133,6 +136,7 @@
     <string name="pref_library_columns">Items per row</string>
     <string name="label_auto">Auto</string>
     <string name="sort_name">Name</string>
+    <string name="sort_book_number">Volume number</string>
     <string name="sort_date_added">Date added</string>
     <string name="sort_date_updated">Date updated</string>
     <string name="sort_date_read">Date read</string>
@@ -225,7 +229,7 @@
     <string name="settings_eink_mode">E-Ink mode</string>
     <string name="settings_eink_mode_summary">Reduce animations and adapt colors to your E Ink screen.</string>
     <string name="settings_eink_disable_animation">Disable animations</string>
-    <string name="settings_eink_disable_animation_summary">Every animation forces a full-screen refresh, which leaves ghosting and drains battery</string>
+    <string name="settings_eink_disable_animation_summary">Reduce screen updates during transitions to help limit ghosting and battery use.</string>
     <string name="settings_eink_render_grayscale">Grayscale pages</string>
     <string name="settings_eink_render_grayscale_summary">Quantize pages to the panel\'s real gray levels for cleaner gradients</string>
     <string name="settings_eink_keep_color_pages">Keep color pages in color</string>
@@ -376,7 +380,7 @@
     <string name="remote_cache_confirm_msg">\"%1$s\" is about %2$d MB. This format (or server) cannot be read page by page, so the whole file must be downloaded first.\n\nStart caching now?</string>
     <string name="remote_cache_confirm_ok">Cache it</string>
     <string name="storage_remote_confirm_title">Large-file cache confirmation</string>
-    <string name="storage_remote_confirm_hint">Ask before caching remote archives (WebDAV / 115) larger than this; 0 = never ask</string>
+    <string name="storage_remote_confirm_hint">Ask before caching WebDAV or 115 archives larger than this size. Enter 0 to skip the prompt.</string>
     <string name="onboarding_cloud115">115 Cloud</string>
     <string name="onboarding_cloud115_desc">Direct OpenAPI access: faster listing and archive reads, no Alist needed</string>
     <string name="perm_dialog_title">All-files access recommended</string>
@@ -391,15 +395,28 @@
     <string name="storage_webdav_cache">Clear remote cache</string>
     <string name="storage_webdav_cache_desc">Pages you have read from WebDAV/SMB zip/cbz are cached on disk (zero network on revisit); rar/7z archives are cached whole when opened;\nshared limit, oldest entries evicted above it. Lowering the limit applies on next write.</string>
     <string name="storage_cache_range">200 MB – 4 GB, 200 MB steps (default 1 GB)</string>
-    <string name="storage_cache_usage">Used: </string>
+    <string name="cache_measuring">Checking size…</string>
+    <string name="cache_clearing">Clearing cache…</string>
+    <string name="cache_size_unavailable">Size unavailable</string>
+    <string name="cache_clear_failed">Could not confirm that the cache was cleared. Try again.</string>
+    <string name="cache_clear_remaining">Some cached files remain. Try again later.</string>
+    <string name="remote_clear_detail">Remove cached pages and whole files? You may need a connection to read them again. Downloaded books and reading progress stay on this device.</string>
+    <string name="cover_clear_detail">Remove local, SMB, WebDAV and 115 covers? They will be rebuilt as you browse. Komga previews will stay on this device.</string>
+    <string name="preview_clear_detail">Remove previews for all Komga sources? They will reload when online. Downloaded books and reading progress stay on this device.</string>
+    <string name="storage_cache_usage">%1$s used</string>
+    <string name="storage_remote_confirm_off">Do not ask before caching</string>
+    <string name="storage_cache_limit_range">Enter a whole number from 0 to %1$d.</string>
+    <string name="pdf_cache_limit_error">This PDF exceeds the cache limit. Increase it in Settings → Storage.</string>
+    <string name="pdf_cache_space_error">There is not enough space for a temporary copy of this PDF. Free up storage and try again.</string>
+    <string name="pdf_cache_incomplete">The PDF transfer was incomplete. Reopen the book to try again.</string>
     <string name="storage_cache_limit_title">Cache limit (MB)</string>
-    <string name="storage_cache_limit_unlimited">Unlimited (tap to set)</string>
+    <string name="storage_cache_limit_unlimited">No cleanup at startup. File size limits still apply.</string>
     <string name="storage_cache_limit_hint">oldest trimmed at startup</string>
-    <string name="storage_cache_limit_desc">On app start, if total remote cache exceeds this value, the oldest entries are deleted. 0 = unlimited.</string>
-    <string name="storage_cache_limit_input">Limit (MB)</string>
-    <string name="storage_cache_limit_saved">Saved: %1$d MB (0 = unlimited)</string>
+    <string name="storage_cache_limit_desc">At startup, Minkon removes the oldest files if the cache exceeds this limit. It also limits the size of PDFs that need a temporary copy. Enter 0 to skip startup cleanup and use the default file limit.</string>
+    <string name="storage_cache_limit_input">Size (MB)</string>
+    <string name="storage_cache_limit_saved">Saved %1$d MB</string>
     <string name="storage_cover_cache">Clear cover cache</string>
-    <string name="storage_cover_cache_desc">Local / SMB / WebDAV cover thumbnails. Rebuilt automatically while browsing; reading progress is unaffected. Komga covers are managed separately under Library → Previews.</string>
+    <string name="storage_cover_cache_desc">Clear local, SMB, WebDAV and 115 covers. Manage Komga previews in Settings → Komga.</string>
     <string name="label_webdav">WebDAV</string>
     <string name="webdav_cover_concurrency">WebDAV cover fetch concurrency</string>
     <string name="webdav_cover_concurrency_summary">High concurrency may trigger server rate limiting — choose carefully</string>

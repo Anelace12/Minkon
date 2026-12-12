@@ -283,6 +283,7 @@ internal fun ListsTab(
     }
     pendingDelete?.let { target ->
         ListChangeConfirmation(
+            client = client,
             title = R.string.confirm_delete_title,
             message = stringResource(
                 target.kind.deleteMessage, target.name,

@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_name_collision">已有同名備份，請重試。</string>
+    <string name="backup_cannot_write">無法建立或寫入備份檔。</string>
+    <string name="backup_cannot_publish">無法完成備份，請檢查資料夾權限與可用空間。</string>
+    <string name="backup_choose_again">匯出已結束，請重新建立備份。</string>
+    <string name="backup_directory_unavailable">無法讀取備份資料夾，請檢查權限或選擇其他檔案。</string>
+    <string name="backup_folder_title">從 backup/ 還原</string>
+    <string name="backup_folder_empty">此資料夾中沒有備份檔。</string>
+    <string name="backup_other_file">從其他檔案匯入</string>
+    <string name="backup_credentials_choice">密碼留空時，僅備份來源設定，略過登入資訊。設定密碼後，登入資訊會一併加密備份，方便在其他裝置上還原。</string>
+    <string name="backup_in_folder">已儲存至 backup/%1$s</string>
+</resources>

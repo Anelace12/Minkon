@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="reader_sync_pending">待同步 · 立即同步</string>
-    <string name="reader_sync_offline">离线 · 待同步</string>
-    <string name="reader_sync_sending">同步中…</string>
-    <string name="reader_sync_failed">同步失败 · 重试</string>
-    <string name="reader_bookmark_list">书签列表</string>
-</resources>

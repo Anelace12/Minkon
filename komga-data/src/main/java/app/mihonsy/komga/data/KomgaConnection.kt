@@ -1,6 +1,7 @@
 package app.mihonsy.komga.data
 
 import kotlinx.serialization.Serializable
+import java.net.URI
 
 /**
  * Komga 服务器连接配置。
@@ -33,8 +34,22 @@ data class KomgaConnection(
  * 与 WebDAV / SMB 连接的 displayName 口径一致——每家连接在「来源管理」里都是
  * 一条独立来源，名称即用户的标签。
  */
-fun KomgaConnection.displayName(): String =
-    name.ifBlank { baseUrl.substringAfter("//").substringBefore("/") }
+fun KomgaConnection.displayName(): String = komgaDisplayName(name, baseUrl)
+
+/** Old connection lists without UUIDs used the endpoint as their shelf key. */
+val KomgaConnection.selectionId: String get() = id.ifBlank { baseUrl }
+
+fun komgaDisplayName(name: String, baseUrl: String): String {
+    val label = name.trim()
+    // Older forms used the entire host field as a default, even if it included
+    // a URL with user information, a private path or a query string.
+    val address = baseUrl.trim()
+    val legacyLabel = label == address ||
+        (label.any { it in "@/?#" } && address.substringAfter("://").startsWith(label))
+    if (label.isNotBlank() && !legacyLabel) return label
+    val endpoint = runCatching { URI(address) }.getOrNull()
+    return endpoint?.host?.let { host -> if (endpoint.port < 0) host else "$host:${endpoint.port}" } ?: "Komga"
+}
 
 /**
  * 认证状态：成功后持有会话 token（X-Auth-Token），后续请求复用。

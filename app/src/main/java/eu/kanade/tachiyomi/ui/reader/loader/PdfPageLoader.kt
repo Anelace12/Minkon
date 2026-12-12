@@ -13,6 +13,7 @@ import java.security.MessageDigest
 import android.content.Context
 import android.graphics.Bitmap
 import com.hippo.unifile.UniFile
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.diagnostic.DiagLog
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -29,6 +30,14 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import tachiyomi.core.common.util.lang.withIOContext
+
+internal class PdfCacheBudget(private val limit: Long, private val free: Long) {
+    fun failure(bytes: Long): Int? = when {
+        bytes > free -> R.string.pdf_cache_space_error
+        bytes > limit -> R.string.pdf_cache_limit_error
+        else -> null
+    }
+}
 
 /**
  * 本地 / 远程 PDF 页加载器。
@@ -363,7 +372,7 @@ internal class PdfPageLoader private constructor(
                         val count = input.read(buffer)
                         if (count == -1) break
                         copied += count
-                        if (copied > budget) throw IOException("PDF exceeds cache budget")
+                        budget.failure(copied)?.let { throw IOException(context.getString(it)) }
                         output.write(buffer, 0, count)
                         if (size > 0) progressReporter?.invoke(copied.toFloat() / size)
                     }
@@ -392,7 +401,7 @@ internal class PdfPageLoader private constructor(
                     currentCoroutineContext().ensureActive()
                     val count = minOf(1L shl 20, size - offset).toInt()
                     val bytes = source.read(offset, count)
-                    if (bytes.isEmpty()) throw IOException("Incomplete PDF transfer")
+                    if (bytes.isEmpty()) throw IOException(context.getString(R.string.pdf_cache_incomplete))
                     output.write(bytes)
                     offset += bytes.size
                     progressReporter?.invoke(offset.toFloat() / size)
@@ -415,18 +424,24 @@ internal class PdfPageLoader private constructor(
     private suspend fun stagePdf(
         key: String,
         size: Long,
-        write: suspend (FileOutputStream, Long) -> Unit,
+        write: suspend (FileOutputStream, PdfCacheBudget) -> Unit,
     ): String {
         val directory = File(context.cacheDir, "remote_pdf").apply { mkdirs() }
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
         val file = File(directory, digest.joinToString("") { "%02x".format(it) })
-        if (size > 0 && file.isFile && file.length() == size) return file.absolutePath
-        val budget = minOf(CacheLimits.maxBytes(context), directory.usableSpace)
-        if (size > budget) throw IOException("Insufficient space to cache this PDF")
+        if (size > 0 && file.isFile && file.length() == size) {
+            file.setLastModified(System.currentTimeMillis())
+            return file.absolutePath
+        }
+        val budget = PdfCacheBudget(CacheLimits.maxBytes(context), directory.usableSpace)
+        budget.failure(size)?.let { throw IOException(context.getString(it)) }
         val part = File.createTempFile("pdf", ".part", directory)
         try {
             FileOutputStream(part).use { write(it, budget) }
-            if (size > 0 && part.length() != size) throw IOException("Incomplete PDF transfer")
+            currentCoroutineContext().ensureActive()
+            if (part.length() == 0L || (size > 0 && part.length() != size)) {
+                throw IOException(context.getString(R.string.pdf_cache_incomplete))
+            }
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             return file.absolutePath
         } finally {

@@ -18,6 +18,9 @@
         <changelogtext>When a replacement volume has a different page count, the reader checks for updated pages and images before marking it as finished.</changelogtext>
         <changelogtext>Long-press to remove one item from a collection or reading list. Review the name and count before deleting an entire list. Reload if the list has changed.</changelogtext>
         <changelogtext>Compare the local and server positions before choosing where to resume. If the server page is outside the local copy, the dialog shows the local page count so you can check the edition.</changelogtext>
+        <changelogtext>Library and Lists switch to a newly added Komga source. With multiple accounts, check the source in the toolbar and before removing items.</changelogtext>
+        <changelogtext>Changing the app language keeps your place in Appearance. Cache dialogs explain what will be cleared. Temporary files in use are kept.</changelogtext>
+        <changelogtext>Minkon can start and open Komga books on devices without Android System WebView. Web sign-in still requires WebView.</changelogtext>
         <changelogtext>Gamma now works on Android 12 and 12L. On versions before Android 13, close reader settings to see the change.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">

@@ -1,16 +1,16 @@
 <resources>
-    <string name="bench_title">Upscaling benchmark</string>
-    <string name="bench_sample">Built-in sample</string>
-    <string name="bench_viewport">Current reading view</string>
-    <string name="bench_method">Both algorithms use the same input and scale. Times are median kernel times after warm-up, excluding capture and display.</string>
-    <string name="bench_memory">Estimated working memory %.1f MiB</string>
-    <string name="bench_running">Testing %1$s</string>
+    <string name="bench_title">超分算法开销测试</string>
+    <string name="bench_sample">内置范例图</string>
+    <string name="bench_viewport">当前阅读画面</string>
+    <string name="bench_method">同图、同倍率，预热后取多次缩放耗时中位数。采集和显示不计时。</string>
+    <string name="bench_memory">预计工作内存 %.1f MiB</string>
+    <string name="bench_running">正在测试 %1$s</string>
     <string name="bench_milliseconds">%.1f ms</string>
-    <string name="bench_failed">Test failed. Try a lower scale.</string>
-    <string name="bench_use">Use</string>
-    <string name="bench_start">Run test</string>
-    <string name="bench_capture_failed">Cannot read this view. Wait for the page to load or use the sample in Reading settings.</string>
-    <string name="bench_memory_limit">Memory is limited. Lower the scale or try again later.</string>
-    <string name="bench_no_engine">The CPU resampler could not be loaded.</string>
-    <string name="bench_sampled">The %1$d × %2$d input was sampled to fit the memory budget.</string>
+    <string name="bench_failed">运行失败，请降低倍率后重试。</string>
+    <string name="bench_use">采用</string>
+    <string name="bench_start">开始测试</string>
+    <string name="bench_capture_failed">无法读取当前画面，请等待页面加载或使用设置里的范例图。</string>
+    <string name="bench_memory_limit">当前可用内存不足，请减少倍率或稍后再试。</string>
+    <string name="bench_no_engine">当前设备无法加载 CPU 缩放引擎。</string>
+    <string name="bench_sampled">受内存预算限制，原图 %1$d × %2$d 已等比缩小后测试。</string>
 </resources>

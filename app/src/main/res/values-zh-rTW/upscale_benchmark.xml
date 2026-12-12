@@ -1,0 +1,16 @@
+<resources>
+    <string name="bench_title">超分效能測試</string>
+    <string name="bench_sample">內建範例圖</string>
+    <string name="bench_viewport">目前閱讀畫面</string>
+    <string name="bench_method">使用相同的圖片與倍率，暖機後取多次縮放耗時的中位數，不含擷取與顯示時間。</string>
+    <string name="bench_memory">預估記憶體用量 %.1f MiB</string>
+    <string name="bench_running">正在測試 %1$s</string>
+    <string name="bench_milliseconds">%.1f ms</string>
+    <string name="bench_failed">測試失敗，請降低倍率後重試。</string>
+    <string name="bench_use">採用</string>
+    <string name="bench_start">開始測試</string>
+    <string name="bench_capture_failed">無法擷取目前畫面，請等頁面載入後再試，或使用「閱讀」設定中的範例圖。</string>
+    <string name="bench_memory_limit">可用記憶體不足，請降低倍率或稍後再試。</string>
+    <string name="bench_no_engine">無法載入 CPU 縮放引擎。</string>
+    <string name="bench_sampled">為節省記憶體，已將 %1$d × %2$d 的原圖等比例縮小後再測試。</string>
+</resources>

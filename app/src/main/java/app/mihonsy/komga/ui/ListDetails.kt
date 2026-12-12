@@ -1,5 +1,6 @@
 package app.mihonsy.komga.ui
 
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,11 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaAuthException
+import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
 import eu.kanade.tachiyomi.R
@@ -175,6 +178,7 @@ internal fun <T> rememberListDetail(
 
 @Composable
 internal fun ListChangeConfirmation(
+    client: KomgaApiClient,
     @StringRes title: Int,
     message: String,
     @StringRes action: Int,
@@ -184,11 +188,36 @@ internal fun ListChangeConfirmation(
 ) {
     // The question identifies the action. On a short screen give that space to the name.
     val compact = LocalWindowInfo.current.containerDpSize.height < 480.dp
+    val app = LocalContext.current.applicationContext
+    val prefs = remember(app) { KomgaPreferences(app) }
+    val source = remember(client, prefs) {
+        val accounts = prefs.connections()
+        komgaShelfLabel(shelfAccount(client.readerScope, accounts), accounts)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = if (compact) null else ({ Text(stringResource(title)) }),
-        text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(stringResource(action)) } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (source != null) {
+                    Text(stringResource(R.string.shelf_source_context, source), style = MaterialTheme.typography.titleSmall)
+                }
+                Text(message)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = enabled,
+                onClick = {
+                    if (shelfAccount(client.readerScope, prefs.connections()) != null) {
+                        onConfirm()
+                    } else {
+                        onDismiss()
+                        Toast.makeText(app, R.string.dashboard_connection_invalid, Toast.LENGTH_LONG).show()
+                    }
+                },
+            ) { Text(stringResource(action)) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

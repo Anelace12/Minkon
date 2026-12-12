@@ -26,6 +26,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -114,6 +117,9 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
 import app.mihonsy.komga.data.KomgaPreferences
+import app.mihonsy.komga.data.displayName
+import app.mihonsy.komga.data.komgaDisplayName
+import app.mihonsy.komga.data.selectionId
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import app.mihonsy.komga.data.DashboardPreferences
@@ -419,7 +425,7 @@ internal fun AddSourceFlow(
                     // Komga 激活连接变化（新增 / 编辑激活项）→ 重启主界面重拉数据（沿用 M1 行为）。
                     onActiveChanged = {
                         draft.open(AddSourceScreen.TypeSelect)
-                        if (onSaved != null) onSaved(SOURCE_ID_KOMGA_PREFIX + prefs.activeConnectionId) else restartMainFlow(context)
+                        if (onSaved != null) onSaved(prefs.connection().shelfId) else restartMainFlow(context)
                     },
                 )
 
@@ -439,15 +445,17 @@ internal fun AddSourceFlow(
 
     // 删除确认（Komga）：删激活连接 → 删后重启主界面；非激活 → 仅刷新列表。
     deleteKomga?.let { conn ->
+        val label = komgaShelfLabel(conn, prefs.connections()) ?: conn.displayName()
         AlertDialog(
             onDismissRequest = { deleteKomga = null },
             title = { Text(composeStringResource(R.string.addsrc_delete_title)) },
-            text = { Text(composeStringResource(R.string.addsrc_delete_msg, connDisplayName(conn.name, conn.baseUrl))) },
+            text = { Text(composeStringResource(R.string.addsrc_delete_msg, label)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         deleteKomga = null
-                        val wasActive = prefs.activeConnectionId == conn.id
+                        if (editableKomgaSource(conn.shelfId, prefs.connections()) != conn) return@TextButton
+                        val wasActive = prefs.activeConnectionId == conn.selectionId
                         prefs.deleteConnection(conn.id)
                         if (wasActive) {
                             // 剩余连接（若有）自动成为激活项；重启后用新连接重拉数据。
@@ -857,9 +865,10 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
         // 用文字徽章，避免和 WebDAV 的云图标在列表里分不出来。
         SourceKind.Cloud115 -> SourceBadgeSpec.Letter("115")
     }
-    // 连接 id：Komga / WebDAV / SMB / 115 一律从条目 id 剥掉各自前缀（条目 id = 前缀 + connId）。
+    // Legacy Komga entries can have a URL as their shelf key and an empty stored id.
+    val editable = if (entry.kind == SourceKind.Komga) editableKomgaSource(entry.id, komgaConns) else null
     val connId = when (entry.kind) {
-        SourceKind.Komga -> entry.id.removePrefix(SourceVisibilityStore.ID_KOMGA_CONN_PREFIX)
+        SourceKind.Komga -> editable?.id
         SourceKind.WebDav -> entry.id.removePrefix(SourceVisibilityStore.ID_WEBDAV_PREFIX)
         SourceKind.Smb -> entry.id.removePrefix(SourceVisibilityStore.ID_SMB_PREFIX)
         SourceKind.Cloud115 -> entry.id.removePrefix(SourceVisibilityStore.ID_CLOUD115_PREFIX)
@@ -878,30 +887,29 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
             val c = smbConns.firstOrNull { it.id == connId }
             c?.let { { onRequestDeleteSmb(it) } }
         }
-        SourceKind.Komga -> {
-            val c = komgaConns.firstOrNull { it.id == connId }
-            c?.let { { onRequestDeleteKomga(it) } }
-        }
+        SourceKind.Komga -> editable?.let { { onRequestDeleteKomga(it) } }
         SourceKind.Cloud115 -> {
             val c = cloud115Conns.firstOrNull { it.id == connId }
             c?.let { { onRequestDeleteCloud115(it) } }
         }
         SourceKind.Local -> null
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 徽章 + 名称整体可点（打开对应来源管理）；右侧操作按钮独立，避免误触。
+    val identity: @Composable (Modifier) -> Unit = { modifier ->
         Box(
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(connId) },
+            modifier = modifier.heightIn(min = 48.dp).clickable(
+                enabled = entry.kind != SourceKind.Komga || editable != null,
+                role = Role.Button,
+            ) { onOpen(connId) },
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SourceBadge(badgeSpec)
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text(entry.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        entry.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
                     // 只有本地需要「内置」说明；Komga / WebDAV / SMB 每连接已是一条独立来源，
                     // 名称本身就是身份，不再需要副标题。
                     val sub = if (entry.kind == SourceKind.Local) {
@@ -915,6 +923,8 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
                 }
             }
         }
+    }
+    val controls: @Composable () -> Unit = {
         // 所有来源都有显隐开关：本地用内置来源 id，Komga / WebDAV / SMB 用连接级 id
         // （即条目 id），因此这里恒有值，无需占位分支。
         // SY: 眼睛点击改为弹「聚合页最近显示」滑块弹窗（0 = 隐藏 = 闭眼，1..7 = 条数）；
@@ -949,6 +959,20 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
             Spacer(Modifier.size(48.dp))
         }
         dragHandle()
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        // Four 48 dp actions and the badge used to leave 50 dp for the source name.
+        if (maxWidth < 236.dp + 128.dp * LocalDensity.current.fontScale) {
+            Column {
+                identity(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { controls() }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                identity(Modifier.weight(1f))
+                controls()
+            }
+        }
     }
 }
 
@@ -1481,10 +1505,11 @@ private fun KomgaFormPage(
 
     fun buildConn(): KomgaConnection {
         val scheme = if (useHttps) "https" else "http"
+        val baseUrl = komgaBaseUrl(scheme, host, port, path)
         return KomgaConnection(
             id = connId ?: java.util.UUID.randomUUID().toString(),
-            name = name.trim().ifBlank { host.trim() },
-            baseUrl = komgaBaseUrl(scheme, host, port, path),
+            name = komgaDisplayName(name, baseUrl),
+            baseUrl = baseUrl,
             authType = authType,
             apiKey = apiKey.trim(),
             username = username.trim(),
@@ -1667,15 +1692,16 @@ private fun KomgaFormPage(
             Button(
                 onClick = {
                     val conn = buildConn()
-                    val wasActive = connId != null && prefs.activeConnectionId == connId
+                    val wasActive = existing?.selectionId == prefs.activeConnectionId
                     prefs.saveConnection(conn)
                     if (connId == null || wasActive) {
                         // 新增 / 编辑的是激活连接：设为激活并重启主界面用新连接重拉数据。
-                        prefs.setActiveConnection(conn.id)
+                        if (connId == null) prefs.activateNewKomgaSource(conn)
+                        else if (conn.id.isBlank()) prefs.setActiveConnection(conn.selectionId)
                         onActiveChanged()
                     } else {
                         // 编辑非激活连接：仅落盘，返回类型选择页。
-                        onSavedInactive(SOURCE_ID_KOMGA_PREFIX + conn.id)
+                        onSavedInactive(conn.shelfId)
                     }
                 },
                 enabled = host.isNotBlank() && validSourcePort(port),
@@ -1762,12 +1788,6 @@ private fun FieldLabel(text: String) {
         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
     )
 }
-
-/** Komga 连接显示名：name 为空时退回 host（与保存逻辑一致，覆盖迁移数据）。 */
-private fun connDisplayName(name: String, baseUrl: String): String =
-    name.ifBlank { parseHttpUrl(baseUrl).host.ifBlank { baseUrl } }
-
-
 
 /** Komga 激活连接变化后重启主界面（对齐 KomgaConnectActivity.restartMain 的 M1 行为）。 */
 private fun restartMainFlow(context: android.content.Context) {

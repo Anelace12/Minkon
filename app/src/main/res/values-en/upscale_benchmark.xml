@@ -1,0 +1,16 @@
+<resources>
+    <string name="bench_title">Upscaling benchmark</string>
+    <string name="bench_sample">Built-in sample</string>
+    <string name="bench_viewport">Current reading view</string>
+    <string name="bench_method">Both algorithms use the same input and scale. Times are median kernel times after warm-up, excluding capture and display.</string>
+    <string name="bench_memory">Estimated working memory %.1f MiB</string>
+    <string name="bench_running">Testing %1$s</string>
+    <string name="bench_milliseconds">%.1f ms</string>
+    <string name="bench_failed">Test failed. Try a lower scale.</string>
+    <string name="bench_use">Use</string>
+    <string name="bench_start">Run test</string>
+    <string name="bench_capture_failed">Cannot read this view. Wait for the page to load or use the sample in Reading settings.</string>
+    <string name="bench_memory_limit">Memory is limited. Lower the scale or try again later.</string>
+    <string name="bench_no_engine">The CPU resampler could not be loaded.</string>
+    <string name="bench_sampled">The %1$d × %2$d input was sampled to fit the memory budget.</string>
+</resources>

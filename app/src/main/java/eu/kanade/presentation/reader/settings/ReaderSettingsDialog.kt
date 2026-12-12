@@ -99,7 +99,7 @@ fun ReaderSettingsDialog(
                         ReaderOption(
                             selected = enhance,
                             onClick = { enhance = true },
-                            label = { Text(stringResource(MR.strings.pref_image_enhancement_group)) },
+                            label = { Text(androidString(R.string.ui_image_enhance)) },
                         )
                     }
                     if (enhance) ImageEnhancementPage(screenModel, capture) else ColorFilterPage(screenModel)

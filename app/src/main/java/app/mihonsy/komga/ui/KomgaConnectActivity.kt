@@ -44,6 +44,7 @@ import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
 import app.mihonsy.komga.data.KomgaPreferences
+import app.mihonsy.komga.data.komgaDisplayName
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource as ctxStringRes
 import tachiyomi.i18n.MR
@@ -96,7 +97,7 @@ private fun KomgaConnectScreen(editId: String? = null) {
     fun doConnect(testOnly: Boolean) {
         val conn = KomgaConnection(
             id = editId ?: java.util.UUID.randomUUID().toString(),
-            name = name.trim().ifBlank { hostOf(baseUrl.trim()) },
+            name = komgaDisplayName(name, baseUrl),
             baseUrl = baseUrl.trim(),
             authType = authType,
             apiKey = apiKey.trim(),
@@ -119,7 +120,7 @@ private fun KomgaConnectScreen(editId: String? = null) {
                     // 编辑的是当前激活服务器 → 重启主界面；
                     // 编辑非激活服务器 → 直接返回（上层设置页）
                     if (editId == null) {
-                        prefs.setActiveConnection(conn.id)
+                        prefs.activateNewKomgaSource(conn)
                         restartMain(context)
                     } else if (prefs.activeConnectionId == conn.id) {
                         restartMain(context)
@@ -271,13 +272,6 @@ private fun KomgaConnectScreen(editId: String? = null) {
             }
         }
     }
-}
-
-private fun hostOf(url: String): String {
-    return runCatching {
-        val u = java.net.URI(url)
-        u.host.takeIf { it.isNotBlank() } ?: url
-    }.getOrDefault(url)
 }
 
 /** 重启主界面，使所有 composable 用新的激活连接重新拉取数据。 */

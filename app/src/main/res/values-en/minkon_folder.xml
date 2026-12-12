@@ -1,0 +1,12 @@
+<resources>
+    <string name="minkon_folder_title">Minkon folder</string>
+    <string name="minkon_folder_choose">Choose a folder</string>
+    <string name="minkon_folder_children">download/ offline books · backup/ backups · local/ local comics · pictures/ saved images</string>
+    <string name="minkon_folder_error">Could not set the folder. Choose a writable location. %1$s</string>
+    <string name="minkon_folder_unavailable">Folder unavailable. Reauthorize it in Settings → Storage.</string>
+    <string name="minkon_folder_other">Choose another folder</string>
+    <string name="minkon_folder_use_local">Use local/</string>
+    <string name="minkon_local_folder">Local comics folder</string>
+    <string name="minkon_local_folder_choice">Read from local/ in the Minkon folder or choose your existing comics folder.</string>
+    <string name="minkon_picker_missing">The system folder picker is unavailable</string>
+</resources>

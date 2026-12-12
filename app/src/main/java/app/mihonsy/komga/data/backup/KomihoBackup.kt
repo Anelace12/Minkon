@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import app.mihonsy.komga.applyAppLanguageToPlatform
 import app.mihonsy.komga.data.DashboardPreferences
 import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
@@ -21,6 +22,8 @@ import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
 import app.mihonsy.komga.source.KomgaSource
 import mihon.core.common.archive.WebDavRandomAccessSource
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -234,13 +237,15 @@ object KomihoBackup {
      * 导出与导入**共用这一个判据**：只在导出端过滤挡不住「远端旧快照把本地改回去」——
      * 旧备份里是带这些键的，导入端必须同样跳过。以后加分组只改这里。
      */
-    private fun includesInKomgaPrefs(key: String, content: Set<String>): Boolean = when {
-        key in KomgaPreferences.NEVER_SYNC_PREF_KEYS -> false
-        key in KomgaPreferences.DISPLAY_PREF_KEYS ->
+    internal fun includesInKomgaPrefs(entry: PrefEntry, content: Set<String>): Boolean = when (entry.k) {
+        KomgaPreferences.KEY_APP_LANGUAGE ->
+            KomihoSync.CONTENT_DISPLAY_PREFS in content && entry.t == 0 && KomgaPreferences.isSupportedAppLanguage(entry.v)
+        in KomgaPreferences.NEVER_SYNC_PREF_KEYS -> false
+        in KomgaPreferences.DISPLAY_PREF_KEYS ->
             KomihoSync.CONTENT_DISPLAY_PREFS in content
-        key in KomgaPreferences.KOMGA_UI_PREF_KEYS ->
+        in KomgaPreferences.KOMGA_UI_PREF_KEYS ->
             KomihoSync.CONTENT_KOMGA_HOME in content
-        key in KomgaPreferences.READER_PREF_KEYS ->
+        in KomgaPreferences.READER_PREF_KEYS ->
             KomihoSync.CONTENT_READER_SETTINGS in content
         else -> KomihoSync.CONTENT_SOURCE_CONFIG in content
     }
@@ -261,7 +266,7 @@ object KomihoBackup {
         val parents = chapters.mapTo(mutableSetOf()) { it.mangaUrl }
         fun keepManga(url: String) = includesHistory(url, content) || url in parents
         return remote.copy(
-            komgaPrefs = remote.komgaPrefs.filter { includesInKomgaPrefs(it.k, content) },
+            komgaPrefs = remote.komgaPrefs.filter { includesInKomgaPrefs(it, content) },
             hudProfiles = if (reader) remote.hudProfiles else emptyMap(),
             readerTitleUseMetadata = remote.readerTitleUseMetadata.takeIf { reader },
             smbConnections = if (sources) remote.smbConnections else emptyList(),
@@ -316,7 +321,7 @@ object KomihoBackup {
         //    Only password-protected exports carry the authentication fields.
         KomgaPreferences(context).connections()
         val komgaPrefs = readRawPrefs(context, "komga_connection")
-            .filter { it.k !in legacyCredentialKeys && includesInKomgaPrefs(it.k, content) }
+            .filter { it.k !in legacyCredentialKeys && includesInKomgaPrefs(it, content) }
             .let { exportKomgaConnections(it, includeCredentials) }
 
         // 2) SMB / WebDAV 连接（含凭据解密）
@@ -658,7 +663,7 @@ object KomihoBackup {
         // Credential-bearing imports encrypt incoming plaintext for the destination device.
         // Redacted snapshots can update settings without erasing a matching local sign-in.
         val prefStore = Injekt.get<PreferenceStore>()
-        val komgaPrefs = payload.komgaPrefs.filter { includesInKomgaPrefs(it.k, content) }
+        val komgaPrefs = payload.komgaPrefs.filter { includesInKomgaPrefs(it, content) }
         val komgaIdRemap = mutableMapOf<String, String>()
         restoreRawPrefs(context, "komga_connection", restoreKomgaConnections(
             context, komgaPrefs, fileEncrypted, payload.credentialsOmitted, komgaIdRemap, syncing,
@@ -707,7 +712,11 @@ object KomihoBackup {
         // 4–5) Even an encrypted backup can contain history without source settings.
         val safe = excludeUnmappedLogins(payload, smb, dav)
         restoreDashboard(safe.dashboard?.let(ids::dashboard))
-        return restoreLocalData(safe, smbIdRemap, webdavIdRemap)
+        val summary = restoreLocalData(safe, smbIdRemap, webdavIdRemap)
+        if (komgaPrefs.any { it.k == KomgaPreferences.KEY_APP_LANGUAGE }) {
+            withContext(Dispatchers.Main.immediate) { context.applicationContext.applyAppLanguageToPlatform() }
+        }
+        return summary
     }
 
     internal fun excludeUnmappedLogins(

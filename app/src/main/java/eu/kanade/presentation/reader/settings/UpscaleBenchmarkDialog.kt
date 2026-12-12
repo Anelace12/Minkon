@@ -21,7 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
@@ -58,7 +58,7 @@ private fun UpscaleBenchmarkDialog(preferences: ReaderPreferences, viewport: (su
     var report by remember { mutableStateOf<CpuBenchmarkReport?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf("") }
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val genericError = stringResource(R.string.bench_failed)
     fun start() {
         if (job != null) return
@@ -76,7 +76,7 @@ private fun UpscaleBenchmarkDialog(preferences: ReaderPreferences, viewport: (su
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: CpuBenchmarkException) {
-                error = context.getString(when (failure.reason) {
+                error = resources.getString(when (failure.reason) {
                     CpuBenchmarkFailure.MEMORY_LIMIT -> R.string.bench_memory_limit
                     CpuBenchmarkFailure.ENGINE_UNAVAILABLE -> R.string.bench_no_engine
                     else -> R.string.bench_failed

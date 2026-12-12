@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import app.mihonsy.komga.data.storage.MinkonFolder
@@ -31,6 +32,7 @@ import uy.kohesive.injekt.api.get
 @Composable
 internal fun MinkonFolderSettings() {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val prefs = remember { Injekt.get<StoragePreferences>() }
     val root by prefs.minkonRoot.collectAsState()
     val local by prefs.localSourceRoot.collectAsState()
@@ -45,7 +47,7 @@ internal fun MinkonFolderSettings() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(context, context.getString(R.string.minkon_folder_error, e.localizedMessage.orEmpty()), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, resources.getString(R.string.minkon_folder_error, e.localizedMessage.orEmpty()), Toast.LENGTH_LONG).show()
             } finally {
                 saving = false
             }

@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -160,6 +161,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -171,7 +173,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -191,9 +192,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -489,7 +492,7 @@ internal fun buildSourceEntries(komgaConns: List<KomgaConnection>, localName: St
         .sortedBy { it.displayName().lowercase() }
         .forEach {
             entries.add(
-                SourceEntry(SOURCE_ID_KOMGA_PREFIX + it.id.ifBlank { it.baseUrl }, SourceKind.Komga, it.displayName()),
+                SourceEntry(it.shelfId, SourceKind.Komga, komgaShelfLabel(it, komgaConns) ?: it.displayName()),
             )
         }
     WebDavConnectionStore.all()
@@ -575,6 +578,7 @@ private fun KomgaMainScreen(
     tabSignal: MutableStateFlow<Int?>,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
     val tabDisk = remember { TabSnapshotDisk(context.applicationContext) }
     // SY: KomgaApiClient 的定义已下移到「当前来源」确定之后——Komga 现为
@@ -686,6 +690,11 @@ private fun KomgaMainScreen(
         mutableIntStateOf(if (prefs.hasConnection()) MainTab.Home.ordinal else MainTab.Browse.ordinal)
     }
 
+    // Keep the active preference page outside the shelf's saveable state provider.
+    // Locale and display-mode changes can recreate both the scaffold and its dialogs.
+    val appearanceOpen = rememberSaveable { mutableStateOf(false) }
+    val appearanceScroll = rememberLazyListState()
+
     // SY --> Komiho: 历史/书签「打开文件位置」→ 应用内跳转。navRequest 状态在此声明；
     // 跳转函数 openLocationInApp 定义在 selectSource 之后（局部函数不能前向引用）：
     // 本地条目 → 本地浏览 navRequest（相对当前根的路径）；WebDAV 条目 → 对应连接浏览
@@ -715,7 +724,7 @@ private fun KomgaMainScreen(
             currentTab = MainTab.Browse.ordinal
             Toast.makeText(
                 context,
-                context.getString(R.string.perm_granted_toast),
+                resources.getString(R.string.perm_granted_toast),
                 Toast.LENGTH_LONG,
             ).show()
         } else {
@@ -745,15 +754,8 @@ private fun KomgaMainScreen(
     // 来源 id 迁移：旧版单一 Komga 来源（"komga"）→ 激活连接的 "komga:<connId>"；
     // 空值则默认落到 Komga 激活连接（已有连接时）或本地。
     var currentSourceId by remember {
-        val stored = storagePreferences.browseSourceId.get()
-        val restored = when {
-            stored == SOURCE_ID_KOMGA_LEGACY ->
-                if (prefs.hasConnection()) SOURCE_ID_KOMGA_PREFIX + prefs.connection().id else SOURCE_ID_LOCAL
-            stored.isNotBlank() -> stored
-            prefs.hasConnection() -> SOURCE_ID_KOMGA_PREFIX + prefs.connection().id
-            else -> SOURCE_ID_LOCAL
-        }
-        mutableStateOf(restored)
+        val restored = restoredSourceId(storagePreferences.browseSourceId.get(), komgaConns, prefs.activeConnectionId)
+        mutableStateOf(availableSource(restored, sourceEntries).id)
     }
     // 迁移结果落盘一次，避免每次启动重复判断（写失败也无害）。
     LaunchedEffect(Unit) {
@@ -761,12 +763,12 @@ private fun KomgaMainScreen(
             storagePreferences.browseSourceId.set(currentSourceId)
         }
     }
-    val currentSourceEntry = sourceEntries.firstOrNull { it.id == currentSourceId } ?: sourceEntries.first()
+    val currentSourceEntry = availableSource(currentSourceId, sourceEntries)
     val currentIsFileSource = currentSourceEntry.kind.isFileSource
     val activeConnection = remember(komgaConns, currentSourceId, sourceVersion) {
-        val id = currentSourceEntry.id.removePrefix(SOURCE_ID_KOMGA_PREFIX)
-        komgaConns.firstOrNull { it.id == id }
-            ?: komgaConns.firstOrNull { it.id == prefs.activeConnectionId } ?: komgaConns.firstOrNull()
+        komgaConns.singleOrNull { it.shelfId == currentSourceEntry.id }
+            ?: komgaConns.singleOrNull { it.shelfId == SOURCE_ID_KOMGA_PREFIX + prefs.activeConnectionId }
+            ?: komgaConns.firstOrNull()
     }
     val client by remember(activeConnection) {
         lazy { KomgaApiClient(activeConnection ?: KomgaConnection(baseUrl = "http://127.0.0.1:1")) }
@@ -785,7 +787,7 @@ private fun KomgaMainScreen(
         android.util.Log.i(
             KOMGA_STARTUP_TAG,
             "cold start: behavior=$startupBehavior fileSource=$currentIsFileSource " +
-                "tabs=${visibleTabs.map { it.name }} src=${currentSourceId}",
+                "tabs=${visibleTabs.map { it.name }} sourceKind=${currentSourceEntry.kind}",
         )
         when (startupBehavior) {
             // 最近页
@@ -848,7 +850,7 @@ private fun KomgaMainScreen(
     fun discardOtherSourceFilter(entry: SourceEntry) {
         val request = activeFilter ?: return
         val owner = shelfAccount(request.account, komgaConns)
-        if (owner == null || entry.id != SOURCE_ID_KOMGA_PREFIX + owner.id) activeFilter = null
+        if (owner == null || entry.id != owner.shelfId) activeFilter = null
     }
 
     fun selectSource(entry: SourceEntry) {
@@ -923,10 +925,9 @@ private fun KomgaMainScreen(
             url.startsWith(KomgaSource.SERIES_URL_PREFIX) -> {
             val tail = url.removePrefix(KomgaSource.BOOK_URL_PREFIX).removePrefix(KomgaSource.SERIES_URL_PREFIX)
             if ('/' in tail) {
-                prefs.connections().firstOrNull { it.readerScope() == tail.substringBefore('/') }
-                    ?.let { SOURCE_ID_KOMGA_PREFIX + it.id }
+                shelfAccount(tail.substringBefore('/'), prefs.connections())?.shelfId
             } else {
-                prefs.connections().singleOrNull()?.let { SOURCE_ID_KOMGA_PREFIX + it.id }
+                prefs.connections().singleOrNull()?.shelfId
             }
         }
         // 连接匹配交给各来源的 store。
@@ -976,7 +977,7 @@ private fun KomgaMainScreen(
             val page = last.resumePage(DashboardPreferences.limitFor(sourceId) > 0) ?: return@LaunchedEffect
             val beforeLaunch = refreshSignal.value
             if (entry.kind == SourceKind.Komga) {
-                val conn = prefs.connections().firstOrNull { SOURCE_ID_KOMGA_PREFIX + it.id == sourceId }
+                val conn = prefs.connections().singleOrNull { it.shelfId == sourceId }
                     ?.takeIf { it.baseUrl.isNotBlank() } ?: return@LaunchedEffect
                 val client = KomgaApiClient(conn)
                 val id = last.chapterUrl.substringAfterLast('/')
@@ -1033,8 +1034,20 @@ private fun KomgaMainScreen(
     }
     val shelfCache = rememberTabDataCache<String, List<SeriesDto>>(activeConnection to sourceVersion, capacity = 2)
     val shelfPositions = rememberSaveableStateHolder()
-    // Komga 连接状态跟随 onResume 复查（从 KomgaConnectActivity 添加完返回时生效）。
-    LaunchedEffect(refreshTick, sourceVersion) { komgaConns = prefs.connections() }
+    // A nested library opened from a series tag can switch or remove sources.
+    // Reconcile the selection with the new account list before showing the old tabs.
+    LaunchedEffect(refreshTick, sourceVersion) {
+        val accounts = prefs.connections()
+        val saved = storagePreferences.browseSourceId.get()
+        if (saved != currentSourceId || accounts != komgaConns) {
+            val restored = restoredSourceId(saved, accounts, prefs.activeConnectionId)
+            val entry = availableSource(restored, buildSourceEntries(accounts, localName))
+            komgaConns = accounts
+            discardOtherSourceFilter(entry)
+            currentSourceId = entry.id
+            if (entry.id != saved) storagePreferences.browseSourceId.set(entry.id)
+        }
+    }
     // M3.12: search collapsed to an icon in the title row; expands the field.
     var searchOpen by androidx.compose.runtime.key(currentTab, currentSourceId) {
         rememberSaveable { mutableStateOf(false) }
@@ -1134,7 +1147,7 @@ private fun KomgaMainScreen(
             Toast.makeText(context, R.string.dashboard_connection_invalid, Toast.LENGTH_LONG).show()
             return@LaunchedEffect
         }
-        selectSource(SourceEntry(SOURCE_ID_KOMGA_PREFIX + owner.id, SourceKind.Komga, ""))
+        selectSource(SourceEntry(owner.shelfId, SourceKind.Komga, ""))
         activeFilter = request
         currentTab = MainTab.Library.ordinal
     }
@@ -1305,10 +1318,10 @@ private fun KomgaMainScreen(
             TopAppBar(
                 title = {
                     when {
-                        // Library tab：标题位只当页面名（库名不再占标题位），切库交给
-                        // 标题行下方的横向标签条（LibraryTabsRow），手机/平板一致。
-                        // 设置页与来源无关，显示页名。
-                        currentTabEnum == MainTab.Settings -> Text(MainTab.entries[currentTab].labelText())
+                        // Keep the library tabs for libraries. The title identifies the server.
+                        (currentTabEnum == MainTab.Library || currentTabEnum == MainTab.Lists) &&
+                            !currentIsFileSource && komgaConns.size > 1 ->
+                            ShelfTitle(currentTabEnum.labelText(), currentSourceEntry.name)
                         // 来源切换（含「来源管理」入口）：Komga 首页 = Home tab，
                         // 文件型来源（本地/WebDAV/SMB）首页 = Browse tab（无 Home tab）。
                         // 其余 tab 标题位 = 页名。
@@ -1808,6 +1821,8 @@ private fun KomgaMainScreen(
                         // SY <--
                         MainTab.Settings -> SettingsTab(
                             context,
+                            appearanceOpen = appearanceOpen,
+                            appearanceScroll = appearanceScroll,
                             onOpenSourceManagement = { showAddSource = true },
                             // SY: 分类子页 Dialog 内复刻 rail 所需的导航状态。
                             visibleTabs = visibleTabs,
@@ -3287,6 +3302,8 @@ fun LibrarySeriesCard(
 @Composable
 private fun SettingsTab(
     context: android.content.Context,
+    appearanceOpen: MutableState<Boolean>,
+    appearanceScroll: LazyListState,
     onOpenSourceManagement: () -> Unit,
     // SY: 分类子页（全屏 Dialog）内复刻 rail 所需的导航状态，与主布局 rail 同源。
     visibleTabs: List<MainTab>,
@@ -3298,7 +3315,7 @@ private fun SettingsTab(
     onUpdateAvailable: (Release) -> Unit,
 ) {
     val prefs = remember { KomgaPreferences(context.applicationContext) }
-    var showAppearance by remember { mutableStateOf(false) }
+    var showAppearance by appearanceOpen
     var showHome by remember { mutableStateOf(false) }
     var showHomePage by remember { mutableStateOf(false) }
     var showReaderSettings by remember { mutableStateOf(false) }
@@ -3308,16 +3325,6 @@ private fun SettingsTab(
     // SY --> Komiho: 高级子页（阅读器进度气泡缩略图等开关）
     var showAdvanced by remember { mutableStateOf(false) }
     // SY <--
-
-    // SY: 「预览图」设置项改为「清除预览图」整行点击弹确认框（取消上限滑块）。
-    // 实时统计 komga_covers 磁盘池占用，作为「已使用：XXMB」小字。
-    val previewCacheDir = java.io.File(context.cacheDir, "komga_covers")
-    fun previewCacheSizeBytes(): Long {
-        if (!previewCacheDir.exists()) return 0L
-        return previewCacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-    }
-    var previewUsedBytes by remember { mutableStateOf(previewCacheSizeBytes()) }
-    var showClearPreview by remember { mutableStateOf(false) }
 
     // SY: 分类子页内的 rail —— 与主布局同款 KomgaNavRail；点击其它 tab 先关掉全部
     // 设置子页（Dialog 层层叠着，只关当前层会被上层挡住），再执行跳转。
@@ -3332,7 +3339,6 @@ private fun SettingsTab(
         // SY --> Komiho
         showAdvanced = false
         // SY <--
-        showClearPreview = false
     }
     val settingsRail: (@Composable () -> Unit)? = if (useNavRail) ({
         KomgaNavRail(
@@ -3404,7 +3410,7 @@ private fun SettingsTab(
             railOnRight = railOnRight,
             onDismiss = { showAppearance = false },
             title = composeStringResource(R.string.settings_appearance),
-        ) { padding -> KomgaAppearanceSettings(Modifier.padding(padding), context) }
+        ) { padding -> KomgaAppearanceSettings(Modifier.padding(padding), context, appearanceScroll) }
     }
     if (showHome) {
         SettingsCategoryDialog(
@@ -3423,14 +3429,7 @@ private fun SettingsTab(
                     )
                 }
                 // Komiho (2026-11-04): 「显示系列标题 / 书籍标题」开关 —— 放在最末（清除预览图之后）。
-                item {
-                    TextPreferenceWidget(
-                        title = composeStringResource(R.string.settings_preview_images),
-                        subtitle = composeStringResource(R.string.storage_cache_usage) + formatCacheSize(previewUsedBytes),
-                        icon = Icons.Filled.Delete,
-                        onPreferenceClick = { showClearPreview = true },
-                    )
-                }
+                item { KomgaPreviewPreference() }
                 item {
                     val titlePrefs = remember { KomgaPreferences(context.applicationContext) }
                     var showTitles by remember { mutableStateOf(titlePrefs.showTitles) }
@@ -3671,34 +3670,6 @@ private fun SettingsTab(
         }
     }
     // SY <--
-    // SY: 「清除预览图」确认对话框（komga_covers 磁盘池）。架构与存储设置的远程/封面缓存一致。
-    if (showClearPreview) {
-        AlertDialog(
-            onDismissRequest = { showClearPreview = false },
-            title = { Text(composeStringResource(R.string.settings_preview_images)) },
-            text = { Text(composeStringResource(R.string.storage_clear_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearPreview = false
-                    runCatching {
-                        coil3.ImageLoader(context.applicationContext).diskCache?.clear()
-                        previewCacheDir.deleteRecursively()
-                    }
-                    previewUsedBytes = 0L
-                    Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.settings_cover_cache_cleared),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }) { Text(composeStringResource(R.string.storage_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearPreview = false }) {
-                    Text(composeStringResource(R.string.storage_cancel))
-                }
-            },
-        )
-    }
     if (showReaderSettings) {
         Dialog(
             onDismissRequest = { showReaderSettings = false },
@@ -3815,69 +3786,12 @@ private fun KomgaBackupSettings(modifier: Modifier = Modifier) {
  *  用户要的「总量超了就清最旧的」它给不了。 */
 @Composable
 private fun KomgaLocalStorageSettings(modifier: Modifier, context: android.content.Context) {
-    val webdavCacheDir = remember { File(context.cacheDir, "webdav_fallback") }
-    // Komiho: 115 整本回退缓存（rar/7z、非 Range 回退），统计与清除与 webdav_fallback 同口径。
-    val cloud115CacheDir = remember { File(context.cacheDir, "cloud115_fallback") }
-    // SY --> Komiho Phase5/Phase7: 页级缓存目录（WebDAV/SMB 共用 remote_pages）并入
-    // usage 统计与清除。旧 webdav_pages 目录已废弃移除。
-    val remotePageCacheDir = remember { File(context.cacheDir, "remote_pages") }
-    // SY --> Komiho: 远程/本地 PDF 整本缓存（PdfPageLoader 的 pdf_* / pdf_local_*），
-    // 此前统计与清除都漏了这个目录，导致远程缓存占用显示远小于实际。
-    val remotePdfCacheDir = remember { File(context.cacheDir, "remote_pdf") }
-    // SY <--
-    // SY <--
-    // SY: 本地/SMB/WebDAV 三套封面缓存（filesDir 各自隔离，可直接删目录重建）。
-    // 注：Komga 封面缓存是 Coil 磁盘池（cacheDir/komga_covers），**独立存在**——由 Komga
-    // 自己的「书库 → 预览图」上限设置管理，不与这三套合并统计/清除。
-    val coverCacheDirs = remember {
-        listOf(
-            File(context.filesDir, eu.kanade.tachiyomi.data.coil.LocalCoverFetcher.DIR),
-            File(context.filesDir, SmbCoverCache.DIR),
-            File(context.filesDir, WebDavCoverCache.DIR),
-            File(context.filesDir, Cloud115CoverCache.DIR),
-        )
-    }
-    var coverUsageBytes by remember { mutableStateOf(0L) }
-    var usageBytes by remember { mutableStateOf(0L) }
-    var usageTick by remember { mutableStateOf(0) }
-    var showRemoteConfirm by remember { mutableStateOf(false) }
-    var showCoverConfirm by remember { mutableStateOf(false) }
-    // Komiho (2026-11-04): 缓存自定义上限（MB，0 = 不限制）。启动时由 CacheAutoTrim 兜底清理。
     val komgaPrefs = remember { KomgaPreferences(context.applicationContext) }
     var cacheLimitMb by remember { mutableStateOf(komgaPrefs.cacheLimitMb) }
-    var showCacheLimitDialog by remember { mutableStateOf(false) }
-    var cacheLimitInput by remember { mutableStateOf("") }
+    var showCacheLimitDialog by rememberSaveable { mutableStateOf(false) }
     // Komiho: 远程大文件整本缓存确认阈值（MB，0 = 不询问；WebDAV / 115 用，SMB 不涉及）。
     var remoteConfirmMb by remember { mutableStateOf(komgaPrefs.remoteFallbackConfirmMb) }
-    var showRemoteConfirmDialog by remember { mutableStateOf(false) }
-    var remoteConfirmInput by remember { mutableStateOf("") }
-    LaunchedEffect(usageTick) {
-        usageBytes = withContext(Dispatchers.IO) {
-            val fallbackBytes = webdavCacheDir.listFiles()
-                ?.filter { it.isFile && it.name.startsWith("webdav_") && !it.name.endsWith(".part") }
-                ?.sumOf { it.length() }
-                ?: 0L
-            // Komiho: 115 整本回退缓存（cloud115_*.cbz 等）
-            val cloud115Bytes = cloud115CacheDir.listFiles()
-                ?.filter { it.isFile && !it.name.endsWith(".part") }
-                ?.sumOf { it.length() }
-                ?: 0L
-            // SY --> Komiho Phase5/Phase7: 页缓存（每书一目录）计入占用
-            val pageBytes = remotePageCacheDir.listFiles()?.toList().orEmpty()
-                .filter { it.isDirectory }
-                .flatMap { it.listFiles()?.toList() ?: emptyList() }
-                .sumOf { it.length() }
-            // SY <-- // SY --> Komiho: PDF 整本缓存计入占用（.part 为下载中临时文件，不计）
-            val pdfBytes = remotePdfCacheDir.listFiles()?.toList().orEmpty()
-                .filter { it.isFile && !it.name.endsWith(".part") }
-                .sumOf { it.length() }
-            // SY <--
-            // SY: 封面缓存三套目录（本地/SMB/WebDAV，各含子目录）总占用。
-            coverUsageBytes = coverCacheDirs.sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
-            fallbackBytes + cloud115Bytes + pageBytes + pdfBytes
-        }
-    }
-    val scope = rememberCoroutineScope()
+    var showRemoteConfirmDialog by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
@@ -3891,33 +3805,13 @@ private fun KomgaLocalStorageSettings(modifier: Modifier, context: android.conte
             },
         )
 
-        // SY --> Komiho Phase4-②: 远程缓存（WebDAV/SMB 页缓存 + rar/7z 整本回退）清除入口。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showRemoteConfirm = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    composeStringResource(R.string.storage_webdav_cache),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    composeStringResource(R.string.storage_cache_usage) + formatCacheSize(usageBytes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        // SY <--
+        StorageCachePreference(StorageCache.Remote)
+
         // Komiho (2026-11-04): 缓存自定义上限 —— 启动时总量超限就按最旧优先清理。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    cacheLimitInput = cacheLimitMb.toString()
                     showCacheLimitDialog = true
                 }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -3945,7 +3839,6 @@ private fun KomgaLocalStorageSettings(modifier: Modifier, context: android.conte
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    remoteConfirmInput = remoteConfirmMb.toString()
                     showRemoteConfirmDialog = true
                 }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -3958,7 +3851,7 @@ private fun KomgaLocalStorageSettings(modifier: Modifier, context: android.conte
                 )
                 Text(
                     if (remoteConfirmMb <= 0) {
-                        composeStringResource(R.string.storage_cache_limit_unlimited)
+                        composeStringResource(R.string.storage_remote_confirm_off)
                     } else {
                         "$remoteConfirmMb MB · " + composeStringResource(R.string.storage_remote_confirm_hint)
                     },
@@ -3968,213 +3861,41 @@ private fun KomgaLocalStorageSettings(modifier: Modifier, context: android.conte
             }
         }
 
-        // SY: 封面缓存（本地 / SMB / WebDAV 三套 filesDir 缓存）清除入口。
-        // Komga 的 Coil 磁盘池不在此列——它独立存在，归「书库 → 预览图」管理。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showCoverConfirm = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    composeStringResource(R.string.storage_cover_cache),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    composeStringResource(R.string.storage_cache_usage) + formatCacheSize(coverUsageBytes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        // SY -->
-    }
-    if (showRemoteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showRemoteConfirm = false },
-            title = { Text(composeStringResource(R.string.storage_webdav_cache)) },
-            text = { Text(composeStringResource(R.string.storage_clear_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRemoteConfirm = false
-                    scope.launch {
-                        val freed = withContext(Dispatchers.IO) {
-                            val fallbackTotal = webdavCacheDir.listFiles()?.sumOf { it.length() } ?: 0L
-                            webdavCacheDir.listFiles()?.forEach { it.delete() }
-                            // SY --> Komiho Phase5/Phase7: 清除范围含页缓存目录
-                            val pageTotal = remotePageCacheDir.let { dir ->
-                                val bytes = dir.listFiles()?.sumOf { it.length() } ?: 0L
-                                dir.deleteRecursively()
-                                bytes
-                            }
-                            // SY <--
-                            // SY --> Komiho: 清除范围含 PDF 整本缓存
-                            val pdfTotal = remotePdfCacheDir.let { dir ->
-                                val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                                dir.deleteRecursively()
-                                bytes
-                            }
-                            // SY <--
-                            // Komiho: 清除范围含 115 整本回退缓存
-                            val cloud115Total = cloud115CacheDir.let { dir ->
-                                val bytes = dir.listFiles()?.sumOf { it.length() } ?: 0L
-                                dir.listFiles()?.forEach { it.delete() }
-                                bytes
-                            }
-                            fallbackTotal + cloud115Total + pageTotal + pdfTotal
-                        }
-                        usageTick++
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(R.string.storage_cache_cleared, formatCacheSize(freed)),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }) { Text(composeStringResource(R.string.storage_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRemoteConfirm = false }) { Text(composeStringResource(R.string.storage_cancel)) }
-            },
-        )
+        StorageCachePreference(StorageCache.Covers)
     }
     if (showRemoteConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showRemoteConfirmDialog = false },
-            title = { Text(composeStringResource(R.string.storage_remote_confirm_title)) },
-            text = {
-                Column {
-                    Text(
-                        composeStringResource(R.string.storage_remote_confirm_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = remoteConfirmInput,
-                        onValueChange = { input -> remoteConfirmInput = input.filter { it.isDigit() }.take(7) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        label = { Text("MB") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val value = remoteConfirmInput.toIntOrNull()?.coerceIn(0, 102_400) ?: 0
-                    komgaPrefs.remoteFallbackConfirmMb = value
-                    remoteConfirmMb = value
-                    // 立刻生效（gate 是进程内单例，不必重启）。
-                    RemoteFallbackGate.thresholdBytes = value.toLong() * 1024L * 1024L
-                    showRemoteConfirmDialog = false
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.storage_cache_limit_saved, value),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }) { Text(composeStringResource(R.string.storage_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRemoteConfirmDialog = false }) {
-                    Text(composeStringResource(R.string.storage_cancel))
-                }
-            },
-        )
+        CacheMegabytesDialog(
+            title = R.string.storage_remote_confirm_title,
+            detail = R.string.storage_remote_confirm_hint,
+            initial = remoteConfirmMb,
+            maximum = 102_400,
+            onDismiss = { showRemoteConfirmDialog = false },
+        ) { value ->
+            komgaPrefs.remoteFallbackConfirmMb = value
+            remoteConfirmMb = value
+            RemoteFallbackGate.thresholdBytes = value.toLong() * 1024L * 1024L
+        }
     }
     if (showCacheLimitDialog) {
-        AlertDialog(
-            onDismissRequest = { showCacheLimitDialog = false },
-            title = { Text(composeStringResource(R.string.storage_cache_limit_title)) },
-            text = {
-                Column {
-                    Text(
-                        composeStringResource(R.string.storage_cache_limit_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = cacheLimitInput,
-                        onValueChange = { input -> cacheLimitInput = input.filter { it.isDigit() }.take(7) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        label = { Text(composeStringResource(R.string.storage_cache_limit_input)) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    // 空输入 / 0 都等于「不限制」；上限 1TB，防止误填成天文数字。
-                    val value = cacheLimitInput.toIntOrNull()?.coerceIn(0, 1_048_576) ?: 0
-                    komgaPrefs.cacheLimitMb = value
-                    cacheLimitMb = value
-                    showCacheLimitDialog = false
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.storage_cache_limit_saved, value),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }) { Text(composeStringResource(R.string.storage_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCacheLimitDialog = false }) {
-                    Text(composeStringResource(R.string.storage_cancel))
-                }
-            },
-        )
+        CacheMegabytesDialog(
+            title = R.string.storage_cache_limit_title,
+            detail = R.string.storage_cache_limit_desc,
+            initial = cacheLimitMb,
+            maximum = 1_048_576,
+            onDismiss = { showCacheLimitDialog = false },
+        ) { value ->
+            komgaPrefs.cacheLimitMb = value
+            cacheLimitMb = value
+        }
     }
-    if (showCoverConfirm) {
-        AlertDialog(
-            onDismissRequest = { showCoverConfirm = false },
-            title = { Text(composeStringResource(R.string.storage_cover_cache)) },
-            text = { Text(composeStringResource(R.string.storage_clear_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showCoverConfirm = false
-                    scope.launch {
-                        val freed = withContext(Dispatchers.IO) {
-                            // 只清本地/SMB/WebDAV 三套 filesDir 缓存；Komga 的 Coil 磁盘池
-                            // （komga_covers）不动，归 Komga「书库 → 预览图」独立管理。
-                            // 顺带清 Coil 内存缓存，让界面上已解码的缩略图立即重新拉取。
-                            runCatching {
-                                coil3.SingletonImageLoader.get(context.applicationContext).memoryCache?.clear()
-                            }
-                            coverCacheDirs.sumOf { dir ->
-                                val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                                dir.deleteRecursively()
-                                dir.mkdirs()
-                                bytes
-                            }
-                        }
-                        usageTick++
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(R.string.storage_cache_cleared, formatCacheSize(freed)),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }) { Text(composeStringResource(R.string.storage_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCoverConfirm = false }) { Text(composeStringResource(R.string.storage_cancel)) }
-            },
-        )
-    }
-}
-
-/** 缓存大小人类可读格式（GB 两位小数 / MB 一位小数）。 */
-private fun formatCacheSize(bytes: Long): String = when {
-    bytes >= 1L shl 30 -> String.format("%.2f GB", bytes / 1073741824.0)
-    bytes >= 1L shl 20 -> String.format("%.1f MB", bytes / 1048576.0)
-    bytes >= 1L shl 10 -> String.format("%.1f KB", bytes / 1024.0)
-    else -> "$bytes B"
 }
 
 @Composable
-private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content.Context) {
+private fun KomgaAppearanceSettings(
+    modifier: Modifier,
+    context: android.content.Context,
+    scroll: LazyListState,
+) {
     val prefs = remember { KomgaPreferences(context.applicationContext) }
     val activity = context as? android.app.Activity
     val themeModeEnum = runCatching { ThemeMode.valueOf(prefs.themeMode) }
@@ -4217,7 +3938,7 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
         else -> composeStringResource(R.string.lang_default)
     }
 
-    LazyColumn(modifier.fillMaxSize()) {
+    LazyColumn(modifier.fillMaxSize(), state = scroll) {
         item { PreferenceGroupHeader(composeStringResource(R.string.settings_group_theme)) }
         item {
             AppThemeModePreferenceWidget(
@@ -4372,14 +4093,10 @@ private fun KomgaAppearanceSettings(modifier: Modifier, context: android.content
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    prefs.appLanguage = tag
-                                    // Komiho: 无条件对齐平台 per-app locale（不再只在「值变了」时才调）。
-                                    // 偏好与平台值可能早已分叉（旧版本写入的偏好、或从没点过语言项），
-                                    // 这时就算点的是当前项，也要把平台值补上——否则阅读器
-                                    // （AppCompatActivity）会一直回退系统语言。
-                                    context.applyAppLanguageToPlatform()
                                     showAppLanguage = false
-                                    activity?.recreate()
+                                    context.applyAppLanguageToPlatform(tag)
+                                    // LocaleManager already schedules a configuration change.
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) activity?.recreate()
                                 }
                                 .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -4928,6 +4645,31 @@ private fun UpdateAvailableDialog(
 
 // ---------- Local source tab (P0) ----------
 
+@Composable
+private fun ShelfTitle(title: String, source: String) {
+    val compact = LocalWindowInfo.current.containerDpSize.width < 540.dp
+    val heading = Modifier.semantics(mergeDescendants = true) {}
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    if (compact) {
+        Column(heading) {
+            Text(title, style = typography.titleMedium, maxLines = 1)
+            Text(
+                source, style = typography.labelMedium, color = colors.onSurfaceVariant,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
+            )
+        }
+    } else {
+        Row(heading, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, maxLines = 1)
+            Text(
+                source, style = typography.titleMedium, color = colors.onSurfaceVariant,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
+            )
+        }
+    }
+}
+
 /**
  * 全局来源切换按钮（顶栏标题位）：`图标 来源名 ▾`，下拉菜单列出全部来源条目
  * （类型图标 + 名称 + 类型副标题；当前项图标主色 + 名称加重，无尾部标记），
@@ -5450,6 +5192,7 @@ private fun LocalFileBrowser(
     onNavConsumed: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val prefs = remember { Injekt.get<StoragePreferences>() }
     val fs = remember { Injekt.get<LocalSourceFileSystem>() }
@@ -5673,8 +5416,8 @@ private fun LocalFileBrowser(
                                 }
                                 Toast.makeText(
                                     context,
-                                    if (ok) context.getString(R.string.ui_folder_created, name)
-                                    else context.getString(R.string.ui_folder_create_failure),
+                                    if (ok) resources.getString(R.string.ui_folder_created, name)
+                                    else resources.getString(R.string.ui_folder_create_failure),
                                     Toast.LENGTH_SHORT,
                                 ).show()
                                 if (ok) refreshTick++
@@ -9809,7 +9552,7 @@ private suspend fun dashboardLocal(
     val positions = mutableMapOf<String, Map<String, RecentPosition>>()
     val journal = app.mihonsy.komga.data.sync.ProgressJournal(context)
     val komgaCards = komgaConns.associate { conn ->
-        val key = SOURCE_ID_KOMGA_PREFIX + conn.id.ifBlank { conn.baseUrl }
+        val key = conn.shelfId
         val n = query.limits[key] ?: return@associate key to SourceCardSummary(emptyList())
         if (conn.baseUrl.isBlank()) return@associate key to SourceCardSummary(emptyList())
         val client = KomgaApiClient(conn)
@@ -9985,7 +9728,7 @@ private suspend fun restoreRecentStartup(
     val query = DashboardQuery(limits, labels)
     launch { local.load(query, revision to historyRevision) { dashboardLocal(context, connections, query) } }
     for (connection in connections) {
-        val limit = limits[SOURCE_ID_KOMGA_PREFIX + connection.id.ifBlank { connection.baseUrl }] ?: continue
+        val limit = limits[connection.shelfId] ?: continue
         if (connection.baseUrl.isNotBlank()) launch {
             restoreRemoteSnapshot(remote, disk, connection, RecentBooksQuery(connection.readerScope(), limit, labels))
         }
@@ -10128,7 +9871,7 @@ private fun SourceDashboardPane(
             dashLog("recent history unavailable: ${ex.javaClass.simpleName}")
         }
     }
-    val byId = remember(connections) { connections.associateBy { SOURCE_ID_KOMGA_PREFIX + it.id.ifBlank { it.baseUrl } } }
+    val byId = remember(connections) { connections.associateBy { it.shelfId } }
     val sections = entries.filter { it.id in limits }.map { entry ->
         androidx.compose.runtime.key(entry.id) {
             val fallback = snapshot?.cards?.get(entry.id) ?: if (localFailed) SourceCardSummary(emptyList()) else null
@@ -11108,6 +10851,7 @@ private fun Cloud115BrowsePaneMini(
     onNavConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     // rootCid 也进 key：用户改了根目录后重新进来，栈要从新根重建（否则停在旧路径）。
     var trail by remember(conn.id, conn.rootCid) {
         mutableStateOf(listOf(conn.rootCid to conn.displayName()))
@@ -11201,7 +10945,7 @@ private fun Cloud115BrowsePaneMini(
                                 entry.isArchive -> onOpenFile(entry, currentLabel)
                                 else -> android.widget.Toast.makeText(
                                     context,
-                                    context.getString(R.string.cloud115_unsupported),
+                                    resources.getString(R.string.cloud115_unsupported),
                                     android.widget.Toast.LENGTH_SHORT,
                                 ).show()
                             }

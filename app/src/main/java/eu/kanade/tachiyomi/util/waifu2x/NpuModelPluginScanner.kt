@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.util.waifu2x
 
 import android.content.Context
-import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import logcat.LogPriority
@@ -392,13 +391,14 @@ object NpuModelPluginScanner {
 
     /** First signing certificate of [pkg] as raw bytes, or null when unreadable. */
     private fun firstSignature(pm: PackageManager, pkg: String): ByteArray? = try {
-        val info: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            @Suppress("DEPRECATION")
+            info.signingInfo?.apkContentsSigners ?: info.signatures
         } else {
             @Suppress("DEPRECATION")
-            pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures
         }
-        val sigs = info.signingInfo?.apkContentsSigners ?: info.signatures
         sigs?.firstOrNull()?.toByteArray()
     } catch (e: Exception) {
         null

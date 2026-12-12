@@ -95,6 +95,7 @@
     <string name="cancel">取消</string>
     <string name="delete">删除</string>
     <string name="confirm_delete_title">确认删除</string>
+    <string name="shelf_source_context">来源　%1$s</string>
     <string name="confirm_delete_message">确定要删除%1$s「%2$s」吗？此操作不可撤销。</string>
     <string name="delete_failed">删除失败：%1$s</string>
     <string name="remove">移除</string>
@@ -236,7 +237,7 @@
     <string name="settings_eink_mode">E-Ink 模式</string>
     <string name="settings_eink_mode_summary">减少界面动画，按屏幕类型调整色彩。</string>
     <string name="settings_eink_disable_animation">关闭全局动画</string>
-    <string name="settings_eink_disable_animation_summary">墨水屏每次动画都要全屏刷新，既留残影又耗电</string>
+    <string name="settings_eink_disable_animation_summary">减少界面切换时的刷新，有助于减轻残影和耗电。</string>
     <string name="settings_eink_render_grayscale">阅读器灰阶渲染</string>
     <string name="settings_eink_render_grayscale_summary">按面板真实灰阶量化漫画，色阶过渡更干净</string>
     <string name="settings_eink_keep_color_pages">彩色页保持彩色</string>
@@ -387,7 +388,7 @@
     <string name="remote_cache_confirm_msg">「%1$s」约 %2$d MB。这个格式（或该服务器）不支持按页随机读取，必须先把整个文件下载到本地才能阅读。\n\n现在开始缓存？</string>
     <string name="remote_cache_confirm_ok">开始缓存</string>
     <string name="storage_remote_confirm_title">大文件缓存确认阈值</string>
-    <string name="storage_remote_confirm_hint">超过该大小的远程压缩包（WebDAV / 115）缓存前先询问；0 = 不再询问</string>
+    <string name="storage_remote_confirm_hint">WebDAV 或 115 的压缩包超过此大小时，整本缓存前先询问。填 0 不再询问。</string>
     <string name="onboarding_cloud115">115 网盘</string>
     <string name="onboarding_cloud115_desc">开放平台直连：列目录 / 读压缩包更快，不需要 Alist</string>
     <string name="perm_dialog_title">需要所有文件访问权限</string>
@@ -402,15 +403,28 @@
     <string name="storage_webdav_cache">清除远程缓存</string>
     <string name="storage_webdav_cache_desc">WebDAV/SMB 的 zip/cbz 按页缓存已读图片（回翻/重开零流量）；rar/7z 打开时整本缓存到本地；\n共用上限，超限自动淘汰最旧，降低上限后在下一次写入时生效。</string>
     <string name="storage_cache_range">200 MB — 4 GB，200 MB 一档（默认 1 GB）</string>
-    <string name="storage_cache_usage">已使用：</string>
+    <string name="cache_measuring">正在计算占用空间…</string>
+    <string name="cache_clearing">正在清除缓存…</string>
+    <string name="cache_size_unavailable">暂时无法获取大小</string>
+    <string name="cache_clear_failed">无法确认清除结果，请重试</string>
+    <string name="cache_clear_remaining">仍有部分缓存，请稍后重试</string>
+    <string name="remote_clear_detail">清除已缓存的页面和整本文件。下次阅读时可能需要联网。下载的书和阅读进度会保留。</string>
+    <string name="cover_clear_detail">清除本地、SMB、WebDAV 和 115 的封面。下次浏览时会重新生成。Komga 预览图会保留。</string>
+    <string name="preview_clear_detail">移除所有 Komga 来源的预览图，联网后会重新加载。下载的书和阅读进度会保留。</string>
+    <string name="storage_cache_usage">已使用 %1$s</string>
+    <string name="storage_remote_confirm_off">缓存前不询问</string>
+    <string name="storage_cache_limit_range">请输入 0 至 %1$d 之间的整数</string>
+    <string name="pdf_cache_limit_error">PDF 超过暂存上限。请在「设置 → 存储」中调高缓存上限。</string>
+    <string name="pdf_cache_space_error">没有足够的空间暂存这本 PDF，请释放存储空间后重试。</string>
+    <string name="pdf_cache_incomplete">PDF 传输不完整，请重新打开。</string>
     <string name="storage_cache_limit_title">缓存上限（MB）</string>
-    <string name="storage_cache_limit_unlimited">不限制（点击设置）</string>
+    <string name="storage_cache_limit_unlimited">启动时不清理，暂存文件仍有大小限制</string>
     <string name="storage_cache_limit_hint">启动时按最旧优先清理</string>
-    <string name="storage_cache_limit_desc">App 启动时，若远程缓存总量超过该值，自动从最旧的开始清理。0 = 不限制。</string>
-    <string name="storage_cache_limit_input">上限（MB）</string>
-    <string name="storage_cache_limit_saved">已保存：%1$d MB（0 = 不限制）</string>
+    <string name="storage_cache_limit_desc">启动时超出上限就先清理最旧的缓存。需要整本暂存的 PDF 也受此上限约束。填 0 关闭启动清理，暂存改用默认上限。</string>
+    <string name="storage_cache_limit_input">大小（MB）</string>
+    <string name="storage_cache_limit_saved">已设为 %1$d MB</string>
     <string name="storage_cover_cache">清除封面缓存</string>
-    <string name="storage_cover_cache_desc">本地 / SMB / WebDAV 三套封面缩略图；清除后浏览时自动重建，不影响阅读进度。Komga 封面缓存独立管理（书库 → 预览图）。</string>
+    <string name="storage_cover_cache_desc">清除本地、SMB、WebDAV 和 115 的封面。Komga 预览图可在「设置 → Komga」中清除。</string>
     <string name="label_webdav">WebDAV</string>
     <string name="webdav_cover_concurrency">WebDAV封面拉取并发</string>
     <string name="webdav_cover_concurrency_summary">并发太高可能触发风控，谨慎选择</string>
