@@ -50,11 +50,11 @@ object KomgaReaderLauncher {
         recent: RecentOpen? = null,
         openedAt: Long = SystemClock.uptimeMillis(),
         startup: ResumeChapter? = null,
-    ) = withContext(Dispatchers.IO) {
+        returnToCaller: Boolean = recent != null || context is KomgaSeriesActivity,
+    ) = withShelfCatalogue(context, client) { _, journal, request ->
         recordOpeningStage(openedAt, "open-click")
         val key = client.bookUrl(bookId)
         val chapters = Injekt.get<ChapterRepository>()
-        val journal = ProgressJournal(context)
         val requested = recent?.chapterUrl?.let { url ->
             val stored = requireNotNull(chapters.getChapterById(recent.chapterId))
             check(stored.url == url || stored.url == key)
@@ -68,7 +68,6 @@ object KomgaReaderLauncher {
         val local = requested ?: chapters.getChapterByUrl(key).firstOrNull()
         val legacy = local != null && local.url != key
         val saved = if (legacy) null else journal.read(key)
-        val position = saved?.localPosition
         if (startup != null) {
             check(local != null && local.id == startup.chapterId && local.mangaId == startup.mangaId && !local.read)
             check(startup.resumePage(visible = true, position = saved?.openingPosition) != null)
@@ -77,7 +76,7 @@ object KomgaReaderLauncher {
         // ChapterLoader validates the selected account's download when routing the book.
         val offline = if (local == null) {
             val downloads = KomgaDownloadStore(context, client.readerScope)
-            downloads.getStatus(bookId)?.takeIf { downloads.isDownloaded(bookId) }
+            downloads.getStatus(bookId)?.takeIf { downloads.localCopy(it)?.changed == false }
         } else null
         val matchingSummary = summary?.takeIf { it.id == bookId }
         val cachedChapter = local != null && (matchingSummary == null || legacy || recent != null)
@@ -108,7 +107,9 @@ object KomgaReaderLauncher {
             check(manga.source == KomgaSource.ID)
             KomgaDbBridge.scopeLegacyChapter(client, bookId, requireNotNull(local))
         } else if (catalogAvailable || local == null) {
-            KomgaDbBridge.ensureBook(client, manga.id, book, catalogAvailable)
+            // The shelf DTO may predate a manual mark and its failed refresh. Only the
+            // book fetched during this call is covered by this catalogue request.
+            KomgaDbBridge.ensureBook(client, manga.id, book, catalogAvailable, request.takeIf { matchingSummary == null })
         } else {
             local
         }
@@ -124,7 +125,7 @@ object KomgaReaderLauncher {
         }
         // An old chapter owns its own position until it has actually rendered under
         // the new scope. A stale journal from another row cannot take it over.
-        val resolved = if (legacy) null else position ?: journal.read(key).openingPosition
+        val resolved = if (legacy) null else journal.read(key).openingPosition
         val cachedPage = if (local?.read != true) {
             local?.lastPageRead?.takeIf { it > 0 || legacy }?.toInt() ?: recent?.page
                 ?: matchingSummary?.readProgress?.takeUnless { it.completed }?.let { (it.page - 1).coerceAtLeast(0) }
@@ -146,13 +147,34 @@ object KomgaReaderLauncher {
         withContext(Dispatchers.Main.immediate) {
             recordOpeningStage(openedAt, "open-launch")
             context.startActivity(
-                ReaderActivity.newIntent(context, manga.id, chapter.id, page, returnToCaller = recent != null)
+                ReaderActivity.newIntent(
+                    context, manga.id, chapter.id, page,
+                    returnToCaller = returnToCaller,
+                )
                     .putExtra(OPENED_AT, openedAt)
                     .putExtra(OPENING_TITLE, openingTitle)
+                    // A shelf can stay visible while a different device reads a new volume.
+                    // Recent, local downloads and explicit start pages retain their own anchor.
+                    .putExtra(
+                        ReaderActivity.EXTRA_KOMGA_SHELF_OPEN,
+                        catalogAvailable && matchingSummary != null && recent == null && startup == null,
+                    )
+                    .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
                     .putExtra(ReaderActivity.EXTRA_KOMGA_SERIES_ID, manga.url.substringAfterLast('/')),
             )
         }
     }
+}
+
+/** A successful manual mark invalidates older catalogue results, even when fetching
+ * series details and updating the database take longer than loading the book itself. */
+internal suspend fun <T> withShelfCatalogue(
+    context: Context,
+    client: KomgaApiClient,
+    read: suspend (KomgaApiClient, ProgressJournal, ProgressJournal.CatalogueRead) -> T,
+): T = withContext(Dispatchers.IO) {
+    val journal = ProgressJournal(context.applicationContext)
+    journal.withCatalogueRead(client.bookUrl("")) { request -> read(client, journal, request) }
 }
 
 internal fun komgaOpeningPage(position: Position?, fromStart: Boolean, cachedPage: Int?, totalPages: Int = 0): Int? = when {

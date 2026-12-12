@@ -24,6 +24,30 @@ class RenderedPageProgressTest {
     }
 
     @Test
+    fun lastPageOfAnotherEditionIsNotAnAutomaticCompletion() {
+        val last = Position(4, completed = true)
+        assertEquals(Position(4), last.komgaFinish(16, BookProgress(Position(3))))
+        assertEquals(Position(4), last.komgaFinish(2, BookProgress(Position(3))))
+        assertEquals(last, last.komgaFinish(4, BookProgress(Position(3))))
+        assertEquals(last, last.komgaFinish(0, BookProgress(Position(3))))
+        assertEquals(last, last.komgaFinish(16, BookProgress(Position(16, true), catalogOnly = true)))
+        assertNull(last.komgaFinish(16, BookProgress(Position(6), catalogOnly = true)))
+        assertNull(last.komgaFinish(4, BookProgress(Position(3), pending = Position(16))))
+    }
+
+    @Test
+    fun lateImageFromReplacedPageListCannotCommitTheOldLastPage() {
+        val old = pages.last()
+        val chapter = old.chapter
+        progress.select(old, null)
+        val replacement = List(16) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(replacement)
+        assertNull(progress.render(old, null))
+        assertNull(progress.select(replacement[3], null))
+        assertEquals(Position(4), progress.render(replacement[3], null))
+    }
+
+    @Test
     fun cancellationBeforeDrawingDropsTheOldCandidateAndPermitsRetry() {
         progress.select(pages[1], null)
         val pending = progress.render(pages[1], null)
@@ -149,6 +173,27 @@ class RenderedPageProgressTest {
         assertEquals(listOf(2, 1), ends)
         progress.invalidate(pages[0])
         assertNull(progress.visiblePosition(pages[0]))
+    }
+
+    @Test
+    fun previewOfClampedLastSpreadCannotEraseAnUnfinishedLongerEdition() {
+        progress.select(pages[2], pages[3])
+        val preview = requireNotNull(progress.render(pages[2], null))
+        val anchor = progress.anchorSecondNumber(pages[2])
+        assertEquals(4, anchor)
+        val complete = requireNotNull(progress.render(pages[2], pages[3]))
+        for (prior in listOf(
+            BookProgress(Position(12)),
+            BookProgress(Position(2), pending = Position(12)),
+            BookProgress(Position(12), catalogOnly = true),
+        )) {
+            assertNull(preview.preservingAnchor(anchor, prior, pages.size))
+            assertNull(complete.komgaFinish(4, prior))
+            assertNull(complete.komgaFinish(16, prior))
+            assertEquals(Position(3), preview.preservingAnchor(anchor, prior, 16))
+        }
+        assertEquals(Position(4), preview.preservingAnchor(anchor, BookProgress(Position(4)), pages.size))
+        assertEquals(Position(3), preview.preservingAnchor(anchor, BookProgress(Position(2)), pages.size))
     }
 
     @Test

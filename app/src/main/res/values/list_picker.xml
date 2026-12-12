@@ -1,0 +1,9 @@
+<resources>
+    <string name="list_picker_loading">正在加载列表…</string>
+    <string name="list_picker_preparing">正在核对所选系列的书目…</string>
+    <string name="list_picker_saving">正在保存…</string>
+    <string name="list_picker_reload">重新加载列表</string>
+    <string name="list_picker_read_only">只读 · %1$s</string>
+    <string name="list_picker_empty_series">至少一个系列没有可加入的书。本次未提交，请返回调整选择。</string>
+    <string name="list_picker_incomplete">系列书目不完整或已变化，本次未提交。请重新选择列表。</string>
+</resources>

@@ -167,7 +167,6 @@ import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -178,6 +177,7 @@ import eu.kanade.domain.ui.UiPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 class ReaderActivity : BaseActivity() {
@@ -205,6 +205,7 @@ class ReaderActivity : BaseActivity() {
 
         /** Komiho: 退出阅读器时回到的 Komga 系列 id（仅 Komga 来源传入）。 */
         const val EXTRA_KOMGA_SERIES_ID = "komgaSeriesId"
+        internal const val EXTRA_KOMGA_SHELF_OPEN = "komgaShelfOpen"
         private const val EXTRA_RETURN_TO_CALLER = "returnToCaller"
 
         /**
@@ -329,21 +330,22 @@ class ReaderActivity : BaseActivity() {
             }
             NotificationReceiver.dismissNotification(this, manga.hashCode(), Notifications.ID_NEW_CHAPTERS)
 
-            lifecycleScope.launchNonCancellable {
-                val initResult = viewModel.init(manga, chapter/* SY --> */, page/* SY <-- */)
-                if (!initResult.getOrDefault(false)) {
+            // The ViewModel owns loading across rotations. Only this activity's waiter is disposable.
+            lifecycleScope.launch {
+                val initResult = viewModel.init(
+                    manga, chapter, page, fromKomgaShelf = intent.getBooleanExtra(EXTRA_KOMGA_SHELF_OPEN, false),
+                )
+                if (!isFinishing && !isDestroyed && !initResult.getOrDefault(false)) {
                     val exception = initResult.exceptionOrNull() ?: IllegalStateException("Unknown err")
-                    withUIContext {
-                        // SY --> 加密本缺密码：弹输入框而非关闭阅读器
-                        if (exception is ArchivePasswordException) {
-                            viewModel.openArchivePasswordDialog()
-                        } else if (exception is PdfPasswordException) {
-                            viewModel.openPdfPasswordDialog(wrongPassword = exception.wrongPassword)
-                        } else {
-                            setInitialChapterError(exception)
-                        }
-                        // SY <--
+                    // SY --> 加密本缺密码：弹输入框而非关闭阅读器
+                    if (exception is ArchivePasswordException) {
+                        viewModel.openArchivePasswordDialog()
+                    } else if (exception is PdfPasswordException) {
+                        viewModel.openPdfPasswordDialog(wrongPassword = exception.wrongPassword)
+                    } else {
+                        setInitialChapterError(exception)
                     }
+                    // SY <--
                 }
             }
         }
@@ -534,7 +536,8 @@ class ReaderActivity : BaseActivity() {
         val useMetadata by readerPreferences.readerTitleUseMetadata.collectAsState()
         val liveUpdatesOnEink by readerPreferences.readerHudLiveUpdatesOnEink.collectAsState()
         val manga = state.manga
-        val bookmarkTarget = state.bookmarkPage
+        val comparison by viewModel.komgaResume.comparison.collectAsState()
+        val bookmarkTarget = state.activeBookmarkPage
         val bookmarks = androidx.compose.runtime.key(bookmarkTarget?.chapterId) {
             val chapterId = bookmarkTarget?.chapterId
             if (chapterId == null) emptyList() else remember(chapterId) {
@@ -543,8 +546,9 @@ class ReaderActivity : BaseActivity() {
         }
         val chapter = state.currentChapter?.chapter
         val names = eu.kanade.presentation.reader.rememberReaderTitles(manga, chapter?.name, chapter?.url, chapter?.memo, useMetadata)
-        val pageDisplay = remember(state.currentPage, state.currentPageEnd, state.totalPages) {
-            ReaderPageDisplay(state.currentPage, state.currentPageEnd, state.totalPages)
+        val pageDisplay = remember(bookmarkTarget, state.currentPageEnd, state.totalPages) {
+            if (bookmarkTarget == null) ReaderPageDisplay(-1, -1, -1)
+            else ReaderPageDisplay(state.currentPage, state.currentPageEnd, state.totalPages)
         }
         Box(modifier = Modifier.fillMaxSize()) {
             ReaderHud(
@@ -558,7 +562,7 @@ class ReaderActivity : BaseActivity() {
                 drawUnderCutout = drawUnderCutout,
                 // Dialogs can bring back the system bars. Keep the page inset, but don't draw
                 // a second clock or put the page counter under the navigation gesture handle.
-                show = !state.menuVisible && state.dialog == null && !hudEditorOpen && state.currentPage > 0,
+                show = !state.menuVisible && state.dialog == null && !hudEditorOpen && comparison == null && bookmarkTarget != null,
                 eink = einkMode,
                 liveUpdatesOnEink = liveUpdatesOnEink,
                 refreshTrigger = hudRefreshTrigger,
@@ -576,19 +580,27 @@ class ReaderActivity : BaseActivity() {
             // The editor has a solid white sheet on E Ink. A half-exposed toolbar behind its
             // upper edge looks actionable even though the modal already handles input.
             if (!hudEditorOpen) {
-                AppBars(
-                    state = state,
-                    names = names,
-                    pageDisplay = pageDisplay,
-                    einkMode = einkMode,
-                    bookmarked = bookmarks.any { it.page == bookmarkTarget?.index },
-                    onEditHud = { hudEditorOpen = true },
-                )
+                // Discard open previews and jump inputs even if both books have the same page count.
+                androidx.compose.runtime.key(chapter?.id) {
+                    AppBars(
+                        state = state,
+                        names = names,
+                        pageDisplay = pageDisplay,
+                        einkMode = einkMode,
+                        bookmarkTarget = bookmarkTarget,
+                        bookmarked = bookmarks.any { it.page == bookmarkTarget?.index },
+                        onEditHud = { hudEditorOpen = true },
+                    )
+                }
             }
         }
 
         if (hudEditorOpen) {
             ReaderHudEditor(readerPreferences, einkMode, onDismissRequest = { hudEditorOpen = false })
+        }
+
+        if (!hudEditorOpen && state.dialog == null && !state.menuVisible) {
+            comparison?.let { KomgaResumeDialog(it) }
         }
 
         val onDismissRequest = viewModel::closeDialog
@@ -630,7 +642,7 @@ class ReaderActivity : BaseActivity() {
                     onMenuVisibilityChange = viewModel::showMenus,
                     screenModel = settingsScreenModel,
                     capture = {
-                        check(viewModel.state.value.currentPage > 0) { getString(R.string.bench_capture_failed) }
+                        check(viewModel.state.value.activeBookmarkPage != null) { getString(R.string.bench_capture_failed) }
                         eu.kanade.tachiyomi.ui.reader.benchmark.captureReaderViewport(
                             window, binding.viewerContainer, binding.composeOverlay, binding.navigationOverlay,
                         )
@@ -812,7 +824,7 @@ class ReaderActivity : BaseActivity() {
                             }
                         }
                     },
-                    onDownloadClick = label@{ chapter ->
+                    onDownloadClick = label@{ chapter, replacing ->
                         val manga = viewModel.manga ?: return@label
                         if (manga.source != KomgaSource.ID) return@label
                         val bookId = chapter.url.removePrefix(KomgaSource.BOOK_URL_PREFIX).substringAfterLast('/')
@@ -840,6 +852,7 @@ class ReaderActivity : BaseActivity() {
                                 bookName = chapter.name,
                                 number = 0,
                                 coverUrl = client.seriesThumbnailUrl(seriesId),
+                                replacing = replacing,
                             ).collect { ev ->
                                 when (ev) {
                                     is KomgaDownloadEvent.Completed ->
@@ -851,7 +864,7 @@ class ReaderActivity : BaseActivity() {
                                     is KomgaDownloadEvent.Error ->
                                         android.widget.Toast.makeText(
                                             this@ReaderActivity,
-                                            getString(R.string.download_failed, ev.message),
+                                            getString(R.string.download_failed, getString(ev.reason)),
                                             android.widget.Toast.LENGTH_LONG,
                                         ).show()
                                     else -> {}
@@ -866,11 +879,17 @@ class ReaderActivity : BaseActivity() {
             is ReaderViewModel.Dialog.Bookmarks -> {
                 ReaderBookmarksDialog(
                     target = bookmarkTarget,
+                    totalPages = state.totalPages,
                     bookmarks = bookmarks,
                     onAdd = viewModel::addBookmark,
                     onRemove = viewModel::removeBookmark,
-                    onJump = { index ->
-                        if (bookmarkTarget?.chapterId == viewModel.state.value.bookmarkPage?.chapterId) moveToPageIndex(index)
+                    onJump = { item ->
+                        if (item.chapterId == bookmarkTarget?.chapterId &&
+                            viewModel.state.value.canJumpFrom(bookmarkTarget, item.page)
+                        ) {
+                            moveToPageIndex(item.page)
+                            onDismissRequest()
+                        }
                     },
                     onDismissRequest = onDismissRequest,
                 )
@@ -1025,9 +1044,15 @@ class ReaderActivity : BaseActivity() {
                 ?.takeIf { it.startsWith(KomgaSource.SERIES_URL_PREFIX) }
                 ?.removePrefix(KomgaSource.SERIES_URL_PREFIX)?.substringAfterLast('/')
         seriesId?.takeIf { it.isNotBlank() }?.let { id ->
+            // A restored reader may be the last activity from an account that is no longer active.
+            val account = intent.getStringExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT)
+                ?: viewModel.manga?.url?.takeIf { it.startsWith(KomgaSource.SERIES_URL_PREFIX) }
+                    ?.removePrefix(KomgaSource.SERIES_URL_PREFIX)?.substringBefore('/', "")
+                    ?.takeIf { it.isNotBlank() }
             startActivity(
                 Intent(this, KomgaSeriesActivity::class.java)
                     .putExtra("seriesId", id)
+                    .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, account)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             )
         }
@@ -1094,6 +1119,7 @@ class ReaderActivity : BaseActivity() {
         names: KomgaNameCache.ReaderTitles,
         pageDisplay: ReaderPageDisplay,
         einkMode: Boolean,
+        bookmarkTarget: ReaderViewModel.BookmarkPage?,
         bookmarked: Boolean,
         onEditHud: () -> Unit,
     ) {
@@ -1224,7 +1250,7 @@ class ReaderActivity : BaseActivity() {
             navigateUp = onBackPressedDispatcher::onBackPressed,
             onClickTopAppBar = ::openMangaScreen,
             bookmarked = bookmarked,
-            onToggleBookmarked = viewModel::toggleBookmarkAtCurrentPage,
+            onToggleBookmarked = bookmarkTarget?.let { target -> { viewModel.toggleBookmarkAtCurrentPage(target) } },
             // SY --> Komiho: 长按书签按钮打开列表
             onOpenBookmarks = viewModel::openBookmarksDialog,
             // SY <--
@@ -1251,12 +1277,17 @@ class ReaderActivity : BaseActivity() {
             onPreviousChapter = ::loadPreviousChapter,
             enabledPrevious = state.viewerChapters?.prevChapter != null,
             pageDisplay = pageDisplay,
-            onPageIndexChange = {
-                isScrollingThroughPages = true
-                moveToPageIndex(it)
-            },
-            onPageIndexChangeFinished = {
-                isScrollingThroughPages = false
+            onPageIndexChange = { index ->
+                if (viewModel.state.value.canJumpFrom(bookmarkTarget, index)) {
+                    // ViewPager selects during setCurrentItem. Loading or drawing may never
+                    // finish, and the navigator may already be off screen by then.
+                    isScrollingThroughPages = true
+                    try {
+                        moveToPageIndex(index)
+                    } finally {
+                        isScrollingThroughPages = false
+                    }
+                }
             },
 
             readingMode = ReadingMode.fromPreference(
@@ -1323,8 +1354,8 @@ class ReaderActivity : BaseActivity() {
                 var smoothTurn: android.animation.Animator? = null
                 runReaderAutoScroll(
                     readerPreferences.autoscrollInterval.changes().map { it.toDouble().seconds },
-                    combine(viewModel.state, viewModel.komgaResume.showing) { state, choosing ->
-                        state.autoScroll && !state.menuVisible && !choosing
+                    combine(viewModel.state, viewModel.komgaResume.comparison) { state, comparison ->
+                        state.autoScroll && !state.menuVisible && comparison == null
                     }.distinctUntilChanged(),
                     onPaused = { smoothTurn?.cancel(); smoothTurn = null },
                 ) { interval ->
@@ -1789,11 +1820,14 @@ class ReaderActivity : BaseActivity() {
             komgaOpeningPanel = null
             return
         }
-        val panel = komgaOpeningPanel ?: ReaderNetworkPanel(this).also {
+        val panel = komgaOpeningPanel ?: ReaderNetworkPanel(this, onBackPressedDispatcher::onBackPressed).also {
             komgaOpeningPanel = it
             binding.readerContainer.addView(
                 it,
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+                    val inset = (12 * resources.displayMetrics.density).roundToInt()
+                    setMargins(inset, inset, inset, inset)
+                },
             )
         }
         onKomgaOpeningFailed()

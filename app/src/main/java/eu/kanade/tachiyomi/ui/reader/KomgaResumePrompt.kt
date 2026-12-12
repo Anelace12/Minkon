@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader
 
-import android.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -11,11 +10,10 @@ import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.sync.ProgressJournal
 import app.mihonsy.komga.data.sync.syncKomgaProgress
 import app.mihonsy.komga.source.KomgaSource
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.loader.canRetryKomgaRead
 import eu.kanade.tachiyomi.ui.reader.loader.komgaForegroundAttempts
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,12 +23,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class ResumeChoice { Local, Server, Later }
+
+/** One immutable comparison. A late tap on an old dialog must never decide a newer conflict. */
+internal class ResumeComparison(val local: Position, val server: Position, val totalPages: Int) {
+    val canJump = server.resumeIndex(totalPages) != null
+    private val result = CompletableDeferred<ResumeChoice>()
+    fun choose(choice: ResumeChoice): Boolean =
+        (choice != ResumeChoice.Server || canJump) && result.complete(choice)
+    suspend fun await() = result.await()
+    fun cancel() = result.cancel()
+}
 
 /** Owned by the reader ViewModel. A new Activity must not undo a "Later" decision. */
 internal class KomgaResumeSession {
@@ -41,7 +51,18 @@ internal class KomgaResumeSession {
     val failedUpload = MutableStateFlow<Pair<String, Int>?>(null)
     val retrying = MutableStateFlow<String?>(null)
     val retry = MutableStateFlow<Retry?>(null)
-    val showing = MutableStateFlow(false)
+    val comparison = MutableStateFlow<ResumeComparison?>(null)
+
+    suspend fun choosePosition(local: Position, server: Position, totalPages: Int): ResumeChoice {
+        val request = ResumeComparison(local, server, totalPages)
+        comparison.getAndUpdate { request }?.cancel()
+        return try {
+            request.await()
+        } finally {
+            comparison.compareAndSet(request, null)
+            request.cancel()
+        }
+    }
 
     fun defer(key: String) = deferred.update { it + key }
     fun reopen(key: String) = deferred.update { it - key }
@@ -95,13 +116,9 @@ internal fun ReaderActivity.observeKomgaResume(jump: (Int) -> Unit) {
                         val local = entry.pending ?: return@prompt
                         val pages = viewModel.state.value.totalPages
                         val target = remote.resumeIndex(pages)
-                        session.showing.value = true
-                        val useLocal = try {
-                            chooseResumePosition(local, remote, target != null)
-                        } finally {
-                            session.showing.value = false
-                        }
-                        if (useLocal == null) {
+                        val choice = session.choosePosition(local, remote, pages)
+                        currentCoroutineContext().ensureActive()
+                        if (choice == ResumeChoice.Later) {
                             session.defer(key)
                             return@prompt
                         }
@@ -109,7 +126,7 @@ internal fun ReaderActivity.observeKomgaResume(jump: (Int) -> Unit) {
                         if (current.currentChapter?.chapter?.url != key || current.totalPages != pages ||
                             current.viewer == null || isFinishing || isDestroyed
                         ) return@prompt
-                        if (useLocal) {
+                        if (choice == ResumeChoice.Local) {
                             if (journal.resolve(key, entry, useLocal = true)) local.resumeIndex(pages)?.let(jump)
                         } else if (target != null && journal.read(key) == entry) {
                             session.defer(key)
@@ -180,34 +197,7 @@ private suspend fun ReaderActivity.checkRemotePosition(key: String, journal: Pro
             if (before.sending != null) return@retryResumeCheck true
             val book = client.getBook(id, cancelThroughBody = true)
             currentCoroutineContext().ensureActive()
-            require(book.id == id)
-            journal.review(key, before, Position.from(book)) != null
+            require(book.id == id && !book.deleted)
+            journal.review(key, before, Position.from(book), book.media.pagesCount) != null
         }
     }
-
-private suspend fun ReaderActivity.chooseResumePosition(local: Position, remote: Position, canJump: Boolean): Boolean? {
-    fun label(position: Position) = when {
-        position.completed -> getString(R.string.resume_completed)
-        position.page == 0 -> getString(R.string.resume_unread)
-        else -> getString(R.string.resume_page, position.page)
-    }
-    var dialog: AlertDialog? = null
-    try {
-        return suspendCancellableCoroutine { result ->
-            val message = getString(R.string.resume_difference, label(local), label(remote)) +
-                if (canJump) "" else "\n" + getString(R.string.resume_invalid_page)
-            dialog = AlertDialog.Builder(this)
-                .setTitle(R.string.resume_title)
-                .setMessage(message)
-                .setPositiveButton(R.string.resume_keep_local) { _, _ -> result.resume(true) }
-                .apply {
-                    if (canJump) setNegativeButton(R.string.resume_use_server) { _, _ -> result.resume(false) }
-                }
-                .setNeutralButton(R.string.resume_later) { _, _ -> result.resume(null) }
-                .setOnCancelListener { result.resume(null) }
-                .show()
-        }
-    } finally {
-        dialog?.dismiss()
-    }
-}

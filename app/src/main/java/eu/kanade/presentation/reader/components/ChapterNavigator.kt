@@ -37,6 +37,7 @@ import androidx.compose.material3.VerticalSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +52,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -92,7 +93,6 @@ fun ChapterNavigator(
     // SY <--
     totalPages: Int,
     onPageIndexChange: (Int) -> Unit,
-    onPageIndexChangeFinished: () -> Unit,
     // SY --> Komiho: 进度气泡缩略图——给定 0-based 页码返回 Coil data 模型（MangaCover，带 Komga 鉴权），
     // 非 Komga 源或未开启（count=0）时由调用方传 null，气泡不显示。
     thumbnailModelForPage: ((Int) -> Any?)? = null,
@@ -133,19 +133,14 @@ fun ChapterNavigator(
     val currentPageIndex = currentPage - 1
     // SY --> Komiho: 统一的提交跳转入口（松手提交 / 点击缩略图提交都走这里）。
     // 拖动过程中绝不跳转加载；目标就是当前页时也不需要任何加载。
-    // isScrollingThroughPages 的复位交给下方 LaunchedEffect(currentPage)，等页面真正到位后才结束——
-    // 否则 jump 触发 PagerViewer.onPageSelected 时会立刻把菜单收掉。
+    // Once the user commits, show the last drawn page until the viewer reports a new one.
     val commitJump: (Int) -> Unit = { page ->
         previewOpen = false
         // A double-page spread can already contain the requested page without changing the anchor.
         val alreadyDisplayed = page == currentPageIndex ||
             (page == currentPageIndex + 1 && '-' in currentPageText)
-        if (alreadyDisplayed) {
-            previewPage = -1
-        } else {
-            previewPage = page
-            onPageIndexChange(page)
-        }
+        previewPage = -1
+        if (!alreadyDisplayed) onPageIndexChange(page)
     }
     if (showPageJump && totalPages > 1) {
         PageJumpDialog(
@@ -158,22 +153,18 @@ fun ChapterNavigator(
             },
         )
     }
-    state.onValueChange = {
-        previewPage = (it.roundToInt() - 1).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-    }
-    state.onValueChangeFinished = {
-        val target = previewPage
-        // 开启缩略图时处于「预览模式」：松手不跳转，等用户点击目标缩略图再提交。
-        if (target >= 0 && !previewSupported) {
-            commitJump(target)
+    SideEffect {
+        state.onValueChange = {
+            previewPage = (it.roundToInt() - 1).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
         }
-    }
-    // SY <--
-    // SY --> Komiho: 滑块位置每帧同步——有预览/待跳转目标时跟随该目标，否则跟随 currentPage。
-    // 这里是推动滑块移动的唯一入口：拖动期间不再跳转 ⇒ currentPage 不变，若跟随 currentPage 或不赋值，
-    // 滑块都会停在原地不动。
-    if (totalPages > 1) {
-        state.value = if (previewPage >= 0) previewPage + 1f else currentPage.toFloat()
+        state.onValueChangeFinished = {
+            val target = previewPage
+            // Keyboard and accessibility actions never open the touch preview strip.
+            if (target >= 0 && (!previewSupported || !previewOpen)) commitJump(target)
+        }
+        if (totalPages > 1) {
+            state.value = if (previewPage >= 0) previewPage + 1f else currentPage.toFloat()
+        }
     }
     // SY <--
 
@@ -206,16 +197,9 @@ fun ChapterNavigator(
     } else {
         Modifier
     }
-    // SY --> Komiho: 页面真正发生变化后收尾：结束「滚动中」状态、清掉待跳转目标，
-    // 预览条也一并收起（恢复「默认不出图」），滑块随之恢复跟随 currentPage。
-    LaunchedEffect(currentPage) {
-        if (previewPage >= 0) {
-            onPageIndexChangeFinished()
-            previewPage = -1
-        }
-        if (previewOpen) {
-            previewOpen = false
-        }
+    LaunchedEffect(currentPage, totalPages) {
+        previewPage = -1
+        previewOpen = false
     }
     // SY <--
 
@@ -256,6 +240,8 @@ fun ChapterNavigator(
                 if (thumbnailModelForPage != null && previewSupported && previewOpen) {
                     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                         PagePreviewStrip(
+                            // Keep the slider at the same Y while thumbnails appear under a drag.
+                            modifier = Modifier.weight(1f, fill = false),
                             centerPage = activePage,
                             count = thumbnailCount,
                             totalPages = totalPages,
@@ -337,8 +323,9 @@ private fun PagePreviewStrip(
     onPageClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val itemSize = (screenWidth * 0.26f).coerceIn(96.dp, 160.dp)
+    val window = LocalWindowInfo.current.containerDpSize
+    val itemSize = previewItemSize(window.width, count)
+    val verticalPadding = if (window.height < 400.dp) 0.dp else 8.dp
     val half = count / 2
     val pages = buildList {
         for (p in (centerPage - half)..(centerPage + (count - 1 - half))) {
@@ -353,17 +340,17 @@ private fun PagePreviewStrip(
     }
     Row(
         modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = verticalPadding)
             .clip(shape)
             .background(background)
             .readerControlOutline(shape)
-            .padding(8.dp),
+            .padding(horizontal = 8.dp, vertical = verticalPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (p in pages) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { onPageClick(p) },
+                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { onPageClick(p) },
             ) {
                 Text(
                     text = (p + 1).toString(),
@@ -419,6 +406,13 @@ private fun PagePreviewStrip(
 internal fun previewPageLabel(currentPageText: String, targetIndex: Int, totalPages: Int): String {
     val n = targetIndex + 1
     return if (n < totalPages && '-' in currentPageText) "$n-${n + 1}" else n.toString()
+}
+
+/** Keep equal widths at either end of the book, even when fewer thumbnails are shown. */
+internal fun previewItemSize(width: Dp, count: Int): Dp {
+    val slots = count.coerceAtLeast(1)
+    val available = width - 40.dp - 8.dp * (slots - 1)
+    return (available / slots).coerceIn(0.dp, 160.dp)
 }
 // SY <--
 
@@ -643,7 +637,6 @@ private fun ChapterNavigatorPreview() {
             currentPage = currentPage,
             totalPages = 10,
             onPageIndexChange = { currentPage = (it + 1) },
-            onPageIndexChangeFinished = {},
             // SY -->
             currentPageText = "1",
             // SY <--

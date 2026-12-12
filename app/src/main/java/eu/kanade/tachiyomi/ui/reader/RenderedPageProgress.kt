@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader
 
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
+import app.mihonsy.komga.data.sync.forServerPageCount
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -20,10 +21,22 @@ internal fun restoredPageIndex(saved: LongArray?, chapterId: Long?, incognito: B
 }
 
 /** Only preserve a known anchor. A preview cannot advance the journal to an unseen page. */
-internal fun Position.preservingAnchor(secondNumber: Int?, previous: BookProgress?): Position {
+internal fun Position.preservingAnchor(secondNumber: Int?, previous: BookProgress?, pageCount: Int = 0): Position? {
     if (completed || secondNumber == null || secondNumber != page + 1) return this
+    // A clamped final spread can draw its first half before the last image arrives.
+    // Saving that preview would erase the longer edition's anchor before komgaFinish.
+    val opening = previous?.openingPosition
+    if (secondNumber == pageCount && opening != null && !opening.completed && opening.page > pageCount) return null
     val anchor = previous?.pending ?: previous?.baseline
     return anchor?.takeIf { !it.completed && it.page == secondNumber } ?: this
+}
+
+/** A saved page beyond the end was clamped by the viewer. Drawing that substitute page
+ * cannot complete the book or erase an unfinished position in the longer edition. */
+internal fun Position.komgaFinish(serverPageCount: Int, previous: BookProgress): Position? {
+    val anchor = previous.openingPosition
+    if (completed && anchor != null && !anchor.completed && anchor.page > page) return null
+    return forServerPageCount(serverPageCount, anchor?.completed == true)
 }
 
 /** Selection and decoding can arrive in either order. Only the visible, decoded spread counts. */
@@ -105,6 +118,7 @@ internal class RenderedPageProgress(
         if (page !== selected) return null
         val end = rendered[page] ?: return null
         val pages = page.chapter.pages ?: return null
+        if (pages.getOrNull(page.index) !== page) return null
         if (end != page.index && pages.getOrNull(end) !== selectedSecond) return null
         val completed = end == pages.lastIndex
         // Keep the first page as the resume anchor except when the spread finishes the book.

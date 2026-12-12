@@ -1,0 +1,27 @@
+<resources>
+    <string name="download_count_only">已下載 %1$d 本</string>
+    <string name="download_availability">可用 %1$d 本 · 無法存取 %2$d 本</string>
+    <string name="download_unavailable">無法存取本機檔案</string>
+    <string name="download_check_storage">部分下載無法存取。請檢查檔案是否還在，或到「設定 → 儲存空間」重新授權原目錄。</string>
+    <string name="download_remove_title">刪除本機下載？</string>
+    <string name="download_remove_book">將從本機刪除《%1$s》的「%2$s」。閱讀進度和伺服器上的檔案會保留。</string>
+    <string name="download_remove_series">將從本機刪除《%1$s》目前可存取的 %2$d 本。閱讀進度和伺服器上的檔案會保留。</string>
+    <string name="download_removing">正在刪除本機下載…</string>
+    <string name="download_remove_failed">有 %1$d 本無法刪除。檔案可能已更換、正在下載或無法存取，請重新整理後確認。</string>
+    <string name="download_delete_named">刪除本機下載「%1$s」</string>
+    <string name="download_expanded">已展開</string>
+    <string name="download_collapsed">已收合</string>
+    <string name="download_again">重新下載</string>
+    <string name="download_again_title">重新下載這本書？</string>
+    <string name="download_again_named">已下載「%1$s」，重新下載</string>
+    <string name="download_start_named">下載「%1$s」</string>
+    <string name="download_retry_named">重試下載「%1$s」</string>
+    <string name="download_active_named">正在下載「%1$s」</string>
+    <string name="download_file_changed">本機副本異常，請到「列表 → 下載」重新下載。</string>
+    <string name="download_changed">本機副本已變更</string>
+    <string name="download_changed_hint">部分副本與下載記錄不符。展開系列，點選該卷的重新下載按鈕。</string>
+    <string name="download_replace_named">重新下載「%1$s」</string>
+    <string name="download_replace_failed">未取代本機副本。%1$s</string>
+    <string name="download_record_changed">下載記錄已變更。請重新整理後再試。</string>
+    <string name="download_again_message">「%1$s」的新檔案通過檢查後才會取代本機副本。閱讀進度會保留。</string>
+</resources>

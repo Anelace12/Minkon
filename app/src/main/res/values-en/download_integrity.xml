@@ -1,0 +1,5 @@
+<resources>
+    <string name="komga_download_index_failed">Could not save the download record. Check available storage and try again.</string>
+    <string name="komga_download_denied">This account cannot download the file.</string>
+    <string name="komga_download_error">Check the connection, free space and source file.</string>
+</resources>

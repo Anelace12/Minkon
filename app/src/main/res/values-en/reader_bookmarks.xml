@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_bookmarks_close">Close</string>
+    <string name="reader_bookmarks_wait">Bookmarks are available once the page is displayed.</string>
+    <string name="reader_bookmarks_add">Bookmark page %1$d</string>
+    <string name="reader_bookmarks_added">Bookmarked page %1$d</string>
+    <string name="reader_bookmarks_empty">No bookmarks in this book yet.</string>
+    <string name="reader_bookmarks_delete_page">Remove bookmark from page %1$d</string>
+</resources>

@@ -37,22 +37,6 @@ object KomgaDbBridge {
     private val mangaRepository: MangaRepository by lazy { Injekt.get() }
     private val chapterRepository: ChapterRepository by lazy { Injekt.get() }
 
-    /** Only the cached chapters of this specific account can have a stale local journal. */
-    internal suspend fun cachedSeriesMarks(
-        client: KomgaApiClient,
-        seriesId: String,
-        completed: Boolean,
-    ): Map<String, Position> {
-        val manga = mangaRepository.getMangaByUrlAndSourceId(client.seriesUrl(seriesId), KomgaSource.ID)
-            ?: return emptyMap()
-        val prefix = client.bookUrl("")
-        return chapterRepository.getChapterByMangaId(manga.id)
-            .filter { it.url.startsWith(prefix) }
-            .associate { chapter ->
-                chapter.url to if (completed) Position(KomgaNameCache.pageCount(chapter.memo), true) else Position()
-            }
-    }
-
     /**
      * Returns the DB manga for a Komga series, inserting it on first visit.
      *
@@ -136,22 +120,26 @@ object KomgaDbBridge {
         manga
     }
 
-    /**
-     * Inserts all books of a series as chapters of [mangaId] (incremental —
-     * already-present books are skipped). Returns the full chapter list.
-     */
+    /** Assign source positions only after every page has arrived, including already cached books. */
     suspend fun ensureChapters(
         client: KomgaApiClient,
         seriesId: String,
         mangaId: Long,
-    ): List<Chapter> {
-        var page = 0
-        do {
-            val response = client.getSeriesBooks(seriesId, page = page, size = 200)
-            addBooks(client, mangaId, response.content)
-            page++
-        } while (page < response.totalPages)
-        return chapterRepository.getChapterByMangaId(mangaId)
+    ): Map<String, BookDto> {
+        val owner = mangaRepository.getMangaById(mangaId)
+        check(owner.source == KomgaSource.ID && owner.url == client.seriesUrl(seriesId))
+        val journal = ProgressJournal(Injekt.get<Application>())
+        return journal.withCatalogueRead(client.bookUrl("")) { request ->
+            val books = fetchSeriesBookDirectory(client, seriesId, KOMGA_READER_SORT, readStatus = null)
+                .filterNot { it.deleted }
+            chapterLock.withLock {
+                val existing = chapterRepository.getChapterByMangaId(mangaId).associateBy { it.url }
+                saveBooks(client, mangaId, books, existing, fullDirectory = true, request = request)
+            }
+            // Keep removed chapters on disk for history, bookmarks and offline copies. They are
+            // not neighbors in this online directory, even when their old sourceOrder still fits.
+            books.associateBy { client.bookUrl(it.id) }
+        }
     }
 
     /** Keep the identity referenced by history and bookmarks. If a scoped row already
@@ -172,10 +160,19 @@ object KomgaDbBridge {
             requireNotNull(chapterRepository.getChapterById(chapter.id))
         }
 
-    suspend fun ensureBook(client: KomgaApiClient, mangaId: Long, book: BookDto, catalogAvailable: Boolean = true): Chapter = chapterLock.withLock {
+    internal suspend fun ensureBook(
+        client: KomgaApiClient,
+        mangaId: Long,
+        book: BookDto,
+        catalogAvailable: Boolean = true,
+        request: ProgressJournal.CatalogueRead?,
+    ): Chapter = chapterLock.withLock {
         val url = client.bookUrl(book.id)
         val existing = chapterRepository.getChapterByUrlAndMangaId(url, mangaId)
-        saveBooks(client, mangaId, listOf(book), if (existing != null) mapOf(url to existing) else emptyMap(), catalogAvailable)
+        saveBooks(
+            client, mangaId, listOf(book), if (existing != null) mapOf(url to existing) else emptyMap(),
+            catalogAvailable, request = request,
+        )
         requireNotNull(chapterRepository.getChapterByUrlAndMangaId(url, mangaId))
     }
 
@@ -193,36 +190,24 @@ object KomgaDbBridge {
         }
     }
 
-    private suspend fun addBooks(client: KomgaApiClient, mangaId: Long, books: List<BookDto>) = chapterLock.withLock {
-        saveBooks(client, mangaId, books, chapterRepository.getChapterByMangaId(mangaId).associateBy { it.url })
-    }
-
-    private suspend fun saveBooks(client: KomgaApiClient, mangaId: Long, books: List<BookDto>, existing: Map<String, Chapter>, catalogAvailable: Boolean = true) {
-        val inserts = mutableListOf<Chapter>()
-        val updates = mutableListOf<ChapterUpdate>()
-        books.sortedBy { it.number ?: Int.MAX_VALUE }.forEachIndexed { index, book ->
-            val url = client.bookUrl(book.id)
-            val old = existing[url]
-            val oldMemo = old?.memo ?: JsonObject.EMPTY
-            val names = KomgaNameCache.book(oldMemo, book, catalogAvailable)
-            if (old == null) {
-                inserts += Chapter.create().copy(
-                    mangaId = mangaId,
-                    url = url,
-                    name = book.name,
-                    chapterNumber = (book.number ?: index + 1).toDouble(),
-                    dateFetch = System.currentTimeMillis(),
-                    memo = names,
-                )
-            } else if (catalogAvailable && (names != old.memo || book.name != old.name)) {
-                updates += ChapterUpdate(id = old.id, name = book.name, memo = names)
-            }
-        }
-        if (inserts.isNotEmpty()) chapterRepository.addAll(inserts)
+    private suspend fun saveBooks(
+        client: KomgaApiClient,
+        mangaId: Long,
+        books: List<BookDto>,
+        existing: Map<String, Chapter>,
+        catalogAvailable: Boolean = true,
+        fullDirectory: Boolean = false,
+        request: ProgressJournal.CatalogueRead? = null,
+    ) {
+        val (inserts, updates) = planKomgaChapters(
+            mangaId, books, existing, client::bookUrl, catalogAvailable, fullDirectory,
+        )
+        if (inserts.isNotEmpty()) check(chapterRepository.addAll(inserts).size == inserts.size)
         if (updates.isNotEmpty()) chapterRepository.updateAll(updates)
         if (!catalogAvailable) return
         val journal = ProgressJournal(Injekt.get<Application>())
-        journal.seedAll(books.associate { client.bookUrl(it.id) to Position.from(it) })
+        val hints = books.associate { client.bookUrl(it.id) to Position.from(it) }
+        if (request == null) journal.seedCachedShelf(hints) else journal.seedAll(hints, request)
     }
 
     /**

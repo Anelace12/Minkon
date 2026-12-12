@@ -5,6 +5,7 @@ import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
+import app.mihonsy.komga.data.KomgaPageListException
 import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.consumeKomgaResponse
@@ -143,7 +144,13 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val bookId = chapter.url.substringAfterLast('/')
         val client = apiClient()
-        val pageDtos = client.getBookPages(bookId, cancelThroughBody = true)
+        val pageDtos = try {
+            client.getBookPages(bookId, cancelThroughBody = true, knownPageCount = KomgaNameCache.pageCount(chapter.memo))
+        } catch (_: KomgaPageListException) {
+            throw KomgaPageListException(
+                context.withAppLanguage().getString(eu.kanade.tachiyomi.R.string.komga_inconsistent_pages),
+            )
+        }
 
         // Komiho: Komga 对 mediaProfile = EPUB 的书（含文字的 EPUB 电子书）**不提供图片页**。
         // 实测：GET /books/{id}/pages 返回空数组、GET /books/{id}/pages/{n}

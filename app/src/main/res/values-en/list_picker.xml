@@ -1,0 +1,9 @@
+<resources>
+    <string name="list_picker_loading">Loading lists…</string>
+    <string name="list_picker_preparing">Checking books in the selected series…</string>
+    <string name="list_picker_saving">Saving…</string>
+    <string name="list_picker_reload">Reload lists</string>
+    <string name="list_picker_read_only">Read only · %1$s</string>
+    <string name="list_picker_empty_series">A selected series has no books to add. Nothing was sent. Go back and adjust the selection.</string>
+    <string name="list_picker_incomplete">The series changed or some books are missing. Nothing was sent. Choose a list again.</string>
+</resources>

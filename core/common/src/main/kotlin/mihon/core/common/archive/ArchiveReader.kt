@@ -14,9 +14,30 @@ import tachiyomi.core.common.storage.openFileDescriptor
 import tachiyomi.core.common.util.system.logcat
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.DataFormatException
+import java.util.zip.ZipException
 import kotlin.concurrent.Volatile
+
+/** Bare decoder failures are evidence of an invalid archive. Callback errors may be
+ * transient reads, revocations or cancellations, and must keep their original semantics. */
+fun IOException.isArchiveFormatFailure(): Boolean = when (this) {
+    is ArchiveException, is RemoteZipReader.RemoteZipUnsupportedException -> cause == null
+    is ZipException -> cause == null || cause is DataFormatException
+    else -> false
+}
+
+// The caller cannot close a handle whose constructor failed. Keep ownership until a
+// successful handoff and preserve the original failure if cleanup itself throws.
+internal inline fun <T : Any> Closeable.closeUnlessOpened(open: () -> T?): T? {
+    var opened = false
+    val cleanup = Closeable { if (!opened) this.close() }
+    return cleanup.use { open()?.also { opened = true } }
+}
 
 // SY --> Phase3: 实现 ArchiveHandle 窄接口，与 RemoteZipReader（远程 ZIP 直读路径）共用 ArchivePageLoader
 class ArchiveReader : ArchiveHandle {
@@ -24,13 +45,14 @@ class ArchiveReader : ArchiveHandle {
     val size: Long
     private val address: Long?
     private val source: RandomAccessSource?
+    private val closed = AtomicBoolean()
 
     // 本地 mmap 构造器（SAF / content uri 走这条，保持原有行为）
     constructor(pfd: ParcelFileDescriptor) {
         size = pfd.statSize
         address = Os.mmap(0, size, OsConstants.PROT_READ, OsConstants.MAP_PRIVATE, pfd.fileDescriptor, 0)
         source = null
-        checkEncryptionStatus()
+        closeUnlessOpened { checkEncryptionStatus() }
     }
 
     // 回调式构造器（Local / WebDAV / SMB 走这条，真正随机访问，不整本 mmap）
@@ -106,26 +128,24 @@ class ArchiveReader : ArchiveHandle {
         // SY --> 顺带收集条目列表，供 useEntries 复用（省掉第二次全量扫描）
         val collected = ArrayList<ArchiveEntry>()
         // SY <--
-        val archive = newStream(false)
         try {
-            while (true) {
-                val entry = archive.getNextEntry() ?: break
-                scanned++
-                // SY -->
-                collected.add(entry)
-                // SY <--
-                if (entry.isEncrypted) {
-                    encrypted = true
-                    // SY: 仅在已设置全局密码时才校验对错，否则交由上层弹密码框（避免无密码时空抛）
-                    if (CbzCrypto.isPasswordSet()) {
-                        isPasswordIncorrect(entry.name)
+            newStream(false).use { archive ->
+                while (true) {
+                    val entry = archive.getNextEntry() ?: break
+                    scanned++
+                    // SY -->
+                    collected.add(entry)
+                    // SY <--
+                    if (entry.isEncrypted) {
+                        encrypted = true
+                        // SY: 仅在已设置全局密码时才校验对错，否则交由上层弹密码框（避免无密码时空抛）
+                        if (CbzCrypto.isPasswordSet()) {
+                            isPasswordIncorrect(entry.name)
+                        }
+                        break
                     }
-                    break
                 }
             }
-        } catch (e: ArchiveException) {
-            archive.close()
-            throw e
         } finally {
             // Komiho (2026-10-04): 构造 ArchiveReader 时的整包初扫 —— 打开本地大
             // epub/cbz 卡顿的第一站，先把它的代价量出来。
@@ -133,7 +153,6 @@ class ArchiveReader : ArchiveHandle {
                 "初始化扫描: 已读 $scanned 条, 耗时=${SystemClock.elapsedRealtime() - startedAt}ms"
             }
         }
-        archive.close()
         // SY --> 未加密 = 已扫完全部条目，列表完整可复用；加密时上面提前 break，不缓存。
         if (!encrypted) cachedEntries = collected
         // SY <--
@@ -156,6 +175,7 @@ class ArchiveReader : ArchiveHandle {
     // SY <--
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         if (address != null) Os.munmap(address, size)
         source?.close()
     }
@@ -211,7 +231,8 @@ fun UniFile.archiveReader(context: Context): ArchiveReader {
     // 关键：SAF 在 scoped storage 下只能经 content resolver 访问，filePath 虽能解码出真实路径，
     // 但直接 RandomAccessFile(File) 打开会 EACCES；不可仅凭 filePath 非空就走回调路径。
     if (uri?.scheme == "file" && !path.isNullOrEmpty()) {
-        return ArchiveReader(LocalRandomAccessSource(File(path)))
+        val source = LocalRandomAccessSource(File(path))
+        return requireNotNull(source.closeUnlessOpened { ArchiveReader(source) })
     }
     return openFileDescriptor(context, "r").use { ArchiveReader(it) }
 }
@@ -241,33 +262,36 @@ fun UniFile.indexedArchiveHandle(context: Context): ArchiveHandle {
         // SAF / content-uri：用 PFD 做定位读；所有权转交 source，close() 时一并关闭。
         PfdRandomAccessSource(openFileDescriptor(context, "r"))
     }
-    val label = path ?: uri?.toString().orEmpty()
+    return source.closeUnlessOpened<ArchiveHandle> {
+        val label = path ?: uri?.toString().orEmpty()
 
-    try {
-        val indexed = RemoteZipReader(source)
-        val count = indexed.useEntries { it.count() }
-        // 条目名一律按 UTF-8 解码：传统编码（GBK / Shift-JIS 等且未置 UTF-8 标志）会解成
-        // U+FFFD，不同条目可能撞成同一个 key → 丢页。这种情况坚决回落 libarchive。
-        val badNames = count > 0 &&
-            indexed.useEntries { seq -> seq.any { it.name.contains('\uFFFD') } }
-        if (count > 0 && !badNames) {
-            logcat(LogPriority.INFO) { "[Archive] 索引化打开 zip=$label 条目=$count" }
-            return indexed
+        try {
+            val indexed = RemoteZipReader(source)
+            val count = indexed.useEntries { it.count() }
+            // 条目名一律按 UTF-8 解码：传统编码（GBK / Shift-JIS 等且未置 UTF-8 标志）会解成
+            // U+FFFD，不同条目可能撞成同一个 key → 丢页。这种情况坚决回落 libarchive。
+            val badNames = count > 0 &&
+                indexed.useEntries { seq -> seq.any { it.name.contains('\uFFFD') } }
+            if (count > 0 && !badNames) {
+                logcat(LogPriority.INFO) { "[Archive] 索引化打开 zip=$label 条目=$count" }
+                return@closeUnlessOpened indexed
+            }
+            // 非 ZIP 的尾部偶然命中 EOCD 时会解析出空索引 → 回落 libarchive。
+            logcat(LogPriority.WARN) {
+                "[Archive] 索引不可用（空索引或文件名非 UTF-8），回落 libarchive: $label"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) {
+                "[Archive] RemoteZipReader 解析失败，回落 libarchive: ${e.message} path=$label"
+            }
         }
-        // 非 ZIP 的尾部偶然命中 EOCD 时会解析出空索引 → 回落 libarchive。
-        logcat(LogPriority.WARN) {
-            "[Archive] 索引不可用（空索引或文件名非 UTF-8），回落 libarchive: $label"
-        }
-    } catch (e: Exception) {
-        logcat(LogPriority.WARN, e) {
-            "[Archive] RemoteZipReader 解析失败，回落 libarchive: ${e.message} path=$label"
-        }
-    }
 
-    // 真实文件复用同一 source（定位读无游标）；SAF 关掉索引用的 PFD 后走原来的 mmap 路径。
-    if (isRealFile) return ArchiveReader(source)
-    runCatching { source.close() }
-    return openFileDescriptor(context, "r").use { ArchiveReader(it) }
+        // Transfer local file ownership to libarchive, or close the SAF descriptor
+        // before opening a fresh mapping. A failed fallback has no handle to close.
+        if (isRealFile) ArchiveReader(source) else null
+    } ?: openFileDescriptor(context, "r").use { ArchiveReader(it) }
 }
 // SY <--
 

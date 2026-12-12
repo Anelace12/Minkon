@@ -5,33 +5,43 @@ import app.mihonsy.komga.data.model.CollectionDto
 import app.mihonsy.komga.data.model.LibraryDto
 import app.mihonsy.komga.data.model.PageDto
 import app.mihonsy.komga.data.model.PageableDto
-import app.mihonsy.komga.data.model.ReadProgressDto
 import app.mihonsy.komga.data.model.ReadProgressUpdateDto
 import app.mihonsy.komga.data.model.ReadingListDto
 import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.model.AuthorDto
 import app.mihonsy.komga.data.model.GenreDto
-import eu.kanade.tachiyomi.network.await
 import java.io.BufferedInputStream
+import java.io.IOException
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
 import okhttp3.Response
-import okio.buffer
-import okio.source
+import okio.BufferedSink
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 
@@ -71,6 +81,7 @@ class KomgaApiClient(
                 .get()
                 .build()
             client.newCall(request).execute().use { resp ->
+                noteConnection(resp)
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 if (body.isBlank()) null else body
@@ -145,7 +156,7 @@ class KomgaApiClient(
     }
 
     suspend fun getSeriesDetail(seriesId: String): SeriesDto {
-        return get("/api/v1/series/$seriesId", ObjectSerializer(), cancelOnExit = true)
+        return get("/api/v1/series/$seriesId", ObjectSerializer(), cancelThroughBody = true)
     }
 
     suspend fun getSeriesBooks(
@@ -163,7 +174,7 @@ class KomgaApiClient(
             readStatus?.let { put("read_status", it) }
             sort?.let { put("sort", it) }
         }
-        return get("/api/v1/series/$seriesId/books", PageableSerializer(), params, cancelOnExit = true)
+        return get("/api/v1/series/$seriesId/books", PageableSerializer(), params, cancelThroughBody = true)
     }
 
     // ---------- 书 ----------
@@ -211,8 +222,28 @@ class KomgaApiClient(
         return page.content
     }
 
-    suspend fun getBookPages(bookId: String, cancelThroughBody: Boolean = false): List<PageDto> {
-        return get("/api/v1/books/$bookId/pages", ListSerializer(), cancelThroughBody = cancelThroughBody)
+    suspend fun getBookPages(
+        bookId: String,
+        cancelThroughBody: Boolean = false,
+        knownPageCount: Int = 0,
+    ): List<PageDto> {
+        val pages: List<PageDto> = get("/api/v1/books/$bookId/pages", ListSerializer(), cancelThroughBody = cancelThroughBody)
+        // A text EPUB has no image list. Let the caller explain this separately.
+        if (pages.isEmpty()) return pages
+        // Progress uses the one-based image number. Array position alone could count
+        // a duplicate final image as a completed volume.
+        val ordered = if (pages.indices.all { pages[it].number == it + 1 }) pages else {
+            pages.sortedBy { it.number }.also { sorted ->
+                if (sorted.indices.any { sorted[it].number != it + 1 }) throw KomgaPageListException()
+            }
+        }
+        // A complete-looking prefix can still be a truncated response. The catalogue
+        // itself may predate a replacement, so check the book only when counts differ.
+        if (knownPageCount > 0 && ordered.size != knownPageCount) {
+            val book = getBook(bookId, cancelThroughBody)
+            if (book.id != bookId || book.media.pagesCount != ordered.size) throw KomgaPageListException()
+        }
+        return ordered
     }
 
     /** 页图片 URL（阅读器加载用，需认证） */
@@ -247,305 +278,413 @@ class KomgaApiClient(
     }
 
     // ---------- 进度 ----------
-    // 读取进度在 book 详情（BookDto.readProgress）；这里只写回。
-    // Komiho fix: Komga updates read progress via PATCH (the handoff doc §4
-    // says PATCH; the previous code used POST → 404/405, so progress never
-    // synced to the server — exactly what the user observed).
+    // A lost reply can follow an applied edit. Only the caller can reconcile it against
+    // newer reading on another device. Never follow a redirect to an unrelated GET 200.
+    private val mutationClient by lazy {
+        client.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+    }
+
+    // An HTTP/1.0 socket can look idle until its FIN arrives. Remember a closing
+    // server across the screens that share its pool. Do not retry a one-shot call.
+    private fun HttpUrl.origin() = Triple(scheme, host, port)
+    private fun avoidIdleSockets(request: Request) = synchronized(closingServers) {
+        closingServers[client.connectionPool]?.contains(request.url.origin()) == true
+    }
+
+    private fun OkHttpClient.withoutIdleSockets(): OkHttpClient =
+        newBuilder().connectionPool(ConnectionPool(0, 1, TimeUnit.MINUTES)).build()
+
+    private val freshMutationClient by lazy { mutationClient.withoutIdleSockets() }
+    private val freshDownloadClient by lazy { downloadClient.withoutIdleSockets() }
+
+    private fun noteConnection(response: Response) {
+        if (response.protocol != Protocol.HTTP_1_0) return
+        val tokens = response.headers("Connection").flatMap { it.split(',') }.map { it.trim().lowercase() }
+        if ("keep-alive" in tokens && "close" !in tokens) return
+        synchronized(closingServers) {
+            closingServers.getOrPut(client.connectionPool) { mutableSetOf() }.add(response.request.url.origin())
+        }
+    }
+
+    private suspend fun sendMutation(method: String, path: String, payload: String? = null, etag: String? = null) {
+        mutate<Unit>(method, path, payload, etag) { response ->
+            // These endpoints return no representation. A gateway can answer 200 with a login
+            // page, or 202 before the write commits. Keep the journal pending in either case.
+            if (response.code == 204) return@mutate
+            val body = response.body
+            if (response.code != 200 || body.contentType()?.subtype == "html" ||
+                body.contentLength() > 0 || !body.source().exhausted()
+            ) throw IOException("未能核对写入结果")
+        }
+    }
+
+    private suspend fun <T> mutate(
+        method: String,
+        path: String,
+        payload: String?,
+        etag: String? = null,
+        consume: (Response) -> T,
+    ): T {
+        // Retry-After: 0 on a 503 can trigger a follow-up even with connection retries
+        // disabled. Mark empty POST and DELETE bodies one-shot too.
+        val bytes = payload?.toByteArray() ?: ByteArray(0)
+        val body = object : RequestBody() {
+            override fun contentType() = jsonMedia.takeIf { payload != null }
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                sink.write(bytes)
+            }
+        }
+        val request = Request.Builder()
+            .url(apiUrl(path))
+            .apply { authHeaders() }
+            .apply { if (etag != null) header("If-Match", etag) }
+            .method(method, body)
+            .build()
+        val transport = if (avoidIdleSockets(request)) freshMutationClient else mutationClient
+        return transport.newCall(request).consumeKomgaResponse { response, checkActive ->
+            if (etag != null && response.code == 412) throw KomgaListChangedException()
+            checkSuccessfulAndSaveSession(response)
+            checkActive()
+            consume(response)
+        }
+    }
+
     suspend fun updateReadProgress(bookId: String, page: Int, completed: Boolean = false) {
-        patchJson(
+        sendMutation(
+            "PATCH",
             "/api/v1/books/$bookId/read-progress",
-            ReadProgressUpdateDto(page = page, completed = completed),
-            ReadProgressUpdateDto.serializer(),
+            json.encodeToString(ReadProgressUpdateDto.serializer(), ReadProgressUpdateDto(page, completed)),
         )
     }
 
     /** Removes the read progress of a book (Komga's "mark as unread"). */
     suspend fun deleteReadProgress(bookId: String) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/books/$bookId/read-progress").toHttpUrl())
-                .apply { authHeaders() }
-                .delete()
-                .build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw KomgaException("清除进度失败（${resp.code}）")
+        sendMutation("DELETE", "/api/v1/books/$bookId/read-progress")
+    }
+
+    // ---------- 阅读列表与收藏 ----------
+
+    // Older servers may omit pagination metadata, but a missing content field is never
+    // proof of an empty index. A partial index could offer to create an existing name.
+    @Serializable
+    private data class ListIndexPage<T>(
+        val content: List<T>,
+        val number: Int? = null,
+        val size: Int? = null,
+        val totalPages: Int? = null,
+        val totalElements: Long? = null,
+        val numberOfElements: Int? = null,
+        val first: Boolean? = null,
+        val last: Boolean? = null,
+    )
+
+    private suspend fun <T> listIndex(path: String, serializer: KSerializer<T>, id: (T) -> String): List<T> = withIOContext {
+        val pageSerializer = ListIndexPage.serializer(serializer)
+        val items = mutableListOf<T>()
+        val seen = hashSetOf<String>()
+        var totalPages: Int? = null
+        var totalElements: Long? = null
+        var index = 0
+        var pageSize = 0
+        var more: Boolean
+        do {
+            currentCoroutineContext().ensureActive()
+            // Some servers ignore unpaged. Continue at the offset of the first full page.
+            val params = if (index == 0) mapOf("unpaged" to true) else mapOf("page" to index, "size" to pageSize)
+            val page = get(path, pageSerializer, params, cancelThroughBody = true)
+            if (index == 0) pageSize = page.size ?: page.content.size
+            check(page.number == null || page.number == index)
+            check(page.first == null || page.first == (index == 0))
+            check(page.size == null || page.size == pageSize)
+            check(page.numberOfElements == null || page.numberOfElements == page.content.size)
+            check(page.content.size <= pageSize && (index == 0 || page.content.isNotEmpty()))
+            check(totalPages == null || page.totalPages == null || totalPages == page.totalPages)
+            check(totalElements == null || page.totalElements == null || totalElements == page.totalElements)
+            totalPages = totalPages ?: page.totalPages
+            totalElements = totalElements ?: page.totalElements
+            for (item in page.content) {
+                check(seen.add(id(item)))
+                items.add(item)
             }
-        }
+            val continuation = listOfNotNull(
+                totalPages?.let {
+                    check(index < it || (it == 0 && items.isEmpty()))
+                    index + 1 < it
+                },
+                totalElements?.let {
+                    check(items.size <= it)
+                    items.size < it
+                },
+                page.last?.not(),
+            ).distinct()
+            check(continuation.size == 1 || (index == 0 && continuation.isEmpty()))
+            more = continuation.singleOrNull() == true
+            if (more) check(pageSize > 0 && page.content.size == pageSize)
+            index++
+        } while (more)
+        items
     }
 
-    // ---------- 阅读列表 ----------
+    suspend fun getReadlists(): List<ReadingListDto> =
+        listIndex("/api/v1/readlists", ReadingListDto.serializer()) { it.id }
 
-    // Komiho fix: /readlists returns PageableDto<ReadingListDto> (same shape as
-    // /series), NOT a bare array. The previous ListSerializer() raised
-    // "Expected start of array '[', but had '{'" — exactly what the user saw.
-    suspend fun getReadlists(): List<ReadingListDto> {
-        val page: PageableDto<ReadingListDto> = get("/api/v1/readlists", PageableSerializer())
-        return page.content
-    }
-
-    // /readlists/{id} returns a single ReadingListDto (not paginated) — matches
-    // the official keiyoushi extension which does parseAs<ReadListDto>() here.
     suspend fun getReadlist(id: String): ReadingListDto {
-        return get("/api/v1/readlists/$id", ObjectSerializer())
+        requireListId(id)
+        return get("/api/v1/readlists/$id", ObjectSerializer(), cancelThroughBody = true)
     }
 
-    /** Delete a readlist — DELETE /api/v1/readlists/{id} */
-    suspend fun deleteReadlist(readlistId: String) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/readlists/$readlistId").toHttpUrl())
-                .apply { authHeaders() }
-                .delete()
-                .build()
-            client.newCall(request).execute().use {
-                if (!it.isSuccessful) throw KomgaException("删除阅读列表失败（${it.code}）")
-            }
-        }
-    }
-
-    /** Books inside a readlist — GET /api/v1/readlists/{id}/books?unpaged=true */
     suspend fun getReadlistBooks(readlistId: String): List<BookDto> {
-        // Explicit type so the reified PageableSerializer<T> can infer T=BookDto.
-        val page: PageableDto<BookDto> =
-            get("/api/v1/readlists/$readlistId/books?unpaged=true", PageableSerializer())
-        return page.content
+        requireListId(readlistId)
+        return listIndex("/api/v1/readlists/$readlistId/books", BookDto.serializer()) { it.id }
     }
 
-    /**
-     * Creates a new readlist — POST /api/v1/readlists {"name","summary","ordered","bookIds"}.
-     * NOTE: Komga 拒绝创建空阅读列表（bookIds 必须 ≥1），调用方必须传入至少
-     * 一本书的 id（系列级需先展开成书），否则服务端返回 400。
-     * Returns the created readlist (Komga replies with the DTO).
-     */
-    suspend fun createReadlist(name: String, bookIds: List<String>): ReadingListDto {
-        return withIOContext {
-            val body = buildJsonObject {
-                put("name", JsonPrimitive(name))
-                put("summary", JsonPrimitive(""))
-                put("ordered", JsonPrimitive(true))
-                put("bookIds", JsonArray(bookIds.map { JsonPrimitive(it) }))
+    suspend fun getCollections(): List<CollectionDto> =
+        listIndex("/api/v1/collections", CollectionDto.serializer()) { it.id }
+
+    suspend fun getCollection(collectionId: String): CollectionDto {
+        requireListId(collectionId)
+        return get("/api/v1/collections/$collectionId", ObjectSerializer(), cancelThroughBody = true)
+    }
+
+    // Replacing all members from a partial or filtered response loses unseen books.
+    // Check the original JSON before a default value can turn an omitted list into [].
+    @OptIn(ExperimentalSerializationApi::class)
+    private suspend fun <T> editableList(path: String, parse: (JsonObject) -> T): ListVersion<T> {
+        val request = Request.Builder().url(apiUrl(path)).apply { authHeaders() }.build()
+        return client.newCall(request).consumeKomgaResponse { response, _ ->
+            val data = handleResponseStream(response) { json.decodeFromStream(JsonObject.serializer(), it) }
+                ?: throw KomgaListChangedException()
+            val etag = response.header("ETag")?.takeIf { it.length >= 2 && it.first() == '"' && it.last() == '"' }
+            ListVersion(parse(data), etag)
+        }
+    }
+
+    private suspend fun readlistVersion(id: String): ListVersion<ReadingListDto> {
+        requireListId(id)
+        val path = "/api/v1/readlists/$id"
+        val version = editableList(path) { data ->
+            val list = json.decodeFromJsonElement(ReadingListDto.serializer(), data)
+            requireMembership(data, "bookIds", id, list.id, list.filtered, list.bookIds)
+            list
+        }
+        val data = get("$path/books?unpaged=true", JsonObject.serializer(), cancelThroughBody = true)
+        if (data["content"] !is JsonArray) throw KomgaListChangedException()
+        val page = json.decodeFromJsonElement(ListIndexPage.serializer(BookDto.serializer()), data)
+        val ids = version.value.bookIds
+        if ((page.number != null && page.number != 0) || page.first == false || page.last == false ||
+            (page.totalPages != null && page.totalPages != 1 && !(ids.isEmpty() && page.totalPages == 0)) ||
+            (page.numberOfElements != null && page.numberOfElements != ids.size) ||
+            (page.size != null && page.size < ids.size) ||
+            (page.totalElements != null && page.totalElements != ids.size.toLong()) ||
+            page.content.size != ids.size || page.content.any { it.deleted } ||
+            page.content.map { it.id }.toSet() != ids.toSet()
+        ) throw KomgaListChangedException()
+        return version
+    }
+
+    private suspend fun collectionVersion(id: String): ListVersion<CollectionDto> {
+        requireListId(id)
+        return editableList("/api/v1/collections/$id") { data ->
+            val list = json.decodeFromJsonElement(CollectionDto.serializer(), data)
+            requireMembership(data, "seriesIds", id, list.id, list.filtered, list.seriesIds)
+            // PATCH resends ordered. Never turn a missing value into an instruction to reorder.
+            if (data["ordered"] != JsonPrimitive(list.ordered)) throw KomgaListChangedException()
+            list
+        }
+    }
+
+    suspend fun getEditableReadlist(id: String): ReadingListDto = readlistVersion(id).value
+    suspend fun getEditableCollection(id: String): CollectionDto = collectionVersion(id).value
+
+    // An empty 204 acknowledges the replacement. When the server returns a list,
+    // require its identity and members to agree before optimistically updating the UI.
+    private suspend fun patchList(path: String, requested: JsonObject, etag: String?) {
+        mutate("PATCH", path, requested.toString(), etag) { response ->
+            if (response.code == 204) return@mutate
+            val data = json.decodeFromString(JsonObject.serializer(), response.body.string())
+            val matches = if (path.startsWith("/api/v1/readlists/")) {
+                data["bookIds"] == requested["bookIds"]
+            } else {
+                val result = data["seriesIds"] as? JsonArray
+                val ids = requested.getValue("seriesIds") as JsonArray
+                if (requested["ordered"] == JsonPrimitive(true)) result == ids
+                else result != null && result.size == ids.size && result.toSet() == ids.toSet()
             }
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/readlists").toHttpUrl())
-                .apply { authHeaders() }
-                .post(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonMedia))
-                .build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw KomgaException("创建阅读列表失败（${resp.code}）")
-                val b = resp.body?.string().orEmpty()
-                if (b.isBlank()) throw KomgaException("创建响应为空")
-                json.decodeFromString(ReadingListDto.serializer(), b)
+            if (!matches || data["id"] != JsonPrimitive(path.substringAfterLast('/')) ||
+                !data.isUnfiltered()
+            ) throw KomgaException("未能核对修改结果")
+        }
+    }
+
+    // The list ID may be in use on more than one screen. Hold the reservation from the
+    // final membership check through the response, even when one screen is cancelled.
+    private suspend fun <T> editList(
+        path: String,
+        fetch: suspend () -> ListVersion<T>,
+        update: suspend (T, String?) -> Unit,
+    ) = withListEdit(apiUrl(path)) {
+        val version = try {
+            fetch()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (changed: KomgaListChangedException) {
+            throw changed
+        } catch (error: Exception) {
+            throw KomgaListPreflightException(error)
+        }
+        currentCoroutineContext().ensureActive()
+        update(version.value, version.etag)
+    }
+
+    suspend fun deleteReadlist(readlistId: String, expectedMembers: List<String>, expectedName: String) {
+        val path = "/api/v1/readlists/$readlistId"
+        editList(path, { readlistVersion(readlistId) }) { list, etag ->
+            if (list.bookIds != expectedMembers || list.name != expectedName) throw KomgaListChangedException()
+            sendMutation("DELETE", path, etag = etag)
+        }
+    }
+
+    suspend fun deleteCollection(collectionId: String, expectedMembers: List<String>, expectedName: String) {
+        val path = "/api/v1/collections/$collectionId"
+        editList(path, { collectionVersion(collectionId) }) { list, etag ->
+            if (list.seriesIds != expectedMembers || list.name != expectedName) throw KomgaListChangedException()
+            sendMutation("DELETE", path, etag = etag)
+        }
+    }
+
+    suspend fun addBooksToReadlist(readlistId: String, bookIds: List<String>, expectedName: String) {
+        val path = "/api/v1/readlists/$readlistId"
+        editList(path, { readlistVersion(readlistId) }) { list, etag ->
+            if (list.name != expectedName) throw KomgaListChangedException()
+            val merged = mergeMembers(list.bookIds, bookIds)
+            if (merged != list.bookIds) patchList(path, bookListBody(merged), etag)
+        }
+    }
+
+    suspend fun removeBooksFromReadlist(
+        readlistId: String,
+        bookIds: List<String>,
+        expectedMembers: List<String>,
+        expectedName: String,
+    ) {
+        val path = "/api/v1/readlists/$readlistId"
+        editList(path, { readlistVersion(readlistId) }) { list, etag ->
+            if (list.name != expectedName || list.bookIds != expectedMembers ||
+                bookIds.isEmpty() || !list.bookIds.containsAll(bookIds)
+            ) {
+                throw KomgaListChangedException()
+            }
+            patchList(path, bookListBody(list.bookIds.filterNot(bookIds.toSet()::contains)), etag)
+        }
+    }
+
+    suspend fun addSeriesToCollection(collectionId: String, seriesIds: List<String>, expectedName: String) {
+        val path = "/api/v1/collections/$collectionId"
+        editList(path, { collectionVersion(collectionId) }) { list, etag ->
+            if (list.name != expectedName) throw KomgaListChangedException()
+            val merged = mergeMembers(list.seriesIds, seriesIds)
+            if (merged != list.seriesIds) patchList(path, collectionBody(list.name, list.ordered, merged), etag)
+        }
+    }
+
+    suspend fun removeSeriesFromCollection(
+        collectionId: String,
+        seriesId: String,
+        expectedMembers: List<String>,
+        expectedName: String,
+    ) {
+        val path = "/api/v1/collections/$collectionId"
+        editList(path, { collectionVersion(collectionId) }) { list, etag ->
+            if (list.name != expectedName || list.seriesIds != expectedMembers || seriesId !in list.seriesIds) {
+                throw KomgaListChangedException()
+            }
+            patchList(path, collectionBody(list.name, list.ordered, list.seriesIds - seriesId), etag)
+        }
+    }
+
+    suspend fun createReadlist(name: String, bookIds: List<String>): ReadingListDto {
+        val members = mergeMembers(emptyList(), bookIds)
+        val path = "/api/v1/readlists"
+        return withListEdit(apiUrl(path) + "/" + name.trim()) {
+            mutate("POST", path, bookListBody(members, name).toString()) { response ->
+                val result = json.decodeFromString(ReadingListDto.serializer(), response.body.string())
+                verifyCreatedList(result.id, name, result.name, result.filtered, result.bookIds == members)
+                result
             }
         }
     }
 
-    /**
-     * Adds books to a readlist — PATCH /api/v1/readlists/{id} {"bookIds": [...]}.
-     *
-     * Komga's PATCH `bookIds` is REPLACE (not append), so we must first fetch
-     * the current `bookIds`, merge with the new ones (distinct), then PATCH the
-     * combined list back — exactly what Komelia's AddToReadListDialogViewModel
-     * does: `(readList.bookIds + books.map { it.id }).distinct()`.
-     */
-    suspend fun addBooksToReadlist(readlistId: String, bookIds: List<String>) {
-        val existing = getReadlist(readlistId).bookIds
-        val merged = (existing + bookIds).distinct()
-        patchJson(
-            "/api/v1/readlists/$readlistId",
-            buildJsonObject { put("bookIds", JsonArray(merged.map { JsonPrimitive(it) })) },
-            JsonObject.serializer(),
-        )
-    }
-
-    /**
-     * Removes books from a readlist — PATCH /api/v1/readlists/{id} {"bookIds": [...]}
-     * with the remaining ids after dropping [bookIds]. Same REPLACE semantics as
-     * addBooksToReadlist; we fetch first, filter, then PATCH.
-     */
-    suspend fun removeBooksFromReadlist(readlistId: String, bookIds: List<String>) {
-        val existing = getReadlist(readlistId).bookIds
-        val remaining = existing.filter { it !in bookIds }
-        patchJson(
-            "/api/v1/readlists/$readlistId",
-            buildJsonObject { put("bookIds", JsonArray(remaining.map { JsonPrimitive(it) })) },
-            JsonObject.serializer(),
-        )
-    }
-
-    // ---------- 收藏（collections） ----------
-
-    /** GET /api/v1/collections?unpaged=true */
-    suspend fun getCollections(): List<CollectionDto> {
-        val page: PageableDto<CollectionDto> =
-            get("/api/v1/collections?unpaged=true", PageableSerializer())
-        return page.content
-    }
-
-    /** GET /api/v1/collections/{id} — single collection detail. */
-    suspend fun getCollection(collectionId: String): CollectionDto {
-        return get("/api/v1/collections/$collectionId", ObjectSerializer())
-    }
-
-    /** Delete a collection — DELETE /api/v1/collections/{id} */
-    suspend fun deleteCollection(collectionId: String) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/collections/$collectionId").toHttpUrl())
-                .apply { authHeaders() }
-                .delete()
-                .build()
-            client.newCall(request).execute().use {
-                if (!it.isSuccessful) throw KomgaException("删除收藏失败（${it.code}）")
+    suspend fun createCollection(name: String, seriesIds: List<String>): CollectionDto {
+        val members = mergeMembers(emptyList(), seriesIds)
+        val path = "/api/v1/collections"
+        return withListEdit(apiUrl(path) + "/" + name.trim()) {
+            mutate("POST", path, collectionBody(name, false, members).toString()) { response ->
+                val result = json.decodeFromString(CollectionDto.serializer(), response.body.string())
+                verifyCreatedList(
+                    result.id, name, result.name, result.filtered,
+                    result.seriesIds.size == members.size && result.seriesIds.toSet() == members.toSet(),
+                )
+                result
             }
         }
     }
 
     // ---------- 系列级批量操作（书架多选） ----------
 
-    /** Mark all books in a series as read — POST /api/v1/series/{id}/read-progress */
     suspend fun markSeriesRead(seriesId: String) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/series/$seriesId/read-progress").toHttpUrl())
-                .apply { authHeaders() }
-                .post(ByteArray(0).toRequestBody(null))
-                .build()
-            client.newCall(request).execute().use {
-                if (!it.isSuccessful) throw KomgaException("标记系列已读失败（${it.code}）")
-            }
-        }
+        sendMutation("POST", "/api/v1/series/$seriesId/read-progress")
     }
 
-    /** Mark all books in a series as unread — DELETE /api/v1/series/{id}/read-progress */
     suspend fun markSeriesUnread(seriesId: String) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/series/$seriesId/read-progress").toHttpUrl())
-                .apply { authHeaders() }
-                .delete()
-                .build()
-            client.newCall(request).execute().use {
-                if (!it.isSuccessful) throw KomgaException("标记系列未读失败（${it.code}）")
-            }
-        }
-    }
-
-    /**
-     * Add series to a readlist — a readlist only stores `bookIds`, so we expand
-     * each series into its books (paginated) and merge them with the existing
-     * bookIds, then PATCH the combined list (REPLACE semantics, like
-     * addBooksToReadlist). The previous `POST .../books` with `seriesIds` hit
-     * HTTP 405 — Komga has no such endpoint for readlists.
-     */
-    suspend fun addSeriesToReadlist(readlistId: String, seriesIds: List<String>) {
-        val allBookIds = mutableListOf<String>()
-        for (sid in seriesIds) {
-            var page = 0
-            do {
-                val resp = getSeriesBooks(sid, page = page, size = 200)
-                allBookIds += resp.content.map { it.id }
-                page++
-            } while (resp.content.isNotEmpty() && page * resp.size < resp.totalElements)
-        }
-        if (allBookIds.isNotEmpty()) {
-            addBooksToReadlist(readlistId, allBookIds)
-        }
-    }
-
-    /**
-     * Add series to a collection — PATCH /api/v1/collections/{id}
-     * {"name","ordered","seriesIds"}.
-     *
-     * Komga does NOT expose an "append" endpoint for collection series. Following
-     * Komelia's implementation, we PATCH the collection with the merged list of
-     * existing + new seriesIds. The previous `POST .../series` and `PUT .../series`
-     * calls both returned 405 on this server.
-     */
-    suspend fun addSeriesToCollection(collectionId: String, seriesIds: List<String>) {
-        val current = getCollection(collectionId)
-        patchCollection(
-            collectionId,
-            name = current.name,
-            ordered = current.ordered,
-            seriesIds = (current.seriesIds + seriesIds).distinct(),
-        )
-    }
-
-    /**
-     * Remove a single series from a collection — PATCH /api/v1/collections/{id}
-     * {"name","ordered","seriesIds"} with the series filtered out.
-     */
-    suspend fun removeSeriesFromCollection(collectionId: String, seriesId: String) {
-        val current = getCollection(collectionId)
-        patchCollection(
-            collectionId,
-            name = current.name,
-            ordered = current.ordered,
-            seriesIds = current.seriesIds.filter { it != seriesId },
-        )
-    }
-
-    /** PATCH /api/v1/collections/{id} with the full CollectionUpdateDto body. */
-    private suspend fun patchCollection(
-        collectionId: String,
-        name: String,
-        ordered: Boolean,
-        seriesIds: List<String>,
-    ) {
-        patchJson(
-            "/api/v1/collections/$collectionId",
-            buildJsonObject {
-                put("name", JsonPrimitive(name))
-                put("ordered", JsonPrimitive(ordered))
-                put("seriesIds", JsonArray(seriesIds.map { JsonPrimitive(it) }))
-            },
-            JsonObject.serializer(),
-        )
-    }
-
-    /** Create a collection and attach series — POST /api/v1/collections {"name","seriesIds","ordered"} */
-    suspend fun createCollection(name: String, seriesIds: List<String>): CollectionDto {
-        return withIOContext {
-            val body = buildJsonObject {
-                put("name", JsonPrimitive(name))
-                put("ordered", JsonPrimitive(false))
-                put("seriesIds", JsonArray(seriesIds.map { JsonPrimitive(it) }))
-            }
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/collections").toHttpUrl())
-                .apply { authHeaders() }
-                .post(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonMedia))
-                .build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw KomgaException("创建收藏失败（${resp.code}）")
-                val b = resp.body?.string().orEmpty()
-                if (b.isBlank()) throw KomgaException("创建响应为空")
-                json.decodeFromString(CollectionDto.serializer(), b)
-            }
-        }
+        sendMutation("DELETE", "/api/v1/series/$seriesId/read-progress")
     }
 
     // ---------- 底层 ----------
+
+    private val downloadClient by lazy {
+        client.newBuilder()
+            .retryOnConnectionFailure(false)
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                // OkHttp can replay a GET on a 503 with Retry-After: 0 even when
+                // connection retries are disabled. Leave retries to the user.
+                if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+            }
+            .build()
+    }
+
+    /** Keep cancellation attached through the last body read, including while the
+     * suspending consumer reports progress. The owner of the read closes the response. */
+    private suspend fun <T> download(url: String, consume: suspend (Response) -> T): T = withIOContext {
+        val request = Request.Builder().url(apiUrl(url)).apply { authHeaders() }.get().build()
+        val transport = if (avoidIdleSockets(request)) freshDownloadClient else downloadClient
+        val call = transport.newCall(request)
+        suspendCancellableCoroutine<T> { transfer ->
+            transfer.invokeOnCancellation { call.cancel() }
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    ensureActive()
+                    val result = call.execute().use { response ->
+                        ensureActive()
+                        noteConnection(response)
+                        if (!response.isSuccessful) throw KomgaException("下载失败（${response.code}）", response.code)
+                        consume(response)
+                    }
+                    transfer.resume(result)
+                } catch (failure: Exception) {
+                    transfer.resumeWithException(failure)
+                }
+            }
+        }
+    }
 
     /**
      * 下载带认证的二进制（封面/页图片）。
      * 由调用方决定用什么解码（BitmapFactory / Coil）。
      */
-    suspend fun downloadBytes(url: String): ByteArray {
-        return withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl(url))
-                .apply { authHeaders() }
-                .get()
-                .build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw KomgaException("下载失败（${resp.code}）")
-                // Komiho fix: same as handleResponse — use ResponseBody.bytes() instead
-                // of source()?.buffer()?.readByteArray() which could return empty.
-                resp.body?.bytes() ?: throw KomgaException("响应为空")
-            }
-        }
-    }
+    suspend fun downloadBytes(url: String): ByteArray = download(url) { it.body.bytes() }
 
     /**
      * 下载整本书文件（原始 CBZ 流）。
@@ -554,19 +693,8 @@ class KomgaApiClient(
      * 流式读取 body（整本 CBZ 可能很大，不能 bytes() 整体读）。
      * 在 [onResponse] 作用域内 body 可读，离开即关闭。
      */
-    suspend fun getBookFile(bookId: String, onResponse: suspend (Response) -> Unit) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/books/$bookId/file"))
-                .apply { authHeaders() }
-                .get()
-                .build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw KomgaException("下载失败（${resp.code}）")
-                onResponse(resp)
-            }
-        }
-    }
+    suspend fun getBookFile(bookId: String, onResponse: suspend (Response) -> Unit) =
+        download("/api/v1/books/$bookId/file", onResponse)
 
     /**
      * 【Komga 专用系列下载接口 · 记录用，当前未接通 UI】
@@ -585,19 +713,8 @@ class KomgaApiClient(
      * 若日后要接「整系列打包下载」，调用方需自行：请求此接口 → 落盘 zip →
      * 用 getSeriesBooks 的 number 元数据把每本映射到正确顺序。
      */
-    suspend fun getSeriesFile(seriesId: String, onResponse: suspend (Response) -> Unit) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl("/api/v1/series/$seriesId/file"))
-                .apply { authHeaders() }
-                .get()
-                .build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw KomgaException("系列下载失败（${resp.code}）")
-                onResponse(resp)
-            }
-        }
-    }
+    suspend fun getSeriesFile(seriesId: String, onResponse: suspend (Response) -> Unit) =
+        download("/api/v1/series/$seriesId/file", onResponse)
 
     private fun apiUrl(path: String): String {
         return if (path.startsWith("http", ignoreCase = true)) path else "$normalizedBaseUrl$path"
@@ -656,7 +773,6 @@ class KomgaApiClient(
         path: String,
         serializer: kotlinx.serialization.KSerializer<T>,
         params: Map<String, *> = emptyMap<String, Any>(),
-        cancelOnExit: Boolean = false,
         cancelThroughBody: Boolean = false,
     ): T {
         return withIOContext {
@@ -675,41 +791,14 @@ class KomgaApiClient(
             if (cancelThroughBody) {
                 return@withIOContext call.consumeKomgaResponse { response, _ -> parseResponse(response) }
             }
-            val response = if (cancelOnExit) call.await() else call.execute()
-            response.use {
+            call.execute().use {
                 parseResponse(it)
             }
         }
     }
 
-    private suspend fun <T> postJson(path: String, body: T, serializer: kotlinx.serialization.KSerializer<T>) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl(path).toHttpUrl())
-                .apply { authHeaders() }
-                .post(json.encodeToString(serializer, body).toRequestBody(jsonMedia))
-                .build()
-            client.newCall(request).execute().use { resp ->
-                handleResponse(resp) { null }
-            }
-        }
-    }
-
-    /** Same as postJson but with the PATCH verb (Komga read-progress uses PATCH). */
-    private suspend fun <T> patchJson(path: String, body: T, serializer: kotlinx.serialization.KSerializer<T>) {
-        withIOContext {
-            val request = Request.Builder()
-                .url(apiUrl(path).toHttpUrl())
-                .apply { authHeaders() }
-                .patch(json.encodeToString(serializer, body).toRequestBody(jsonMedia))
-                .build()
-            client.newCall(request).execute().use { resp ->
-                handleResponse(resp) { null }
-            }
-        }
-    }
-
     private fun checkSuccessfulAndSaveSession(resp: Response) {
+        noteConnection(resp)
         if (!resp.isSuccessful) {
             logcat(LogPriority.ERROR, tag = "KomgaApi") { "HTTP ${resp.code} ${resp.message}" }
             if (resp.code == 401) {
@@ -723,12 +812,6 @@ class KomgaApiClient(
         // 保存会话 token（如返回）
         resp.header("X-Auth-Token")?.let { authToken = it }
         resp.headers("Set-Cookie").let { if (it.isNotEmpty()) cookies = it }
-    }
-
-    private fun <T> handleResponse(resp: Response, parse: (String) -> T?): T? {
-        checkSuccessfulAndSaveSession(resp)
-        val body = resp.body?.string().orEmpty()
-        return if (body.isBlank()) null else parse(body)
     }
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -745,6 +828,8 @@ class KomgaApiClient(
     }
 
     companion object {
+        private val closingServers = WeakHashMap<ConnectionPool, MutableSet<Triple<String, String, Int>>>()
+
         private val sharedJson = Json {
             ignoreUnknownKeys = true
             isLenient = true
@@ -786,6 +871,7 @@ class KomgaApiClient(
         kotlinx.serialization.serializer()
 }
 
+class KomgaPageListException(message: String? = null) : Exception(message)
 class KomgaException(message: String, val statusCode: Int? = null) : Exception(message)
 class KomgaAuthException(message: String) : Exception(message)
 

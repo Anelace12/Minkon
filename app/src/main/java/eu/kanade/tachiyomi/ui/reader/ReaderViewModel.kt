@@ -12,9 +12,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mihonsy.komga.data.KomgaApiClient
+import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.backup.KomihoSync
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.webdav.ChapterPageCountMemo
+import app.mihonsy.komga.data.KomgaPageListException
 import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.model.toDbChapter
@@ -72,7 +74,11 @@ import eu.kanade.tachiyomi.util.storage.cacheImageDir
 import eu.kanade.tachiyomi.util.defaultReaderType
 import eu.kanade.tachiyomi.util.mangaType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,10 +106,10 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.decoder.ImageDecoder
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
+import tachiyomi.domain.chapter.model.BookmarkItem
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.BookmarkRepository
-import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.interactor.UpsertHistory
@@ -121,10 +127,13 @@ import java.util.Collections
 import java.util.Date
 import java.util.HashSet
 import app.mihonsy.komga.data.KomgaDbBridge
+import app.mihonsy.komga.data.includingOpenBook
+import app.mihonsy.komga.data.inReaderOrder
 import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.sync.ProgressJournal
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
+import app.mihonsy.komga.data.sync.forServerPageCount
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaRecovery
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
@@ -133,6 +142,90 @@ import eu.kanade.tachiyomi.ui.reader.loader.komgaReaderRoutes
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Main-thread ownership. Rotation replaces the waiter, while finishing closes the reader. */
+internal class ReaderOpening(private val scope: CoroutineScope) {
+    private var pending: Deferred<Result<Boolean>>? = null
+    var delivered = false
+        private set
+    var closed = false
+        private set
+
+    suspend fun await(load: suspend () -> Result<Boolean>): Result<Boolean> {
+        requireOpen()
+        if (delivered) return Result.success(true)
+        val request = pending ?: scope.async { load() }.also { pending = it }
+        val result = request.await()
+        requireOpen()
+        delivered = true
+        pending = null
+        return result
+    }
+
+    fun close() {
+        closed = true
+        pending?.cancel()
+    }
+
+    fun requireOpen() {
+        if (closed) throw CancellationException("Reader closed")
+    }
+
+    /** Until installViewer acquires its own references, the load owns its loader. */
+    suspend fun <T> withChapter(chapter: ReaderChapter, load: suspend () -> T): T {
+        requireOpen()
+        chapter.ref()
+        try {
+            return load()
+        } finally {
+            chapter.unref()
+        }
+    }
+}
+
+/** ChapterLoader sets Loading before dispatching to IO. Cancellation before that block
+ * starts must not strand a later directory jump waiting for a loader that never ran. */
+internal suspend fun ReaderChapter.loadKomgaPages(load: suspend () -> Unit) {
+    stateFlow.first { it != ReaderChapter.State.Loading }
+    try {
+        load()
+    } finally {
+        if (state == ReaderChapter.State.Loading) state = ReaderChapter.State.Wait
+    }
+}
+
+/** Hold an extra reference on the main thread while getPages runs on IO. A new directory
+ * may retire this neighbor before the preload returns. A stale viewer must not resurrect it. */
+internal suspend fun ViewerChapters?.preloadNeighbor(chapter: ReaderChapter, load: suspend () -> Unit) {
+    if (chapter !== this?.nextChapter && chapter !== this?.prevChapter) return
+    if (chapter.state == ReaderChapter.State.Loading || chapter.state is ReaderChapter.State.Loaded) return
+    chapter.ref()
+    try {
+        chapter.loadKomgaPages(load)
+    } finally {
+        chapter.unref()
+    }
+}
+
+/** Only the main thread changes viewer ownership. A StateFlow update lambda may be retried
+ * when a background setting or progress write races this change. Keep ref counts outside it. */
+internal fun MutableStateFlow<ReaderViewModel.State>.installViewer(
+    chapters: ViewerChapters,
+    progress: Map<String, ChapterDirectoryProgress>? = null,
+) {
+    val previous = value.viewerChapters
+    chapters.ref()
+    update {
+        it.copy(
+            viewerChapters = chapters,
+            komgaDirectoryProgress = progress ?: it.komgaDirectoryProgress,
+            chapterListRevision = if (progress == null) it.chapterListRevision else it.chapterListRevision + 1,
+        )
+    }
+    previous?.unref()
+}
 
 /**
  * Komiho 诊断：自动条漫切换 / viewer 重建的日志 tag（与条漫 holder 的 `Waifu2xWebtoon` 同名，
@@ -172,12 +265,15 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
+    private val opening = ReaderOpening(viewModelScope)
+    private val closingReader get() = opening.closed
 
     private val komgaRecovery = KomgaRecovery()
     private var komgaNetworkMonitor: Job? = null
     private var visibleKomgaLoader: KomgaPageLoader? = null
     private val visibleKomgaPages = mutableMapOf<ReaderPage, Job>()
     private val openingRetry = MutableStateFlow(0L)
+    private var openingRecoveryJob: Job? = null
     private val _komgaOpeningRecovery = MutableStateFlow<KomgaOpeningRecovery?>(null)
     internal val komgaOpeningRecovery = _komgaOpeningRecovery.asStateFlow()
     internal val komgaConnectionState = komgaRecovery.state.asStateFlow()
@@ -338,10 +434,14 @@ class ReaderViewModel @JvmOverloads constructor(
      * time in a background thread to avoid blocking the UI.
      */
     private val initialChapters by lazy { loadReaderChapters() }
+    private val chapterSwitch = Mutex()
+    // Main-thread snapshot, without the temporary exception for a removed open book.
+    private var onlineChapters: List<ReaderChapter>? = null
     @Volatile private var expandedChapters: List<ReaderChapter>? = null
     private val chapterList get() = expandedChapters ?: initialChapters
-    private fun loadReaderChapters(): List<ReaderChapter> {
+    private fun loadReaderChapters(onlineUrls: Set<String>? = null): List<ReaderChapter> {
         val manga = manga!!
+        val selectedId = state.value.currentChapter?.chapter?.id ?: chapterId
         // Komiho: 打开阅读器时列一次目录，用来剔除「DB 里还有、文件已被删/移走」的章节。
         val existingLocalChapters = localExistingChapterUrls(manga)
         // SY -->
@@ -360,8 +460,8 @@ class ReaderViewModel @JvmOverloads constructor(
         }
         // SY <--
 
-        val selectedChapter = chapters.find { it.id == chapterId }
-            ?: error("Requested chapter of id $chapterId not found in chapter list")
+        val selectedChapter = chapters.find { it.id == selectedId }
+            ?: error("Requested chapter of id $selectedId not found in chapter list")
 
         val chaptersForReader = when {
             (readerPreferences.skipRead.get() || readerPreferences.skipFiltered.get()) -> {
@@ -388,7 +488,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     }
                 }
 
-                if (filteredChapters.any { it.id == chapterId }) {
+                if (filteredChapters.any { it.id == selectedId }) {
                     filteredChapters
                 } else {
                     filteredChapters + listOf(selectedChapter)
@@ -398,7 +498,8 @@ class ReaderViewModel @JvmOverloads constructor(
         }
 
         return chaptersForReader
-            .sortedWith(getChapterSort(manga, sortDescending = false))
+            .filter { onlineUrls == null || it.url in onlineUrls }
+            .inReaderOrder(manga)
             .run {
                 if (readerPreferences.skipDupe.get()) {
                     removeDuplicates(selectedChapter)
@@ -474,6 +575,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        opening.close()
         val currentChapters = state.value.viewerChapters
         if (currentChapters != null) {
             currentChapters.unref()
@@ -558,7 +660,8 @@ class ReaderViewModel @JvmOverloads constructor(
      * trigger deletion of the downloaded chapters.
      */
     fun onActivityFinish() {
-        closingReader = true
+        opening.close()
+        openingRecoveryJob?.cancel()
         progressDraw?.removeListener()
         progressDraw = null
         renderedProgress.deselect()
@@ -568,21 +671,31 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * Whether this presenter is initialized yet.
      */
-    fun needsInit(): Boolean {
-        return manga == null
-    }
+    fun needsInit(): Boolean = !opening.delivered && !closingReader
 
     /**
      * Initializes this presenter with the given [mangaId] and [initialChapterId]. This method will
      * fetch the manga from the database and initialize the initial chapter.
      */
-    suspend fun init(mangaId: Long, initialChapterId: Long /* SY --> */, page: Int?/* SY <-- */): Result<Boolean> {
-        if (!needsInit()) return Result.success(true)
-        // SY --> Komiho: 诊断——阅读器初始化入口日志。此前 init 的「漫画缺失」分支与异常分支都
-        // 不打日志，「打开 EPUB 闪退回浏览器」时导出诊断日志里看不到任何阅读器记录。
-        eu.kanade.tachiyomi.diagnostic.DiagLog.i("ReaderInit", "init manga=$mangaId chapter=$initialChapterId page=$page")
-        // SY <--
+    suspend fun init(
+        mangaId: Long,
+        initialChapterId: Long,
+        page: Int?,
+        fromKomgaShelf: Boolean = false,
+    ): Result<Boolean> = opening.await {
+        initializeReader(mangaId, initialChapterId, page, fromKomgaShelf)
+    }
+
+    private suspend fun initializeReader(
+        mangaId: Long,
+        initialChapterId: Long,
+        page: Int?,
+        fromKomgaShelf: Boolean,
+    ): Result<Boolean> {
         return withIOContext {
+            eu.kanade.tachiyomi.diagnostic.DiagLog.i(
+                "ReaderInit", "init manga=$mangaId chapter=$initialChapterId page=$page",
+            )
             try {
                 val manga = getManga.await(mangaId)
                 if (manga != null) {
@@ -647,10 +760,17 @@ class ReaderViewModel @JvmOverloads constructor(
                     val initialLoader = requireNotNull(loader)
                     val requested = restoredPageIndex(restoredFrame, initialChapter.chapter.id, incognitoMode)
                         ?: page.takeIf { initialChapter.chapter.id == initialChapterId }
+                    val refreshUnopened = fromKomgaShelf && restoredFrame == null && initialChapter.chapter.id == initialChapterId
                     try {
-                        loadChapter(initialLoader, initialChapter, requested)
-                    } catch (failure: KomgaTransportException) {
-                        startKomgaOpeningRecovery(initialLoader, initialChapter, requested, failure)
+                        loadChapter(initialLoader, initialChapter, requested, refreshUnopened = refreshUnopened)
+                    } catch (failure: Exception) {
+                        // Inconsistent metadata can be retried manually, without the
+                        // automatic network retry loop or leaving the current book.
+                        if (failure !is KomgaTransportException && failure !is KomgaPageListException) throw failure
+                        withUIContext {
+                            opening.requireOpen()
+                            startKomgaOpeningRecovery(initialLoader, initialChapter, requested, failure, refreshUnopened)
+                        }
                     }
                     Result.success(true)
                 } else {
@@ -686,12 +806,13 @@ class ReaderViewModel @JvmOverloads constructor(
         loader: ChapterLoader,
         chapter: ReaderChapter,
         requestedPage: Int?,
-        initialFailure: KomgaTransportException,
+        initialFailure: Exception,
+        refreshUnopened: Boolean,
     ) {
         val page = (requestedPage ?: chapter.chapter.last_page_read.toInt()).coerceAtLeast(0) + 1
         val firstRequest = openingRetry.value
         _komgaOpeningRecovery.value = KomgaOpeningRecovery(page, busy = false, failure = initialFailure)
-        viewModelScope.launch {
+        openingRecoveryJob = viewModelScope.launch {
             var lastEpisode = -1L
             var handledRequest = firstRequest
             var failure: Throwable = initialFailure
@@ -717,7 +838,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     if (komgaRecovery.state.value != episode || openingRetry.value != request) break
                     _komgaOpeningRecovery.value = KomgaOpeningRecovery(page, busy = true, failure = null)
                     try {
-                        loadChapter(loader, chapter, requestedPage)
+                        loadChapter(loader, chapter, requestedPage, refreshUnopened = refreshUnopened)
                         _komgaOpeningRecovery.value = null
                         return@launch
                     } catch (error: Exception) {
@@ -732,13 +853,17 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     // SY -->
+    // Main thread only. Avoid copying a large series on every turn, and keep a freshly
+    // checked or drawn page visible when the next full directory request fails.
+    private val directoryChanges = mutableMapOf<String, ChapterDirectoryProgress>()
+
     fun getChapters(): List<ReaderChapterItem> {
         val currentChapter = getCurrentChapter()
 
         val snapshot = state.value
         return chapterList.map {
             val chapter = it.chapter.toDomainChapter()!!
-            val progress = snapshot.komgaDirectoryProgress[chapter.url]
+            val progress = directoryChanges[chapter.url] ?: snapshot.komgaDirectoryProgress[chapter.url]
             val total = it.pages?.size ?: progress?.pageCount?.takeIf { count -> count > 0 }
                 ?: ChapterPageCountMemo.get(chapter.url).takeIf { count -> count > 0 } ?: chapter.totalPages
             val read = progress?.position?.completed ?: chapter.read
@@ -767,7 +892,20 @@ class ReaderViewModel @JvmOverloads constructor(
         // SY -->
         page: Int? = null,
         fromDirectory: Boolean = false,
+        refreshUnopened: Boolean = fromDirectory,
         // SY <--
+    ): ViewerChapters = withUIContext {
+        opening.withChapter(chapter) {
+            withIOContext { loadAndInstallChapter(loader, chapter, page, fromDirectory, refreshUnopened) }
+        }
+    }
+
+    private suspend fun loadAndInstallChapter(
+        loader: ChapterLoader,
+        chapter: ReaderChapter,
+        page: Int?,
+        fromDirectory: Boolean,
+        refreshUnopened: Boolean,
     ): ViewerChapters {
         // SY --> Komiho: 每次加载章节先复位缓存进度（0f = 转圈；有整本下载时由加载器逐步上报）。
         _chapterCacheProgress.value = 0f
@@ -776,12 +914,45 @@ class ReaderViewModel @JvmOverloads constructor(
         _chapterOpening.value = true
         _openingChapterId = chapter.chapter.id
         // SY <--
-        if (fromDirectory) chapter.stateFlow.first { it != ReaderChapter.State.Loading }
-        loader.loadChapter(chapter /* SY --> */, page/* SY <-- */)
-        if (fromDirectory) {
-            chapter.resumeFromDirectory(incognitoMode, state.value.komgaDirectoryProgress[chapter.chapter.url]?.position) {
-                ProgressJournal(Injekt.get<Application>()).read(it)
+        val owner = manga
+        var verifiedPosition: Position? = null
+        var verifiedCount = 0
+        if (owner?.source == KomgaSource.ID) {
+            val key = chapter.chapter.url
+            val preloaded = chapter.state is ReaderChapter.State.Loaded
+            val fresh = coroutineScope {
+                val pending = if (refreshUnopened && !incognitoMode && isKomgaNetworkConnected) {
+                    async(Dispatchers.IO) {
+                        val context = Injekt.get<Application>()
+                        ProgressJournal(context).unopenedDirectoryPosition(
+                            key, owner.url, chapter.chapter.read || chapter.chapter.last_page_read > 0,
+                            onPageCount = { verifiedCount = it },
+                        ) { KomgaSource(context).forUrlOrNull(key)?.apiClient() }
+                    }
+                } else null
+                // Enter Loading on the same dispatcher as preloadNeighbor.
+                withUIContext {
+                    chapter.loadKomgaPages {
+                        loader.loadChapter(chapter, page, deferKomgaSelection = refreshUnopened)
+                    }
+                }
+                pending?.await()
             }
+            if (fromDirectory || fresh != null) {
+                verifiedPosition = fresh
+                if (verifiedCount <= 0) {
+                    verifiedCount = state.value.komgaDirectoryProgress[key]?.pageCount?.takeIf { it > 0 }
+                        ?: KomgaNameCache.pageCount(chapter.chapter.memo)
+                }
+                (chapter.pageLoader as? KomgaPageLoader)?.reconcilePageCount(verifiedCount, preloaded)
+                chapter.resumeFromDirectory(incognitoMode, fresh ?: state.value.komgaDirectoryProgress[key]?.position) {
+                    ProgressJournal(Injekt.get<Application>()).read(it)
+                }
+            }
+            // Resolve the actual starting page before queuing any image or its neighbors.
+            if (refreshUnopened) (chapter.pageLoader as? KomgaPageLoader)?.select(chapter.requestedPage)
+        } else {
+            loader.loadChapter(chapter, page)
         }
         // Komiho: 换章后重置「会话起始页」——每一章都重新判断用户是否已开始阅读。
         sessionStartPage = -1
@@ -817,27 +988,25 @@ class ReaderViewModel @JvmOverloads constructor(
                 "key=${storedChapter?.contentKey} total=${storedChapter?.totalPages}",
         )
 
-        val chapterPos = chapterList.indexOf(chapter)
-        val newChapters = ViewerChapters(
-            chapter,
-            chapterList.getOrNull(chapterPos - 1),
-            chapterList.getOrNull(chapterPos + 1),
-        )
-
-        val currentId = newChapters.currChapter.chapter.id!!
+        val currentId = chapter.chapter.id!!
         withIOContext { downloadManagerHandle.prepareReaderQueue(Injekt.get<Application>(), currentId) }
-        withUIContext {
+        val newChapters = withUIContext {
+            opening.requireOpen()
+            // A complete Komga directory can replace the shorter cache during queue preparation.
+            // Resolve both neighbors from the same snapshot used when installing the viewer.
+            val directory = onlineChapters?.includingOpenBook(chapterList, chapter) { it.chapter.id }
+                ?.also { expandedChapters = it } ?: chapterList
+            val chapterPos = directory.indexOf(chapter)
+            val installed = ViewerChapters(
+                chapter,
+                directory.getOrNull(chapterPos - 1),
+                if (chapterPos >= 0) directory.getOrNull(chapterPos + 1) else null,
+            )
             chapterToDownload = downloadManagerHandle.cancelForReader(currentId)
             directoryChapter = chapter.takeIf { fromDirectory }
-            mutableState.update {
-                // Add new references first to avoid unnecessary recycling
-                newChapters.ref()
-                it.viewerChapters?.unref()
-
-                it.copy(
-                    viewerChapters = newChapters,
-                )
-            }
+            verifiedPosition?.let { directoryChanges[chapterUrl] = ChapterDirectoryProgress(it, verifiedCount) }
+            mutableState.installViewer(installed)
+            installed
         }
         // SY --> Komiho: 触发条件「章节打开时」——WebDAV / SMB / 115（其进度才进同步备份）。
         val openUrl = chapter.chapter.url
@@ -855,7 +1024,17 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun loadNewChapter(chapter: ReaderChapter) {
         val loader = loader ?: return
 
-        viewModelScope.launchIO {
+        viewModelScope.launch {
+            chapterSwitch.withLock {
+                val current = state.value.viewerChapters ?: return@launch
+                if (chapter !== current.prevChapter && chapter !== current.nextChapter) return@launch
+                activateChapter(loader, chapter)
+            }
+        }
+    }
+
+    private suspend fun activateChapter(loader: ChapterLoader, chapter: ReaderChapter) {
+        withIOContext {
             logcat { "Loading ${chapter.chapter.url}" }
 
             syncReadingProgress()
@@ -888,9 +1067,9 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     fun loadNewChapterFromDialog(chapter: Chapter) {
-        viewModelScope.launchIO {
-            val newChapter = chapterList.firstOrNull { it.chapter.id == chapter.id } ?: return@launchIO
-            if (newChapter === getCurrentChapter()) return@launchIO
+        viewModelScope.launch {
+            val newChapter = chapterList.firstOrNull { it.chapter.id == chapter.id } ?: return@launch
+            if (newChapter === getCurrentChapter()) return@launch
             loadAdjacent(newChapter, fromDirectory = manga?.source == KomgaSource.ID)
         }
     }
@@ -898,7 +1077,13 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * Called when the user is going to load the prev/next chapter through the toolbar buttons.
      */
-    private suspend fun loadAdjacent(chapter: ReaderChapter, fromDirectory: Boolean = false): ReaderChapter? {
+    private suspend fun loadAdjacent(chapter: ReaderChapter, fromDirectory: Boolean = false): ReaderChapter? =
+        chapterSwitch.withLock {
+            if (chapter === getCurrentChapter() || chapterList.none { it === chapter }) return@withLock null
+            loadAdjacentLocked(chapter, fromDirectory)
+        }
+
+    private suspend fun loadAdjacentLocked(chapter: ReaderChapter, fromDirectory: Boolean): ReaderChapter? {
         val loader = loader ?: return null
 
         logcat { "Loading adjacent ${chapter.chapter.url}" }
@@ -977,7 +1162,8 @@ class ReaderViewModel @JvmOverloads constructor(
             return
         }
 
-        if (chapter.pageLoader?.isLocal == false) {
+        val komga = manga?.source == KomgaSource.ID
+        if (!komga && chapter.pageLoader?.isLocal == false) {
             val manga = manga ?: return
             val dbChapter = chapter.chapter
             val isDownloaded = downloadCache.isChapterDownloaded(
@@ -1000,7 +1186,15 @@ class ReaderViewModel @JvmOverloads constructor(
         val loader = loader ?: return
         try {
             logcat { "Preloading ${chapter.chapter.url}" }
-            loader.loadChapter(chapter)
+            if (komga) {
+                withUIContext {
+                    if (!closingReader) state.value.viewerChapters.preloadNeighbor(chapter) {
+                        loader.loadChapter(chapter)
+                    }
+                }
+            } else {
+                loader.loadChapter(chapter)
+            }
         } catch (e: Throwable) {
             if (e is CancellationException) {
                 throw e
@@ -1014,7 +1208,9 @@ class ReaderViewModel @JvmOverloads constructor(
             )
             return
         }
-        eventChannel.trySend(Event.ReloadViewerChapters)
+        if (!komga || chapter.state is ReaderChapter.State.Loaded) {
+            eventChannel.trySend(Event.ReloadViewerChapters)
+        }
     }
 
     fun onViewerLoaded(viewer: Viewer?) {
@@ -1525,6 +1721,7 @@ class ReaderViewModel @JvmOverloads constructor(
         rendered: Position,
         anchorSecondNumber: Int?,
         serverChoice: BookProgress?,
+        serverPageCount: Int,
     ) {
         val bookUrl = readerChapter.chapter.url
         val journal = if (!incognitoMode && bookUrl.startsWith(KomgaSource.BOOK_URL_PREFIX) &&
@@ -1533,9 +1730,14 @@ class ReaderViewModel @JvmOverloads constructor(
         if (serverChoice != null && (page.status is Page.State.Error ||
                 journal?.resolve(bookUrl, serverChoice, useLocal = false) != true)
         ) return
-        val position = if (anchorSecondNumber != null && !rendered.completed) {
-            rendered.preservingAnchor(anchorSecondNumber, journal?.read(bookUrl))
-        } else rendered
+        val position = when {
+            journal != null && rendered.completed ->
+                rendered.komgaFinish(serverPageCount, journal.read(bookUrl)) ?: return
+            anchorSecondNumber != null && !rendered.completed ->
+                rendered.preservingAnchor(anchorSecondNumber, journal?.read(bookUrl), readerChapter.pages?.size ?: 0)
+                    ?: return
+            else -> rendered
+        }
 
         if (!incognitoMode && page.status !is Page.State.Error) {
             readerChapter.chapter.last_page_read = position.page - 1
@@ -1689,16 +1891,16 @@ class ReaderViewModel @JvmOverloads constructor(
     private val bookmarkWrites = ReaderProgressWrites(viewModelScope)
     private val pageBookmarks = ReaderPageBookmarks(bookmarkRepository, bookmarkWrites)
 
-    fun toggleBookmarkAtCurrentPage() {
-        state.value.bookmarkPage?.let { pageBookmarks.toggle(it.chapterId, it.index) }
+    fun toggleBookmarkAtCurrentPage(target: BookmarkPage) {
+        if (state.value.activeBookmarkPage == target) pageBookmarks.toggle(target.chapterId, target.index)
     }
 
     fun addBookmark(target: BookmarkPage) {
-        if (state.value.bookmarkPage == target) pageBookmarks.add(target.chapterId, target.index)
+        if (state.value.activeBookmarkPage == target) pageBookmarks.add(target.chapterId, target.index)
     }
 
-    fun removeBookmark(id: Long) {
-        pageBookmarks.remove(id)
+    fun removeBookmark(item: BookmarkItem) {
+        if (state.value.activeBookmarkPage?.chapterId == item.chapterId) pageBookmarks.remove(item.id)
     }
 
     data class BookmarkPage(val chapterId: Long, val index: Int)
@@ -1831,19 +2033,14 @@ class ReaderViewModel @JvmOverloads constructor(
         autoWebtoonEffectiveChapter = null
         runBlocking(Dispatchers.IO) {
             setMangaViewerFlags.awaitSetReadingMode(manga.id, readingMode.flagValue.toLong())
-            val currChapters = state.value.viewerChapters
-            if (currChapters != null) {
+            if (state.value.viewerChapters != null) {
                 // Komiho (2026-10-14): 不重置 requestedPage —— 它随翻页实时维护（`updateChapterProgress`
                 // 每次翻页写它；`ChapterLoader` 按 intent page 设好），而重建后 PagerViewer /
                 // WebtoonViewer 的首帧布局正是按它定位。上游那行取的是 DB 阅读进度 last_page_read：
                 // 普通阅读时二者相等，但无痕模式（`:1154` 的 if 不写 last_page_read）与「从书签/
                 // 续读跳页进入」时会不一致 → 切阅读模式把用户弹回旧页。与 c9fc3269 同口径。
-                mutableState.update {
-                    it.copy(
-                        manga = getManga.await(manga.id),
-                        viewerChapters = currChapters,
-                    )
-                }
+                val refreshed = getManga.await(manga.id)
+                mutableState.update { it.copy(manga = refreshed) }
                 eventChannel.send(Event.ReloadViewerChapters)
             }
         }
@@ -1876,16 +2073,11 @@ class ReaderViewModel @JvmOverloads constructor(
         val manga = manga ?: return
         viewModelScope.launchIO {
             setMangaViewerFlags.awaitSetOrientation(manga.id, orientation.flagValue.toLong())
-            val currChapters = state.value.viewerChapters
-            if (currChapters != null) {
+            if (state.value.viewerChapters != null) {
                 // Komiho (2026-10-14): 同 setMangaReadingMode —— 不重置 requestedPage，让重建后的
                 // viewer 停在当前页（理由详见该处注释）。
-                mutableState.update {
-                    it.copy(
-                        manga = getManga.await(manga.id),
-                        viewerChapters = currChapters,
-                    )
-                }
+                val refreshed = getManga.await(manga.id)
+                mutableState.update { it.copy(manga = refreshed) }
                 eventChannel.send(Event.SetOrientation(getMangaOrientation()))
                 eventChannel.send(Event.ReloadViewerChapters)
             }
@@ -1946,11 +2138,12 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private var chapterProgressRefresh: Job? = null
 
-    private fun refreshChaptersFromKomga() {
+    private fun refreshChaptersFromKomga(includeSeries: Boolean = false) {
         val m = manga ?: return
-        if (!m.url.startsWith(KomgaSource.SERIES_URL_PREFIX)) return
+        if (m.source != KomgaSource.ID || !m.url.startsWith(KomgaSource.SERIES_URL_PREFIX)) return
         if (chapterProgressRefresh?.isActive == true) return
         val urlsBeforeFetch = chapterList.map { it.chapter.url }
+        val changesBeforeFetch = directoryChanges.toMap()
         chapterProgressRefresh = viewModelScope.launchIO {
             try {
                 val context = Injekt.get<Application>()
@@ -1960,33 +2153,66 @@ class ReaderViewModel @JvmOverloads constructor(
                 val journal = ProgressJournal(context)
                 val journalBeforeFetch = urlsBeforeFetch.associateWith { journal.read(it) }
                 val seriesId = m.url.substringAfterLast('/')
-                val directory = buildMap {
-                    var pageIndex = 0
-                    do {
-                        val response = client.getSeriesBooks(seriesId, page = pageIndex, size = 200)
-                        response.content.forEach { book -> put(client.bookUrl(book.id), book) }
-                        pageIndex++
-                    } while (pageIndex < response.totalPages)
+                if (includeSeries) {
+                    val detail = client.getSeriesDetail(seriesId)
+                    check(detail.id == seriesId)
+                    KomgaDbBridge.ensureManga(client, detail)
                 }
-                val displayedUrls = withUIContext { chapterList.map { it.chapter.url } }
+                val directory = KomgaDbBridge.ensureChapters(client, seriesId, m.id)
+                val fresh = loadReaderChapters(directory.keys)
                 val progress = buildMap {
-                    for (url in displayedUrls) {
+                    for (chapter in fresh) {
+                        val url = chapter.chapter.url
                         val book = directory[url] ?: continue
-                        val position = chapterDirectoryPosition(Position.from(book), journalBeforeFetch[url], journal.read(url))
+                        val current = journal.read(url)
+                        val position = chapterDirectoryPosition(
+                            current.seededCataloguePosition(Position.from(book)), journalBeforeFetch[url], current,
+                        )
                         put(url, ChapterDirectoryProgress(position, book.media.pagesCount))
                     }
                 }
-                if (progress.isNotEmpty()) {
-                    mutableState.update {
-                        it.copy(komgaDirectoryProgress = progress, chapterListRevision = it.chapterListRevision + 1)
+                withUIContext {
+                    // Swipes do not show the adjacent-loading dialog. Wait for either kind
+                    // of switch before retiring a neighbor that may be becoming current.
+                    chapterSwitch.withLock {
+                        if (!closingReader) {
+                            installKomgaDirectory(fresh, progress)
+                            // Preserve a selection or page drawn while this request was in flight.
+                            for ((key, prior) in changesBeforeFetch) {
+                                if (key in progress && directoryChanges[key] === prior) directoryChanges.remove(key)
+                            }
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                logcat { "Komga chapter progress unavailable: ${e.javaClass.simpleName}" }
+                if (includeSeries) directoryRequested = false
+                logcat { "Komga chapter directory unavailable: ${e.javaClass.simpleName}" }
             }
         }
+    }
+
+    private fun installKomgaDirectory(fresh: List<ReaderChapter>, progress: Map<String, ChapterDirectoryProgress>) {
+        // Re-read the active volume after network, database and journal IO. The reader can
+        // have switched books while the snapshot was assembled.
+        val curr = state.value.viewerChapters ?: return
+        val previous = chapterList
+        val existing = previous.associateBy { it.chapter.id }
+        val online = fresh.map { row ->
+            existing[row.chapter.id]?.also {
+                it.chapter.name = row.chapter.name
+                it.chapter.memo = row.chapter.memo
+                it.chapter.source_order = row.chapter.source_order
+                it.chapter.chapter_number = row.chapter.chapter_number
+            } ?: row
+        }
+        val expanded = online.includingOpenBook(previous, curr.currChapter) { it.chapter.id }
+        val index = expanded.indexOf(curr.currChapter)
+        val updated = ViewerChapters(curr.currChapter, expanded.getOrNull(index - 1), expanded.getOrNull(index + 1))
+        onlineChapters = online
+        expandedChapters = expanded
+        mutableState.installViewer(updated, progress)
     }
 
     fun setDoublePages(doublePages: Boolean) {
@@ -2332,7 +2558,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private val renderedProgress = RenderedPageProgress { page, end ->
         // If the preview has not drawn yet, persistDrawnPage will read the latest spread.
         mutableState.update { current ->
-            if (current.currentChapter === page.chapter && current.currentPage == page.number) {
+            if (current.bookmarkPage?.chapterId == page.chapter.chapter.id && current.currentPage == page.number) {
                 current.copy(currentPageEnd = end)
             } else current
         }
@@ -2340,7 +2566,6 @@ class ReaderViewModel @JvmOverloads constructor(
     private val progressWrites = ReaderProgressWrites(viewModelScope)
     private var progressDraw: OneShotPreDrawListener? = null
     private var waitingForDraw: Pair<ReaderPage, Position>? = null
-    private var closingReader = false
     @Volatile private var directoryRequested = false
 
     fun onPageInvalidated(page: ReaderPage) {
@@ -2402,6 +2627,21 @@ class ReaderViewModel @JvmOverloads constructor(
         val second = renderedProgress.displayedSecond(page)
         val anchorSecondNumber = renderedProgress.anchorSecondNumber(page)
         displayedChapterId = page.chapter.chapter.id
+        var serverPageCount = 0
+        if (!incognitoMode && manga?.source == KomgaSource.ID) {
+            val chapter = page.chapter.chapter
+            val prior = directoryChanges[chapter.url] ?: state.value.komgaDirectoryProgress[chapter.url]
+            serverPageCount = prior?.pageCount?.takeIf { it > 0 }
+                ?: (page.chapter.pageLoader as? KomgaPageLoader)?.fetchedPageCount?.takeIf { it > 0 }
+                ?: KomgaNameCache.pageCount(chapter.memo)
+            val previous = BookProgress(baseline = prior?.position)
+            val projected = when {
+                choice != null -> position.forServerPageCount(serverPageCount, choice.conflict?.completed == true)
+                position.completed -> position.komgaFinish(serverPageCount, previous)
+                else -> position.preservingAnchor(anchorSecondNumber, previous, page.chapter.pages?.size ?: 0)
+            }
+            if (projected != null) directoryChanges[chapter.url] = ChapterDirectoryProgress(projected, serverPageCount)
+        }
         page.chapter.requestedPage = page.index
         chapterPageIndex = page.index
         mutableState.update { current ->
@@ -2414,42 +2654,12 @@ class ReaderViewModel @JvmOverloads constructor(
         if (!incognitoMode) displayedChapterId?.let { id ->
             savedState["rendered_chapter_page"] = longArrayOf(id, (position.page - 1).toLong())
         }
-        progressWrites.submit { updateChapterProgress(page.chapter, page, position, anchorSecondNumber, choice) }
-        val m = manga ?: return
+        progressWrites.submit {
+            updateChapterProgress(page.chapter, page, position, anchorSecondNumber, choice, serverPageCount)
+        }
         if (directoryRequested || page.chapter.pageLoader !is KomgaPageLoader) return
         directoryRequested = true
-        viewModelScope.launchIO {
-            try {
-                val connection = KomgaPreferences(Injekt.get<Application>()).connections()
-                    .firstOrNull { m.url.contains("/" + it.readerScope() + "/") } ?: return@launchIO
-                val client = KomgaApiClient(connection)
-                val seriesId = m.url.substringAfterLast('/')
-                val detail = client.getSeriesDetail(seriesId)
-                KomgaDbBridge.ensureManga(client, detail)
-                KomgaDbBridge.ensureChapters(client, seriesId, m.id)
-                val fresh = loadReaderChapters()
-                withUIContext {
-                    val existing = chapterList.associateBy { it.chapter.id }
-                    val expanded = fresh.map { existing[it.chapter.id] ?: it }
-                    val curr = state.value.viewerChapters ?: return@withUIContext
-                    val index = expanded.indexOfFirst { it.chapter.id == curr.currChapter.chapter.id }
-                    if (index < 0) return@withUIContext
-                    expandedChapters = expanded
-                    mutableState.update { it.copy(chapterListRevision = it.chapterListRevision + 1) }
-                    val updated = ViewerChapters(curr.currChapter, expanded.getOrNull(index - 1), expanded.getOrNull(index + 1))
-                    if (updated != curr) {
-                        updated.ref()
-                        curr.unref()
-                        mutableState.update { it.copy(viewerChapters = updated) }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logcat { "Komga adjacent chapters unavailable: ${e.javaClass.simpleName}" }
-                directoryRequested = false
-            }
-        }
+        refreshChaptersFromKomga(includeSeries = true)
     }
 
     // Komiho V2 (R-3) <--
@@ -2514,6 +2724,17 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val totalPages: Int
             get() = currentChapter?.pages?.size ?: -1
+
+        // A swipe can draw the new page before the chapter is installed. A directory jump
+        // can install the chapter first. Keep the draw intact until both belong together.
+        internal val activeBookmarkPage: BookmarkPage?
+            get() = bookmarkPage?.takeIf {
+                it.chapterId == currentChapter?.chapter?.id && currentPage in 1..totalPages &&
+                    currentPage - 1 == it.index
+            }
+
+        internal fun canJumpFrom(target: BookmarkPage?, index: Int): Boolean =
+            target != null && target == activeBookmarkPage && index in 0 until totalPages
 
         // The loading observer also emits its current value after an Activity is recreated.
         internal fun withLoadingDialogVisible(visible: Boolean): State = when {

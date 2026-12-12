@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.loader
 
 import android.content.Context
 import android.os.SystemClock
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -10,6 +11,8 @@ import app.mihonsy.komga.data.cloud115.Cloud115Api
 import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.cloud115.Cloud115CoverCache
 import app.mihonsy.komga.data.download.KomgaDownloadStore
+import app.mihonsy.komga.data.download.matchesDownloadPages
+import eu.kanade.tachiyomi.R
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavCoverCache
 import app.mihonsy.komga.data.remote.CacheLimits
@@ -19,7 +22,6 @@ import app.mihonsy.komga.data.smb.SmbConnectionStore
 import app.mihonsy.komga.data.smb.SmbCoverCache
 import app.mihonsy.komga.data.smb.SmbRandomAccessSource
 import app.mihonsy.komga.source.KomgaSource
-import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -34,6 +36,7 @@ import mihon.core.common.archive.RemoteScheme
 import mihon.core.common.archive.RemoteZipReader
 import mihon.core.common.archive.WebDavRandomAccessSource
 import mihon.core.common.archive.indexedArchiveHandle
+import mihon.core.common.archive.isArchiveFormatFailure
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -42,6 +45,11 @@ import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.io.Format
+
+/** Explicit starts (including page zero) take precedence. A completed volume can have
+ * a different final page in a newer edition, so preserve normal end-of-book handling. */
+internal fun legacyResumeIndex(requested: Int?, saved: Int, completed: Boolean): Int? =
+    if (completed) null else requested ?: saved
 
 /**
  * Loader used to retrieve the [PageLoader] for a given chapter.
@@ -64,8 +72,15 @@ class ChapterLoader(
      * Assigns the chapter's page loader and loads the its pages. Returns immediately if the chapter
      * is already loaded.
      */
-    suspend fun loadChapter(chapter: ReaderChapter /* SY --> */, page: Int? = null/* SY <-- */) {
+    suspend fun loadChapter(
+        chapter: ReaderChapter,
+        page: Int? = null,
+        deferKomgaSelection: Boolean = false,
+    ) {
         if (chapterIsReady(chapter)) {
+            if (source is KomgaSource && page != null && !chapter.chapter.read) {
+                chapter.pages?.let { (chapter.pageLoader as? ArchivePageLoader)?.verifyResumePage(page, it.size) }
+            }
             // SY --> Komiho: 已加载则跳过——也记一条，避免「打开了却没 Loading pages」的困惑。
             logcat { "Chapter already loaded, skip reload: ${chapter.chapter.name} url=${chapter.chapter.url}" }
             // SY <--
@@ -94,8 +109,21 @@ class ChapterLoader(
                 loader.progressReporter = { frac -> onCacheProgress(frac) }
                 // SY <--
 
-                val pages = loader.getPages()
-                    .onEach { it.chapter = chapter }
+                val pages = try {
+                    loader.getPages().onEach { it.chapter = chapter }.also { loaded ->
+                        if (loader is ArchivePageLoader && source is KomgaSource) {
+                            legacyResumeIndex(page, chapter.chapter.last_page_read, chapter.chapter.read)?.let {
+                                loader.verifyResumePage(it, loaded.size)
+                            }
+                        }
+                    }
+                } catch (error: Throwable) {
+                    if (loader is ArchivePageLoader && chapter.pageLoader === loader) {
+                        chapter.pageLoader = null
+                        runCatching { loader.recycle() }
+                    }
+                    throw error
+                }
 
                 if (pages.isEmpty()) {
                     throw Exception(context.stringResource(MR.strings.page_list_empty_error))
@@ -114,7 +142,7 @@ class ChapterLoader(
 
                 chapter.requestedPage = chapter.requestedPage.coerceIn(pages.indices)
                 chapter.state = ReaderChapter.State.Loaded(pages)
-                (loader as? KomgaPageLoader)?.select(chapter.requestedPage)
+                if (!deferKomgaSelection) (loader as? KomgaPageLoader)?.select(chapter.requestedPage)
                 // Komiho (2026-10-04): 完成行（页数 + 耗时 + 起始页）—— 与上面的
                 // "Loading pages for" 配对。日志里只有起始行 = 加载中途进程没了。
                 logcat {
@@ -220,11 +248,39 @@ class ChapterLoader(
             source is KomgaSource -> {
                 val bookId = dbChapter.url.substringAfterLast('/')
                 val pinned = source.forUrl(dbChapter.url)
-                val cbzFile = KomgaDownloadStore(context, pinned.readerPartition).getFile(bookId)
-                if (cbzFile != null) {
-                    ArchivePageLoader(
-                        cbzFile.indexedArchiveHandle(context.applicationContext),
-                    )
+                val store = KomgaDownloadStore(context, pinned.readerPartition)
+                val entry = store.getStatus(bookId)
+                val copy = store.localCopy(entry)
+                if (entry != null && copy != null) {
+                    if (copy.changed) throw IOException(context.getString(R.string.download_file_changed))
+                    fun changed(cause: IOException?): Nothing {
+                        if (cause != null && !cause.isArchiveFormatFailure()) throw cause
+                        val failure = IOException(context.getString(R.string.download_file_changed), cause)
+                        try {
+                            store.flagMissingPages(bookId, entry)
+                        } catch (writeError: IOException) {
+                            failure.addSuppressed(writeError)
+                        }
+                        throw failure
+                    }
+                    try {
+                        val archive = copy.file.indexedArchiveHandle(context.applicationContext)
+                        var opened = false
+                        Closeable { if (!opened) archive.close() }.use {
+                            ArchivePageLoader(
+                                archive,
+                                onArchiveError = ::changed,
+                                legacyDownload = entry.pageCount <= 0,
+                            ) { actual ->
+                                // Never clamp a saved page onto the last image of a shortened archive.
+                                if (!matchesDownloadPages(entry.pageCount, actual)) changed(null)
+                            }.also {
+                                opened = true
+                            }
+                        }
+                    } catch (failure: IOException) {
+                        changed(failure)
+                    }
                 } else {
                     KomgaPageLoader(chapter, pinned, networkGeneration = komgaNetworkGeneration)
                 }

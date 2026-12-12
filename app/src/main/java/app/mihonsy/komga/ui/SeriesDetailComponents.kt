@@ -22,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.download.DownloadUiState
+import app.mihonsy.komga.data.sync.KomgaProgressSyncStatus
 import eu.kanade.tachiyomi.R
 
 @Composable
@@ -44,6 +45,7 @@ internal fun SeriesResumeActions(
     shelf: SeriesShelfSummary,
     seriesTitle: String,
     download: DownloadUiState?,
+    sync: KomgaProgressSyncStatus?,
     opening: Boolean,
     onLocate: () -> Unit,
     onOpen: () -> Unit,
@@ -61,11 +63,17 @@ internal fun SeriesResumeActions(
         DownloadUiState.QUEUED -> stringResource(R.string.series_detail_queued)
         DownloadUiState.DOWNLOADING -> stringResource(R.string.ui_download_busy)
         DownloadUiState.DOWNLOADED -> stringResource(R.string.dashboard_downloaded)
+        DownloadUiState.UNAVAILABLE -> stringResource(R.string.dashboard_file_unavailable)
         DownloadUiState.ERROR -> stringResource(R.string.series_detail_failed)
         null -> null // The local download index is still loading.
     }
     val detail = listOfNotNull(
         bookProgressLabel(book),
+        when (sync) {
+            KomgaProgressSyncStatus.Conflict -> stringResource(R.string.dashboard_recent_sync_conflict)
+            KomgaProgressSyncStatus.Pending -> stringResource(R.string.dashboard_recent_not_synced)
+            null -> null
+        },
         downloadLabel,
         stringResource(R.string.series_detail_position, position, shelf.total),
     ).joinToString(" · ")

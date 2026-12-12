@@ -1,0 +1,6 @@
+<resources>
+    <string name="collection_partial">部分系列載入失敗。</string>
+    <string name="readlist_partial">部分書目載入失敗。</string>
+    <string name="list_remove_unconfirmed">移除結果未確認，請重新載入核對。</string>
+    <string name="list_cannot_edit">暫時無法從此清單移除項目。</string>
+</resources>

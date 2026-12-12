@@ -1,0 +1,10 @@
+<resources>
+    <string name="batch_marking">標記中…</string>
+    <string name="batch_stopping">正在停止…</string>
+    <string name="batch_stopped">已停止</string>
+    <string name="batch_accepted">已確認 %1$d/%2$d 項</string>
+    <string name="batch_result">查看結果</string>
+    <string name="batch_unconfirmed_item">「%1$s」標記未確認，已取消勾選。請先在 Komga 核對進度。</string>
+    <string name="batch_local_changed">本機進度有變化，請核對</string>
+    <string name="batch_failed">伺服器未確認標記，請重新整理核對</string>
+</resources>

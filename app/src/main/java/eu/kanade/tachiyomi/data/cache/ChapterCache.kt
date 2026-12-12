@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import okhttp3.Response
@@ -25,6 +26,11 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import java.io.File
 import java.io.IOException
+
+/** Keep image identity and page order in the same disk entry. Unversioned lists keep
+ * using their existing image keys, including when a server is unavailable. */
+@Serializable
+internal data class CachedPageList(val pages: List<Page>, val imageGeneration: String? = null)
 
 /**
  * Class used to create chapter cache
@@ -94,13 +100,15 @@ class ChapterCache(
      * @param chapter the chapter.
      * @return the list of pages.
      */
-    fun getPageListFromCache(chapter: Chapter): List<Page> {
-        // Get the key for the chapter.
-        val key = DiskUtil.hashKeyForDisk(getKey(chapter))
+    fun getPageListFromCache(chapter: Chapter): List<Page> = getPageSnapshot(chapter).pages
 
-        // Convert JSON string to list of objects. Throws an exception if snapshot is null
-        return diskCache.get(key).use {
-            json.decodeFromString(it.getString(0))
+    internal fun getPageSnapshot(chapter: Chapter): CachedPageList {
+        val key = DiskUtil.hashKeyForDisk(getKey(chapter))
+        val payload = diskCache.get(key).use { it.getString(0) }
+        return if (payload.trimStart().startsWith("[")) {
+            CachedPageList(json.decodeFromString<List<Page>>(payload))
+        } else {
+            json.decodeFromString<CachedPageList>(payload)
         }
     }
 
@@ -110,10 +118,13 @@ class ChapterCache(
      * @param chapter the chapter.
      * @param pages list of pages.
      */
-    fun putPageListToCache(chapter: Chapter, pages: List<Page>) {
-        // Convert list of pages to json string.
-        val cachedValue = json.encodeToString(pages)
+    fun putPageListToCache(chapter: Chapter, pages: List<Page>) =
+        putPagePayload(chapter, json.encodeToString(pages))
 
+    internal fun putPageSnapshot(chapter: Chapter, snapshot: CachedPageList) =
+        putPagePayload(chapter, json.encodeToString(snapshot))
+
+    private fun putPagePayload(chapter: Chapter, cachedValue: String) {
         // Initialize the editor (edits the values for an entry).
         var editor: DiskLruCache.Editor? = null
 

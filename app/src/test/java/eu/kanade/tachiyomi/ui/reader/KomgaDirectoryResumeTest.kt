@@ -3,14 +3,20 @@ package eu.kanade.tachiyomi.ui.reader
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
+import eu.kanade.tachiyomi.ui.reader.loader.ArchivePageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 class KomgaDirectoryResumeTest {
     private val key = "komga://book/accountB/book"
@@ -43,8 +49,36 @@ class KomgaDirectoryResumeTest {
         val progress = BookProgress(Position(8), pending = Position(5), conflict = Position(10))
         target.resumeFromDirectory(false, Position(10)) { progress }
         assertEquals(4, target.requestedPage)
-        verify(exactly = 1) { loader.select(4, null) }
+        verify(exactly = 0) { loader.select(any(), null) }
         assertEquals(progress, progress.review(Position(10)))
+    }
+
+    @Test
+    fun laterDirectoryPageCannotCompleteAShortLegacyArchive() {
+        val target = loaded()
+        val archive = mockk<ArchivePageLoader>(relaxed = true)
+        val failure = IOException("Cannot resume")
+        every { archive.verifyResumePage(16, 12) } throws failure
+        target.pageLoader = archive
+        target.requestedPage = 2
+        assertSame(failure, assertThrows(IOException::class.java) {
+            target.resumeFromDirectory(false, Position(17)) { BookProgress() }
+        })
+        assertEquals(2, target.requestedPage)
+        assertNull(target.pageLoader)
+        assertEquals(ReaderChapter.State.Error(failure), target.state)
+        verify(exactly = 1) { archive.recycle() }
+    }
+
+    @Test
+    fun completedLegacyEditionUsesItsOwnLastPage() {
+        val target = loaded()
+        val archive = mockk<ArchivePageLoader>(relaxed = true)
+        target.pageLoader = archive
+        target.resumeFromDirectory(false, Position(64, true)) { BookProgress() }
+        assertEquals(11, target.requestedPage)
+        verify(exactly = 1) { archive.verifyResumePage(11, 12) }
+        verify(exactly = 0) { archive.recycle() }
     }
 
     @Test
@@ -64,7 +98,9 @@ class KomgaDirectoryResumeTest {
         target.resumeFromDirectory(false, Position(6)) { BookProgress(Position()) }
         assertEquals(5, target.requestedPage)
         target.resumeFromDirectory(false, Position(8)) { BookProgress(Position(4), catalogOnly = true) }
-        assertEquals(7, target.requestedPage)
+        assertEquals(3, target.requestedPage)
+        target.resumeFromDirectory(false, Position(8)) { BookProgress(Position(), catalogOnly = true) }
+        assertEquals(0, target.requestedPage)
         target.resumeFromDirectory(false, Position(8)) { BookProgress(Position(1)) }
         assertEquals(0, target.requestedPage)
     }

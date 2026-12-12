@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="resume_title">阅读进度不同</string>
-    <string name="resume_difference">本机为 %1$s，服务器为 %2$s。保留本机会同步本机进度，使用服务器会跳转到对应页。</string>
-    <string name="resume_invalid_page">服务器页码超出本册范围，暂时无法跳转。</string>
+    <string name="resume_upload_detail">将本机进度同步到服务器</string>
+    <string name="resume_jump_detail">跳到服务器记录的位置</string>
+    <string name="resume_server_position">服务器进度</string>
+    <string name="resume_invalid_page">此副本共 %1$d 页，无法跳转。请核对版本后再同步。</string>
     <string name="resume_completed">已读完</string>
     <string name="resume_unread">未读</string>
     <string name="resume_page">第 %1$d 页</string>

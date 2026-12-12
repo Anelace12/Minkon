@@ -72,6 +72,41 @@ class SeriesBookDirectoryTest {
     }
 
     @Test
+    fun positiveTotalRejectsEmptyOverlappingOrTruncatedFinalPageBeforeReplacingTheCache() {
+        coEvery { client.getSeriesBooks("series", 0, 200, null, sort) } returns
+            PageableDto(books.take(200), totalElements = 205, totalPages = 2)
+        for (last in listOf(emptyList(), books.drop(199).take(5), books.drop(201))) {
+            coEvery { client.getSeriesBooks("series", 1, 200, null, sort) } returns
+                PageableDto(last, totalPages = 2)
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { fetchSeriesBookDirectory(client, "series", sort, null) }
+            }
+        }
+    }
+
+    @Test
+    fun overlappingPagesWithoutATotalStillRejectAnUnstableDirectory() {
+        coEvery { client.getSeriesBooks("series", 0, 200, null, sort) } returns
+            PageableDto(books.take(200), totalPages = 2)
+        coEvery { client.getSeriesBooks("series", 1, 200, null, sort) } returns
+            PageableDto(books.drop(199).take(5), totalPages = 2)
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { fetchSeriesBookDirectory(client, "series", sort, null) }
+        }
+    }
+
+    @Test
+    fun changingTotalRequiresANewDirectoryRequest() {
+        coEvery { client.getSeriesBooks("series", 0, 200, null, sort) } returns
+            PageableDto(books.take(200), totalElements = 205, totalPages = 2)
+        coEvery { client.getSeriesBooks("series", 1, 200, null, sort) } returns
+            PageableDto(books.drop(201), totalElements = 204, totalPages = 2)
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { fetchSeriesBookDirectory(client, "series", sort, null) }
+        }
+    }
+
+    @Test
     fun emptyPageTerminatesEvenWhenTheAdvertisedTotalIsStale() = runBlocking {
         coEvery { client.getSeriesBooks("series", 0, 200, null, sort) } returns
             PageableDto(books.take(200), totalPages = 5)

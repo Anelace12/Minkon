@@ -1,0 +1,5 @@
+<resources>
+    <string name="komga_download_index_failed">無法儲存下載記錄。請檢查可用空間後再試。</string>
+    <string name="komga_download_denied">目前帳號無權下載此檔案。</string>
+    <string name="komga_download_error">請檢查網路、儲存空間和來源檔案。</string>
+</resources>

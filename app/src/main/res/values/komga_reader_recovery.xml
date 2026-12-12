@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="komga_inconsistent_pages">服务器返回的页码不完整或有重复。请重试，或在 Komga 核对本册。</string>
     <string name="komga_reader_loading_spread">正在加载第 %1$d–%2$d 页</string>
     <string name="komga_reader_loading_page">正在加载第 %1$d 页</string>
     <string name="komga_reader_failed_page">第 %1$d 页加载失败</string>

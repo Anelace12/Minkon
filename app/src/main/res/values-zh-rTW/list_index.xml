@@ -1,0 +1,14 @@
+<resources>
+    <string name="list_count_unknown">暫時無法取得數量</string>
+    <string name="list_reload">重新載入</string>
+    <string name="list_filtered">僅可檢視部分內容</string>
+    <string name="list_delete_unconfirmed">刪除結果未確認，請重新載入清單核對。</string>
+    <string name="list_change_rejected">伺服器未接受請求，請檢查清單。</string>
+    <string name="list_update_blocked">清單已變更或內容不完整，修改未生效。</string>
+    <string name="list_delete_collection">刪除收藏「%1$s」（%2$s）嗎？此操作無法復原。</string>
+    <string name="list_delete_readlist">刪除閱讀列表「%1$s」（%2$s）嗎？此操作無法復原。</string>
+    <string name="list_change_unknown">修改結果未確認，請在 Komga 核對後再試。</string>
+    <plurals name="list_book_count">
+        <item quantity="other">%1$d 本</item>
+    </plurals>
+</resources>

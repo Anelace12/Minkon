@@ -2,7 +2,9 @@ package eu.kanade.tachiyomi.ui.reader.loader
 
 import app.mihonsy.komga.source.KomgaSource
 import app.mihonsy.komga.data.KomgaDbBridge
+import app.mihonsy.komga.data.KomgaNameCache
 import kotlinx.serialization.json.JsonPrimitive
+import eu.kanade.tachiyomi.data.cache.CachedPageList
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.network.HttpException
@@ -19,11 +21,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.UUID
 
 /** A selected page drives the window. Binding an adjacent holder never shifts it. */
 internal class KomgaPageLoader(
@@ -44,45 +49,106 @@ internal class KomgaPageLoader(
     private var direction = 1
     private var prefetchPaused = false
     private val chapterKey = "${source.readerPartition}/${chapter.chapter.url}"
+    private var imageKey = chapterKey
     private var legacyImageKey: String? = null
+    private var attemptedCount = 0
+    internal var fetchedPageCount = 0
+        private set
 
     override suspend fun getPages(): List<ReaderPage> {
         val dbChapter = requireNotNull(chapter.chapter.toDomainChapter())
-        val pages = try {
-            cache.getPageListFromCache(dbChapter.copy(url = chapterKey))
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            val oldUrl = (dbChapter.memo[KomgaDbBridge.LEGACY_CHAPTER] as? JsonPrimitive)?.content
-            if (oldUrl != null) {
-                val oldKey = legacyChapterCacheKey(
-                    dbChapter.url, oldUrl, source.readerPartition, source.forUrlOrNull(oldUrl)?.readerPartition,
-                )
-                if (oldKey != null) {
-                    val oldPages = try {
-                        cache.getPageListFromCache(dbChapter.copy(url = oldKey))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                    if (oldPages.isNotEmpty()) {
-                        legacyImageKey = oldKey
-                        return oldPages.mapIndexed { i, page -> ReaderPage(i, page.url, page.imageUrl) }
-                    }
+        fun cached(key: String) = try {
+            cache.getPageSnapshot(dbChapter.copy(url = key)).takeIf { snapshot ->
+                // Previous builds trusted the response order. Do not associate an old
+                // image at this index with a different book or a repaired page number.
+                val client = source.apiClient()
+                val bookId = dbChapter.url.substringAfterLast('/')
+                snapshot.pages.isNotEmpty() && snapshot.pages.indices.all { index ->
+                    val page = snapshot.pages[index]
+                    val url = client.pageImageUrl(bookId, index + 1)
+                    page.index == index && page.url == url && page.imageUrl == url
                 }
             }
-            val generation = networkGeneration()
-            val remotePages = try {
-                source.getPageList(chapter.chapter)
-            } catch (error: Exception) {
-                throw error.asKomgaReadFailure(generation)
-            }
-            currentCoroutineContext().ensureActive()
-            remotePages.also {
-                if (it.isNotEmpty()) cache.putPageListToCache(dbChapter.copy(url = chapterKey), it)
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
-        return pages.mapIndexed { i, page -> ReaderPage(i, page.url, page.imageUrl) }
+        val cachedList = cached(chapterKey) ?: run {
+            val oldUrl = (dbChapter.memo[KomgaDbBridge.LEGACY_CHAPTER] as? JsonPrimitive)?.content
+                ?: return@run null
+            val oldKey = legacyChapterCacheKey(
+                dbChapter.url, oldUrl, source.readerPartition, source.forUrlOrNull(oldUrl)?.readerPartition,
+            ) ?: return@run null
+            cached(oldKey)?.also { legacyImageKey = it.imageKey(oldKey) }
+        }
+        val count = KomgaNameCache.pageCount(dbChapter.memo)
+        val selected = if (cachedList == null) {
+            attemptedCount = count
+            fetchPages()
+        } else {
+            refreshPages(cachedList.pages.size, count)?.also { legacyImageKey = null } ?: cachedList
+        }
+        imageKey = selected.imageKey(chapterKey)
+        return selected.pages.toReaderPages()
+    }
+
+    private fun List<Page>.toReaderPages() = mapIndexed { i, page -> ReaderPage(i, page.url, page.imageUrl) }
+
+    private fun CachedPageList.imageKey(base: String) = imageGeneration?.let { "$base/pages/$it" } ?: base
+
+    private suspend fun fetchPages(expected: Int? = null): CachedPageList {
+        val generation = networkGeneration()
+        val pages = try {
+            source.getPageList(chapter.chapter)
+        } catch (error: Exception) {
+            throw error.asKomgaReadFailure(generation)
+        }
+        currentCoroutineContext().ensureActive()
+        // A replaced volume can keep the same page URLs while all their contents change.
+        // Old prefetch jobs keep their own keys and can never fill the new page list.
+        val snapshot = CachedPageList(pages, imageGeneration = UUID.randomUUID().toString())
+        if (pages.isNotEmpty() && (expected == null || pages.size == expected)) {
+            val dbChapter = requireNotNull(chapter.chapter.toDomainChapter())
+            cache.putPageSnapshot(dbChapter.copy(url = chapterKey), snapshot)
+            fetchedPageCount = pages.size
+        }
+        return snapshot
+    }
+
+    /** A page list can predate a replacement under the same book ID. Only replace a usable
+     * cached copy with a matching list. An unavailable server must not block offline opening. */
+    private suspend fun refreshPages(actual: Int, expected: Int): CachedPageList? {
+        if (expected <= 0 || actual == expected || attemptedCount == expected) return null
+        attemptedCount = expected
+        return try {
+            withTimeoutOrNull(1_000L) { fetchPages(expected).takeIf { it.pages.size == expected } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** A verified book response may arrive after getPages, or after neighbor preload.
+     * Swap the entire loader before selection so old in-flight work cannot claim a new page. */
+    internal suspend fun reconcilePageCount(expected: Int, preloaded: Boolean) {
+        val previous = chapter.pages ?: return
+        if (preloaded) attemptedCount = 0
+        val fresh = refreshPages(previous.size, expected) ?: return
+        val replacement = fresh.pages.toReaderPages().onEach { it.chapter = chapter }
+        withContext(Dispatchers.Main.immediate) {
+            if (isRecycled || chapter.pageLoader !== this@KomgaPageLoader || chapter.pages !== previous) {
+                return@withContext
+            }
+            chapter.pageLoader = KomgaPageLoader(chapter, source, cache, networkGeneration).also {
+                it.fetchedPageCount = expected
+                it.imageKey = fresh.imageKey(chapterKey)
+            }
+            chapter.requestedPage = chapter.requestedPage.coerceIn(replacement.indices)
+            chapter.state = ReaderChapter.State.Loaded(replacement)
+            recycle()
+        }
     }
 
     @Synchronized
@@ -220,7 +286,7 @@ internal class KomgaPageLoader(
     private fun start(request: Request) {
         val page = request.page
         val index = page.index
-        val key = "$chapterKey/$index"
+        val key = "$imageKey/$index"
         val opening = index == openingIndex
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {

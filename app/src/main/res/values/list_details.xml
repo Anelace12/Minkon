@@ -1,0 +1,6 @@
+<resources>
+    <string name="collection_partial">部分系列加载失败。</string>
+    <string name="readlist_partial">部分书目加载失败。</string>
+    <string name="list_remove_unconfirmed">移除结果未确认，请刷新核对。</string>
+    <string name="list_cannot_edit">暂时无法从此列表移除项目。</string>
+</resources>

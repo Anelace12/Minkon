@@ -12,6 +12,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import mihon.core.common.archive.ArchiveHandle
 import mihon.core.common.archive.ArchiveEntry
@@ -20,6 +22,7 @@ import tachiyomi.core.common.util.system.ImageUtil
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 
 // The archive is already sorted. Different subdirectories often contain the same filenames.
 internal fun archiveDiskName(index: Int, path: String): String {
@@ -30,7 +33,12 @@ internal fun archiveDiskName(index: Int, path: String): String {
 /**
  * Loader used to load a chapter from an archive file.
  */
-internal class ArchivePageLoader(private val reader: ArchiveHandle) : PageLoader() {
+internal class ArchivePageLoader(
+    private val reader: ArchiveHandle,
+    private val onArchiveError: ((IOException) -> Nothing)? = null,
+    private val legacyDownload: Boolean = false,
+    private val verifyPageCount: ((Int) -> Unit)? = null,
+) : PageLoader() {
     // SY -->
     // 移除全局 Mutex：LocalRandomAccessSource 已改用 FileChannel 定位读（线程安全），
     // 每个 ArchiveInputStream 自带独立 libarchive handle + callback state，并发读同一 zip
@@ -72,7 +80,30 @@ internal class ArchivePageLoader(private val reader: ArchiveHandle) : PageLoader
 
     override var isLocal: Boolean = true
 
-    override suspend fun getPages(): List<ReaderPage> =
+    /** Old downloads have no authoritative page count. An unfinished page beyond this
+     * edition cannot be resumed safely, but the same copy may still be read from page one. */
+    internal fun verifyResumePage(index: Int, actual: Int) {
+        if (legacyDownload && index >= actual) {
+            throw IOException(context.getString(eu.kanade.tachiyomi.R.string.download_file_changed))
+        }
+    }
+
+    override suspend fun getPages(): List<ReaderPage> {
+        val pages = try {
+            archivePages()
+        } catch (failure: IOException) {
+            if (onArchiveError == null || isRecycled) throw failure
+            currentCoroutineContext().ensureActive()
+            onArchiveError.invoke(failure)
+        }
+        if (verifyPageCount != null) {
+            currentCoroutineContext().ensureActive()
+            verifyPageCount.invoke(pages.size)
+        }
+        return pages
+    }
+
+    private suspend fun archivePages(): List<ReaderPage> =
         if (readerPreferences.archiveReaderMode.get() == ReaderPreferences.ArchiveReaderMode.CACHE_TO_DISK) {
             // SY --> CACHE_TO_DISK 模式直接走磁盘临时目录，无需打开归档（也避免非局部 return 依赖 inline）
             DirectoryPageLoader(UniFile.fromFile(tmpDir)!!).getPages()
@@ -116,7 +147,8 @@ internal class ArchivePageLoader(private val reader: ArchiveHandle) : PageLoader
                     // 返回 -1 = 未知，不会为它多做扫描）。缩略图只用它做**准入判断**与
                     // 「超过 64MB 不读直接放弃」；实际读取走 rawBytes，由 readEntryBytes
                     // 自己按 entrySize 精确分配，与本字段无关。
-                    sourceSize = runCatching { reader.entrySize(entry.name) }.getOrDefault(-1L)
+                    sourceSize = if (onArchiveError != null) reader.entrySize(entry.name)
+                    else runCatching { reader.entrySize(entry.name) }.getOrDefault(-1L)
                     // SY <--
                     status = Page.State.Ready
                 }
@@ -135,9 +167,11 @@ internal class ArchivePageLoader(private val reader: ArchiveHandle) : PageLoader
      * 避免单个损坏条目把整章加载打断。
      */
     private fun sniffIsImage(entry: ArchiveEntry): Boolean = ImageUtil.isImage(entry.name) {
-        ByteArrayInputStream(
-            runCatching { reader.peek(entry.name, IMAGE_SNIFF_BYTES) }.getOrNull() ?: ByteArray(0),
-        )
+        // For a verified download, swallowing a transient read here would incorrectly
+        // turn a missing probe into a persistent page-count mismatch.
+        val header = if (onArchiveError != null) reader.peek(entry.name, IMAGE_SNIFF_BYTES)
+        else runCatching { reader.peek(entry.name, IMAGE_SNIFF_BYTES) }.getOrNull()
+        ByteArrayInputStream(header ?: ByteArray(0))
     }
 
     /**

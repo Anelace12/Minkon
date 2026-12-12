@@ -1,6 +1,7 @@
 package app.mihonsy.komga.ui
 
 import app.mihonsy.komga.data.sync.KomgaProgressSyncStatus
+import app.mihonsy.komga.data.sync.MarkOutcome
 import app.mihonsy.komga.data.sync.ProgressJournal
 import eu.kanade.presentation.theme.einkArtworkFilter
 import android.app.ActivityManager
@@ -18,7 +19,6 @@ import android.widget.Toast
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.roundToInt
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import android.os.SystemClock
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -48,12 +48,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
-import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -74,14 +69,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.ChevronRight
@@ -98,16 +91,10 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 // SY <--
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Bookmark
@@ -116,8 +103,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.List
@@ -131,7 +116,6 @@ import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.RemoveDone
 import androidx.compose.material.icons.outlined.FlipToBack
 import androidx.compose.material.icons.outlined.DragHandle
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -160,10 +144,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -208,20 +189,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -235,6 +213,7 @@ import app.mihonsy.komga.data.DashboardPreferences
 import app.mihonsy.komga.data.StartupPreferences
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaDbBridge
+import app.mihonsy.komga.data.seriesMarkTargets
 import app.mihonsy.komga.data.KomgaConnection
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.SourceVisibilityStore
@@ -247,7 +226,6 @@ import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.cloud115.Cloud115CoverCache
 import app.mihonsy.komga.data.cloud115.Cloud115Entry
 import app.mihonsy.komga.data.download.KomgaDownloadStore
-import app.mihonsy.komga.data.download.KomgaDownloadEntry
 import mihon.core.common.archive.RemoteFallbackGate
 // SY --> Komiho Phase7: SMB 来源接入。
 import app.mihonsy.komga.data.smb.SmbBrowse
@@ -263,9 +241,7 @@ import app.mihonsy.komga.data.smb.SmbSessionManager
 import app.mihonsy.komga.data.webdav.ChapterPageCountMemo
 import app.mihonsy.komga.data.webdav.WebDavConnection
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
-import app.mihonsy.komga.data.backup.KomihoBackup
 import app.mihonsy.komga.data.backup.KomihoSync
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import android.util.Log
 import logcat.LogPriority
@@ -281,9 +257,7 @@ import app.mihonsy.komga.data.webdav.WebDavPropfind
 import java.io.File
 import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.model.BookDto
-import app.mihonsy.komga.data.model.CollectionDto
 import app.mihonsy.komga.data.model.LibraryDto
-import app.mihonsy.komga.data.model.ReadingListDto
 import app.mihonsy.komga.data.model.SeriesDto
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.more.settings.screen.SettingsReaderScreen
@@ -357,7 +331,6 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import androidx.compose.material.icons.filled.Description
 import uy.kohesive.injekt.Injekt
 import com.hippo.unifile.UniFile
-import tachiyomi.core.common.storage.displayablePath
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.storage.nameWithoutExtension
 import eu.kanade.tachiyomi.util.lang.compareToNaturalPinyin
@@ -395,7 +368,7 @@ class KomgaMainActivity : KomgaBaseActivity() {
     // and filter the Library by it, Komga WebUI parity). Emitted both on the
     // initial onCreate and on subsequent onNewIntent (CLEAR_TOP+SINGLE_TOP
     // reuses this instance, so onCreate won't run again).
-    private val filterSignal = MutableStateFlow<Pair<String, String>?>(null)
+    private val filterSignal = MutableStateFlow<ShelfFilter?>(null)
     // Komiho: 二级页面（系列 / 收藏 / 阅读列表 / section 全列表）点 rail 上的 tab 时，
     // 用 CLEAR_TOP + SINGLE_TOP 复用本实例并带上目标 tab；首次进入走 onCreate、
     // 复用实例走 onNewIntent，两处都要消费。
@@ -405,10 +378,10 @@ class KomgaMainActivity : KomgaBaseActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         splash.removeAtFirstContentFrame()
-        val t = intent?.getStringExtra("filterType")
-        val v = intent?.getStringExtra("filterValue")
-        if (!t.isNullOrBlank() && !v.isNullOrBlank()) filterSignal.value = t to v
-        intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { tabSignal.value = it }
+        if (savedInstanceState == null) {
+            intent?.shelfFilter()?.let { filterSignal.value = it }
+            intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { tabSignal.value = it }
+        }
         setContent {
             KomihoTheme {
                 KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal)
@@ -423,9 +396,7 @@ class KomgaMainActivity : KomgaBaseActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         this.intent = intent
-        val t = intent.getStringExtra("filterType")
-        val v = intent.getStringExtra("filterValue")
-        if (!t.isNullOrBlank() && !v.isNullOrBlank()) filterSignal.value = t to v
+        intent.shelfFilter()?.let { filterSignal.value = it }
         intent.getIntExtra(EXTRA_TAB, -1).takeIf { it >= 0 }?.let { tabSignal.value = it }
     }
 
@@ -600,7 +571,7 @@ internal enum class MainTab(
 private fun KomgaMainScreen(
     refreshSignal: MutableStateFlow<Int>,
     catalogueSignal: MutableStateFlow<Int>,
-    filterSignal: MutableStateFlow<Pair<String, String>?>,
+    filterSignal: MutableStateFlow<ShelfFilter?>,
     tabSignal: MutableStateFlow<Int?>,
 ) {
     val context = LocalContext.current
@@ -701,14 +672,6 @@ private fun KomgaMainScreen(
             onDismiss = ::dismissUpdate,
         )
     }
-
-    // Filter coming from the Series detail page (tap tag/genre/author → filter Library).
-    // Driven reactively by filterSignal so taps arriving via onNewIntent (when this
-    // Activity instance is reused) actually apply. (Previously captured once with
-    // remember{} and never updated → opening a tag/author showed the whole library.)
-    val activeLibraryFilter by filterSignal.collectAsState()
-    val libraryFilterType = activeLibraryFilter?.first
-    val libraryFilterValue = activeLibraryFilter?.second
 
     // Tab state is preserved across configuration changes by the Activity's
     // configChanges flag (orientation). rememberSaveable additionally keeps
@@ -881,8 +844,16 @@ private fun KomgaMainScreen(
         }
     }
 
+    var activeFilter by rememberSaveable { mutableStateOf<ShelfFilter?>(null) }
+    fun discardOtherSourceFilter(entry: SourceEntry) {
+        val request = activeFilter ?: return
+        val owner = shelfAccount(request.account, komgaConns)
+        if (owner == null || entry.id != SOURCE_ID_KOMGA_PREFIX + owner.id) activeFilter = null
+    }
+
     fun selectSource(entry: SourceEntry) {
         if (entry.id == currentSourceId) return
+        discardOtherSourceFilter(entry)
         activateKomgaConnection(entry)
         currentSourceId = entry.id
         storagePreferences.browseSourceId.set(entry.id)
@@ -894,6 +865,7 @@ private fun KomgaMainScreen(
     //（Komga=Home / 文件型=浏览）。与 selectSource 的区别：同源不早退（仪表盘上点当前来源
     // 的卡片，预期也是「进去」而不是没反应）。
     fun openSourceFromDashboard(entry: SourceEntry) {
+        discardOtherSourceFilter(entry)
         activateKomgaConnection(entry)
         currentSourceId = entry.id
         storagePreferences.browseSourceId.set(entry.id)
@@ -1149,23 +1121,22 @@ private fun KomgaMainScreen(
         restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope, directoryRevision.takeIf { it == initialLibraryRevision })?.let(::applyDirectory)
         refreshDirectory()
     }
-    // A filter handed in from the Series detail page means "open Library filtered".
-    // Driven by filterSignal so both the initial onCreate and subsequent
-    // onNewIntent (CLEAR_TOP+SINGLE_TOP reuses this instance) are covered. The
-    // actual filter values are already derived reactively from filterSignal above;
-    // here we just jump to the Library tab when a filter arrives.
-    val filterPair by filterSignal.collectAsState()
-    LaunchedEffect(filterPair) {
-        if (!filterPair?.first.isNullOrBlank() && !filterPair?.second.isNullOrBlank()) {
-            // SY --> Komiho P0: 过滤数据来自 Komga 系列页，先切回 Komga 来源；
-            // 否则若当前停在文件型来源，会跳到一个被隐藏的 Library tab。
-            // Komga 现为「每连接一条来源」，切到激活连接那一条。
-            if (komgaConnected) {
-                selectSource(SourceEntry(SOURCE_ID_KOMGA_PREFIX + prefs.connection().id, SourceKind.Komga, ""))
-            }
-            // SY <--
-            currentTab = MainTab.Library.ordinal
+    // Scope the request before composing the query, even during a source transition.
+    val requestedFilter by filterSignal.collectAsState()
+    val filter = activeFilter?.forSource(if (currentIsFileSource) null else activeConnection?.readerScope())
+    val libraryFilterType = filter?.type
+    val libraryFilterValue = filter?.value
+    LaunchedEffect(requestedFilter) {
+        val request = requestedFilter ?: return@LaunchedEffect
+        filterSignal.value = null
+        val owner = shelfAccount(request.account, komgaConns)
+        if (owner == null) {
+            Toast.makeText(context, R.string.dashboard_connection_invalid, Toast.LENGTH_LONG).show()
+            return@LaunchedEffect
         }
+        selectSource(SourceEntry(SOURCE_ID_KOMGA_PREFIX + owner.id, SourceKind.Komga, ""))
+        activeFilter = request
+        currentTab = MainTab.Library.ordinal
     }
     // 统一返回手势处理：KomgaMainActivity 通常是 task 根 Activity，内部 4 个 tab +
     // 选库/搜索/菜单态都靠本地状态切换（无返回栈），必须拦截返回手势
@@ -1273,6 +1244,9 @@ private fun KomgaMainScreen(
         }
     }
     val activeTab = MainTab.entries[currentTab]
+    var librarySelecting by remember(currentSourceId) { mutableStateOf(false) }
+    val compactLibrarySelection = activeTab == MainTab.Library && !currentIsFileSource &&
+        !searchOpen && LocalWindowInfo.current.containerDpSize.height < 480.dp && librarySelecting
     val allowAutoRefresh = !resuming && entryReady && isCatalogueTab(activeTab) && !showAddSource && !searchOpen && komgaConnected
     LaunchedEffect(allowAutoRefresh, activeTab, refreshPolicy, catalogueRevision) {
         if (!allowAutoRefresh) return@LaunchedEffect
@@ -1326,7 +1300,7 @@ private fun KomgaMainScreen(
         topBar = {
             // 来源管理流程（AddSourceFlow）为全屏 overlay：打开时隐藏顶栏/底栏，
             // 避免 overlay 只盖住内容区而顶栏来源按钮仍可点。
-            if (!showAddSource) {
+            if (!showAddSource && !compactLibrarySelection) {
                 val currentTabEnum = MainTab.entries[currentTab]
             TopAppBar(
                 title = {
@@ -1490,7 +1464,7 @@ private fun KomgaMainScreen(
             // SY: height = 图标区高度（不含系统导航栏 inset）；栏总高 = inset + 60dp，
             // 手势导航与三大明珠下图标区都恒定 60dp，不被系统导航栏挤压。
             // SY: 平板且选了左/右 rail 时不再渲染底部栏（导航交给 KomgaNavRail）。
-            if (!showAddSource && !useNavRail) {
+            if (!showAddSource && !useNavRail && !compactLibrarySelection) {
                 val showLabels = Injekt.get<UiPreferences>().isEinkModeActive
                 val compactLabels = configuration.screenWidthDp / visibleTabs.size / LocalDensity.current.fontScale < 76f
                 NavigationBar(height = if (showLabels) 72.dp else 60.dp) {
@@ -1558,7 +1532,11 @@ private fun KomgaMainScreen(
                                 errors = homeErrors,
                                 retryHome = retryHome,
                             ) { seriesId ->
-                                context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
+                                context.startActivity(
+                                    Intent(context, KomgaSeriesActivity::class.java)
+                                        .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
+                                        .putExtra("seriesId", seriesId),
+                                )
                             }
                         }
                     }
@@ -1566,7 +1544,7 @@ private fun KomgaMainScreen(
                         Column(Modifier.fillMaxSize()) {
                             // 跨库筛选（点 tag/作者/类型进入）时结果不含 library_id，
                             // 此时不显示库标签条，避免「选了库却无效」的误解。
-                            if (libraryFilterType.isNullOrBlank()) {
+                            if (libraryFilterType.isNullOrBlank() && !compactLibrarySelection) {
                                 LibraryTabsRow(
                                     libraries = libraries.orEmpty(),
                                     selectedLibraryId = selectedLibraryId,
@@ -1602,6 +1580,7 @@ private fun KomgaMainScreen(
                                 refreshTick = directoryRevision,
                                 restoreRevision = directoryRevision.takeIf { it == initialLibraryRevision },
                                 active = safeTab == MainTab.Library && !searchOpen,
+                                onSelectionChange = { librarySelecting = it },
                                 onManageSources = { showAddSource = true },
                                 directoryError = directoryError,
                                 onRetryDirectory = { refreshTab(MainTab.Library) },
@@ -1617,14 +1596,18 @@ private fun KomgaMainScreen(
                                     if (act != null && !act.isTaskRoot) {
                                         act.finish()
                                     } else {
-                                        filterSignal.value = null
+                                        activeFilter = null
                                     }
                                 },
                                 cache = shelfCache,
                                 disk = tabDisk,
                                 positions = shelfPositions,
                             ) { seriesId ->
-                                context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
+                                context.startActivity(
+                                    Intent(context, KomgaSeriesActivity::class.java)
+                                        .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
+                                        .putExtra("seriesId", seriesId),
+                                )
                             }
                         }
                     }
@@ -1680,32 +1663,37 @@ private fun KomgaMainScreen(
                         )
                         // SY <--
                         MainTab.Home, MainTab.Library -> Unit
-                        MainTab.Lists -> ListsTab(
-                            client,
-                            onReadlistClick = { rlId, rlName ->
-                                context.startActivity(
-                                    Intent(context, KomgaReadlistActivity::class.java)
-                                        .putExtra("readlistId", rlId)
-                                        .putExtra("readlistName", rlName),
-                                )
-                            },
-                            onCollectionClick = { cId, cName ->
-                                context.startActivity(
-                                    Intent(context, KomgaCollectionActivity::class.java)
-                                        .putExtra("collectionId", cId)
-                                        .putExtra("collectionName", cName),
-                                )
-                            },
-                            // SY: 下载分段的点书回调（原 Downloads tab 的回调，原样搬过来）。
-                            onBookClick = { bookId ->
-                                runCatching { KomgaReaderLauncher.open(context, client, bookId) }
-                                    .onFailure {
-                                        android.widget.Toast.makeText(
-                                            context, R.string.dashboard_open_error, android.widget.Toast.LENGTH_LONG,
-                                        ).show()
+                        MainTab.Lists -> androidx.compose.runtime.key(client.readerScope) {
+                            ListsTab(
+                                client,
+                                onReadlistClick = { rlId, rlName ->
+                                    context.startActivity(
+                                        Intent(context, KomgaReadlistActivity::class.java)
+                                            .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
+                                            .putExtra("readlistId", rlId)
+                                            .putExtra("readlistName", rlName),
+                                    )
+                                },
+                                onCollectionClick = { cId, cName ->
+                                    context.startActivity(
+                                        Intent(context, KomgaCollectionActivity::class.java)
+                                            .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
+                                            .putExtra("collectionId", cId)
+                                            .putExtra("collectionName", cName),
+                                    )
+                                },
+                                // SY: 下载分段的点书回调（原 Downloads tab 的回调，原样搬过来）。
+                                onBookClick = { bookId ->
+                                    try {
+                                        KomgaReaderLauncher.open(context, client, bookId, returnToCaller = true)
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, R.string.dashboard_open_error, Toast.LENGTH_LONG).show()
                                     }
-                            },
-                        )
+                                },
+                            )
+                        }
                         // SY --> Komiho Phase4: 浏览 tab 按当前来源分派（本地 / WebDAV；SMB 落地后接入）。
                         MainTab.Browse -> when (currentSourceEntry.kind) {
                             SourceKind.Local -> LocalSourceTab(
@@ -2073,7 +2061,9 @@ private fun HomeTab(
                     val headerRetry = !sharedRetry && useHeaderRetry(error, hasContent = data?.isEmpty == false)
                     HomeSectionHeader(section.labelText(), retry.takeIf { headerRetry }) {
                         context.startActivity(
-                            Intent(context, KomgaSectionListActivity::class.java).putExtra("section", section.name),
+                            Intent(context, KomgaSectionListActivity::class.java)
+                                .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
+                                .putExtra("section", section.name),
                         )
                     }
                     if (error != null && !headerRetry && !sharedRetry) {
@@ -2721,6 +2711,7 @@ private fun LibraryTab(
     refreshTick: Int,
     restoreRevision: Int?,
     active: Boolean,
+    onSelectionChange: (Boolean) -> Unit,
     onManageSources: () -> Unit,
     directoryError: Int?,
     onRetryDirectory: () -> Unit,
@@ -2746,8 +2737,6 @@ private fun LibraryTab(
     val queryKey = remember(query) { query.key() }
     // Keep the original key for existing E Ink page anchors, including cross-library searches.
     val shelfKey = remember(query, selectedLibraryId) { query.key(selectedLibraryId) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     var snapshot by remember(cache, queryKey) { mutableStateOf(cache.peek(queryKey), androidx.compose.runtime.referentialEqualityPolicy()) }
     // A partial result must never replace a known-good snapshot or enable bulk edits.
     val progress = remember(cache, queryKey, refreshTick) { cache.progress(queryKey, refreshTick) }
@@ -2768,70 +2757,46 @@ private fun LibraryTab(
     val failureAction = if (invalidConnection) R.string.addsrc_title else R.string.retry
 
     // ── Mihon-style series multi-select ──
-    var selectedIds by remember(cache, queryKey) { mutableStateOf<Set<String>>(emptySet()) }
-    var showReadlistPicker by remember(cache, queryKey) { mutableStateOf(false) }
-    var showCollectionPicker by remember(cache, queryKey) { mutableStateOf(false) }
-
-    // 独立的选择模式状态：长按 item 进入选择时置 true，点取消(X)才置 false。
-    // 不再用 selectedIds.isNotEmpty() 推导，否则全选后反选=空集会误退选择栏。
-    var selectionMode by remember(cache, queryKey) { mutableStateOf(false) }
-    var markingSeries by remember(cache, queryKey) { mutableStateOf(false) }
-    val inSelection = selectionMode && snapshot != null
+    val selection = rememberBatchSelection(client, queryKey)
+    val selectedIds = selection.ids
+    val markingSeries = selection.marking
+    var picker by remember(client, cache, queryKey, active) { mutableStateOf<ListPickerState?>(null) }
+    val inSelection = selection.active && snapshot != null
+    // In short landscapes the ordinary navigation and the selection bars would
+    // crowd out both the books and their actions. Cancel restores the same shelf.
+    if (active && inSelection) {
+        DisposableEffect(selection) {
+            onSelectionChange(true)
+            onDispose { onSelectionChange(false) }
+        }
+    }
     val selectedSeries = remember(selectedIds, series) {
         if (selectedIds.isEmpty()) emptyList() else series.filter { it.id in selectedIds }
     }
 
-    val setSeriesSelect: (String, Boolean) -> Unit = { id, value ->
-        selectedIds = if (value) selectedIds + id else selectedIds - id
+    // A refresh can reorder the shelf while a dialog or its request is open. Take the
+    // exact ordered selection once, and keep the same submission until the dialog closes.
+    fun chooseList(action: ListPickerAction) {
+        if (picker == null && active && inSelection && selectedSeries.isNotEmpty()) {
+            picker = ListPickerState(client, action, selectedSeries.map { it.id })
+        }
     }
-    val toggleSeriesSelect: (String) -> Unit = { id -> setSeriesSelect(id, id !in selectedIds) }
-    val exitSeriesSelection: () -> Unit = { selectionMode = false; selectedIds = emptySet() }
 
-    // 选择状态下拦截系统返回手势：退出选择而不是退出程序
-    BackHandler(active && inSelection) { exitSeriesSelection() }
+    BackHandler(active && inSelection) { selection.close() }
 
     fun markSeriesBatch(completed: Boolean) {
-        if (markingSeries) return
-        // 用与界面一致的交集（series ∩ selectedIds），不用裸 selectedIds：
-        // 万一还有残留的旧 id，也不能把列表里看不见的系列改掉。
-        val snapshot = selectedSeries.map { it.id }
-        if (snapshot.isEmpty()) {
-            // 空快照不发任何请求，否则 forEach 空转却弹「已标记已读」= 假成功。
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.selection_stale_hint),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-            exitSeriesSelection()
-            return
-        }
-        markingSeries = true
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val journal = ProgressJournal(context.applicationContext)
-                    snapshot.forEach { sid ->
-                        val targets = KomgaDbBridge.cachedSeriesMarks(client, sid, completed)
-                        val applied = journal.mark(targets) {
-                            if (completed) client.markSeriesRead(sid) else client.markSeriesUnread(sid)
-                        }
-                        check(applied) { context.getString(R.string.shelf_progress_busy) }
-                    }
-                }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(if (completed) R.string.marked_series_read else R.string.marked_series_unread),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-                exitSeriesSelection()
+        selection.mark(selectedSeries.map { it.id }.toSet(), onDataChanged, titleFor = { id ->
+            KomgaTitles.series(selectedSeries.first { it.id == id })
+        }) { sid, stop ->
+            val targets = try {
+                stop.lookup { client.seriesMarkTargets(sid, completed) } ?: return@mark MarkOutcome.Stopped
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (e: Exception) {
-                android.widget.Toast.makeText(context, context.getString(R.string.operation_failed, e.message), android.widget.Toast.LENGTH_LONG).show()
-            } finally {
-                markingSeries = false
-                // Some writes may already have reached the server even when a later write fails.
-                onDataChanged()
+            } catch (error: Exception) {
+                throw BatchLookupFailure(error)
+            }
+            markOutcome(targets, stop = stop, existingOnly = true) {
+                if (completed) client.markSeriesRead(sid) else client.markSeriesUnread(sid)
             }
         }
     }
@@ -2893,41 +2858,14 @@ private fun LibraryTab(
         }
         // ── Mihon-style selection top bar: 取消 / 已选 N 项 / 全选 ──
         if (inSelection) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = exitSeriesSelection) {
-                        Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.cancel))
-                    }
-                    Text(
-                        // 用交集大小而不是 selectedIds.size：显示的数字必须等于批量操作
-                        // 实际会碰到的条目数，否则会出现「已选 5 项却改不动任何一项」。
-                        composeStringResource(R.string.selected_count, selectedSeries.size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { selectedIds = series.map { it.id }.toSet() }) {
-                        Icon(Icons.Filled.SelectAll, contentDescription = composeStringResource(R.string.select_all))
-                    }
-                    IconButton(onClick = { selectedIds = series.map { it.id }.toSet() - selectedIds }) {
-                        Icon(Icons.Outlined.FlipToBack, contentDescription = composeStringResource(R.string.select_inverse))
-                    }
-                }
-            }
+            BatchSelectionBar(selection, selectedSeries.size) { series.map { it.id }.toSet() }
         }
 
         // Search + filter/sort/display live in the toolbar (Tune button →
         // ShelfOptionsMenu); the shelf body just renders the results.
         // Keep the E Ink grid height unchanged as the first batch becomes a full snapshot.
-        if (series.isNotEmpty() && (eink || partial || error != null)) {
+        val countInFooter = LocalWindowInfo.current.containerDpSize.height < 480.dp && !partial && error == null
+        if (series.isNotEmpty() && (eink || partial || error != null) && !countInFooter) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2976,11 +2914,12 @@ private fun LibraryTab(
                 client = client,
                 series = sortedSeries,
                 storageKey = shelfKey,
+                showCount = countInFooter,
                 mode = displayMode,
                 columns = columns,
                 selectedIds = selectedIds,
-                onOpen = { if (inSelection) toggleSeriesSelect(it) else onSeriesClick(it) },
-                onLongClick = if (partial) null else { id -> selectionMode = true; toggleSeriesSelect(id) },
+                onOpen = { if (inSelection) selection.toggle(it) else onSeriesClick(it) },
+                onLongClick = if (partial) null else { id -> selection.toggle(id) },
             )
             else -> positions.SaveableStateProvider("$queryKey/${displayMode.prefValue}") {
                 if (displayMode == LibraryDisplayMode.List) {
@@ -2993,8 +2932,8 @@ private fun LibraryTab(
                             LibrarySeriesListRow(
                                 client,
                                 s,
-                                onClick = { if (inSelection) toggleSeriesSelect(s.id) else onSeriesClick(s.id) },
-                                onLongClick = if (partial) null else { { selectionMode = true; toggleSeriesSelect(s.id) } },
+                                onClick = { if (inSelection) selection.toggle(s.id) else onSeriesClick(s.id) },
+                                onLongClick = if (partial) null else { { selection.toggle(s.id) } },
                                 selected = s.id in selectedIds,
                             )
                         }
@@ -3028,8 +2967,8 @@ private fun LibraryTab(
                             LibrarySeriesCard(
                                 client,
                                 s,
-                                onClick = { if (inSelection) toggleSeriesSelect(s.id) else onSeriesClick(s.id) },
-                                onLongClick = if (partial) null else { { selectionMode = true; toggleSeriesSelect(s.id) } },
+                                onClick = { if (inSelection) selection.toggle(s.id) else onSeriesClick(s.id) },
+                                onLongClick = if (partial) null else { { selection.toggle(s.id) } },
                                 selected = s.id in selectedIds,
                                 titleInside = isCompact,
                             )
@@ -3057,13 +2996,13 @@ private fun LibraryTab(
                         enabled = !markingSeries && selectedSeries.isNotEmpty(),
                         icon = Icons.Outlined.Bookmark,
                         label = composeStringResource(R.string.add_to_collection),
-                        onClick = { showCollectionPicker = true },
+                        onClick = { chooseList(ListPickerAction.SeriesToCollection) },
                     )
                     SelectionActionItem(
                         enabled = !markingSeries && selectedSeries.isNotEmpty(),
                         icon = Icons.Outlined.BookmarkAdd,
                         label = composeStringResource(R.string.add_to_readlist),
-                        onClick = { showReadlistPicker = true },
+                        onClick = { chooseList(ListPickerAction.SeriesToReadlist) },
                     )
                     SelectionActionItem(
                         enabled = !markingSeries && selectedSeries.isNotEmpty(),
@@ -3082,20 +3021,14 @@ private fun LibraryTab(
         }
     }
 
-    if (active && showReadlistPicker) {
-        SeriesReadlistPickerDialog(
-            client = client,
-            seriesIds = selectedSeries.map { it.id },
-            onDismiss = { showReadlistPicker = false },
-            onAdded = { showReadlistPicker = false; exitSeriesSelection() },
-        )
-    }
-    if (active && showCollectionPicker) {
-        SeriesCollectionPickerDialog(
-            client = client,
-            seriesIds = selectedSeries.map { it.id },
-            onDismiss = { showCollectionPicker = false },
-            onAdded = { showCollectionPicker = false; exitSeriesSelection() },
+    picker?.let { request ->
+        ListPickerDialog(
+            state = request,
+            onDismiss = { picker = null },
+            onAdded = {
+                picker = null
+                selection.close()
+            },
         )
     }
 }
@@ -3176,6 +3109,7 @@ fun LibrarySeriesListRow(
     selected: Boolean = false,
     subtitle: String? = null,
     onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -3183,7 +3117,7 @@ fun LibrarySeriesListRow(
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel),
     ) {
         Row(
             modifier = Modifier.padding(vertical = 6.dp),
@@ -3240,6 +3174,8 @@ fun LibrarySeriesCard(
     onLongClick: (() -> Unit)? = null,
     titleInside: Boolean = false,
     subtitle: String? = null,
+    separateEdition: Boolean = false,
+    onLongClickLabel: String? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -3247,7 +3183,7 @@ fun LibrarySeriesCard(
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel),
     ) {
         Column {
             Box(
@@ -3278,6 +3214,7 @@ fun LibrarySeriesCard(
                 }
                 // Unread count pill — mihon-style overlay on the cover.
                 if (series.booksUnreadCount > 0) {
+                    val unread = composeStringResource(R.string.unread_count, series.booksUnreadCount)
                     Surface(
                         color = MaterialTheme.colorScheme.primary,
                         shape = RoundedCornerShape(999.dp),
@@ -3289,7 +3226,8 @@ fun LibrarySeriesCard(
                             text = series.booksUnreadCount.toString(),
                             color = MaterialTheme.colorScheme.onPrimary,
                             style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                .clearAndSetSemantics { contentDescription = unread },
                         )
                     }
                 }
@@ -3323,10 +3261,12 @@ fun LibrarySeriesCard(
                 }
             }
             if (!titleInside) {
+                val name = KomgaTitles.series(series)
                 ShelfSeriesTitle(
-                    name = KomgaTitles.series(series),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 4.dp),
+                    name = name,
+                    style = if (separateEdition) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+                    editionLine = separateEdition && shelfEditionStart(name) >= 0,
                 )
                 if (subtitle != null) {
                     Text(
@@ -3339,537 +3279,6 @@ fun LibrarySeriesCard(
                 }
             }
         }
-    }
-}
-
-/**
- * Mihon-style "add series to readlist" dialog (series-level equivalent of
- * BookShelf's ReadlistPickerDialog). Supports picking an existing readlist
- * or typing a new name to create one.
- */
-@Composable
-private fun SeriesReadlistPickerDialog(
-    client: KomgaApiClient,
-    seriesIds: List<String>,
-    onDismiss: () -> Unit,
-    onAdded: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var readlists by remember { mutableStateOf<List<ReadingListDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        runCatching { client.getReadlists() }
-            .onSuccess { readlists = it }
-            .onFailure { error = it.message }
-        loading = false
-    }
-
-    val filtered = remember(readlists, query) {
-        if (query.isBlank()) readlists
-        else readlists.filter { it.name.contains(query, ignoreCase = true) }
-    }
-
-    fun addToReadlist(readlistId: String) {
-        scope.launch {
-            runCatching { client.addSeriesToReadlist(readlistId, seriesIds) }
-                .onSuccess {
-                    android.widget.Toast.makeText(context, context.getString(R.string.added_to_readlist), android.widget.Toast.LENGTH_SHORT).show()
-                    onAdded()
-                }
-                .onFailure {
-                    android.widget.Toast.makeText(context, context.getString(R.string.add_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
-                }
-        }
-    }
-
-    fun createAndAdd() {
-        val name = query.trim()
-        if (name.isBlank()) return
-        scope.launch {
-            runCatching {
-                // Komga 禁止创建空阅读列表（bookIds 必须 ≥1），故先把所选系列
-                // 展开成书，用完整 bookIds 一次性建表（含分页，覆盖大系列）。
-                val allBookIds = mutableListOf<String>()
-                for (sid in seriesIds) {
-                    var page = 0
-                    do {
-                        val resp = client.getSeriesBooks(sid, page = page, size = 200)
-                        allBookIds += resp.content.map { it.id }
-                        page++
-                    } while (resp.content.isNotEmpty() && page * resp.size < resp.totalElements)
-                }
-                if (allBookIds.isEmpty()) {
-                    throw KomgaException(context.getString(R.string.no_books_to_add))
-                }
-                client.createReadlist(name, allBookIds)
-            }.onSuccess {
-                android.widget.Toast.makeText(context, context.getString(R.string.created_and_added), android.widget.Toast.LENGTH_SHORT).show()
-                onAdded()
-            }.onFailure {
-                android.widget.Toast.makeText(context, context.getString(R.string.create_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(composeStringResource(R.string.add_to_readlist_title)) },
-        text = {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text(composeStringResource(R.string.search_or_create_readlist)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = ::createAndAdd, enabled = query.isNotBlank()) {
-                        Text(composeStringResource(R.string.create))
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                when {
-                    loading -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-                        CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-                    }
-                    error != null -> Text(error ?: context.getString(R.string.load_failed_short), color = MaterialTheme.colorScheme.error)
-                    filtered.isEmpty() -> Text(
-                        if (query.isBlank()) composeStringResource(R.string.no_readlists) else composeStringResource(R.string.no_match_create_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    else -> Column {
-                        filtered.forEach { rl ->
-                            TextButton(
-                                onClick = { addToReadlist(rl.id) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(rl.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(composeStringResource(R.string.cancel)) } },
-    )
-}
-
-/**
- * Mihon-style "add series to collection" dialog. Supports picking an existing
- * collection or typing a new name to create one (createCollection attaches the
- * selected seriesIds in one call).
- */
-@Composable
-private fun SeriesCollectionPickerDialog(
-    client: KomgaApiClient,
-    seriesIds: List<String>,
-    onDismiss: () -> Unit,
-    onAdded: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var collections by remember { mutableStateOf<List<CollectionDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        runCatching { client.getCollections() }
-            .onSuccess { collections = it }
-            .onFailure { error = it.message }
-        loading = false
-    }
-
-    val filtered = remember(collections, query) {
-        if (query.isBlank()) collections
-        else collections.filter { it.name.contains(query, ignoreCase = true) }
-    }
-
-    fun addToCollection(collectionId: String) {
-        scope.launch {
-            runCatching { client.addSeriesToCollection(collectionId, seriesIds) }
-                .onSuccess {
-                    android.widget.Toast.makeText(context, context.getString(R.string.added_to_collection), android.widget.Toast.LENGTH_SHORT).show()
-                    onAdded()
-                }
-                .onFailure {
-                    android.widget.Toast.makeText(context, context.getString(R.string.add_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
-                }
-        }
-    }
-
-    fun createAndAdd() {
-        val name = query.trim()
-        if (name.isBlank()) return
-        scope.launch {
-            runCatching { client.createCollection(name, seriesIds) }
-                .onSuccess {
-                    android.widget.Toast.makeText(context, context.getString(R.string.created_and_added), android.widget.Toast.LENGTH_SHORT).show()
-                    onAdded()
-                }
-                .onFailure {
-                    android.widget.Toast.makeText(context, context.getString(R.string.create_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
-                }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(composeStringResource(R.string.add_to_collection_title)) },
-        text = {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text(composeStringResource(R.string.search_or_create_collection)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = ::createAndAdd, enabled = query.isNotBlank()) {
-                        Text(composeStringResource(R.string.create))
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                when {
-                    loading -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-                        CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-                    }
-                    error != null -> Text(error ?: context.getString(R.string.load_failed_short), color = MaterialTheme.colorScheme.error)
-                    filtered.isEmpty() -> Text(
-                        if (query.isBlank()) composeStringResource(R.string.no_collections) else composeStringResource(R.string.no_match_create_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    else -> Column {
-                        filtered.forEach { c ->
-                            TextButton(
-                                onClick = { addToCollection(c.id) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(composeStringResource(R.string.cancel)) } },
-    )
-}
-
-// ---------- Lists tab (readlists + collections) ----------
-
-/** 待删除项的描述，用于确认弹窗。 */
-private data class DeleteTarget(
-    val kind: String, // "readlist" 或 "collection"
-    val id: String,
-    val name: String,
-)
-
-/** Lists tab: shows both reading lists and collections (收藏). */
-@Composable
-private fun ListsTab(
-    client: KomgaApiClient,
-    onReadlistClick: (String, String) -> Unit,
-    onCollectionClick: (String, String) -> Unit,
-    onBookClick: suspend (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var readlists by remember { mutableStateOf<List<ReadingListDto>>(emptyList()) }
-    var collections by remember { mutableStateOf<List<CollectionDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // 删除确认弹窗状态：待删除项的类型与 id/名称
-    var pendingDelete by remember { mutableStateOf<DeleteTarget?>(null) }
-    // SY: 三段合一——0 下载 / 1 收藏 / 2 阅读列表（顺序按使用频率）。跨配置变更记住所选段。
-    var segment by rememberSaveable { mutableIntStateOf(0) }
-
-    fun load() {
-        loading = true
-        error = null
-        scope.launch {
-            runCatching {
-                // Komga 的 ReadListDto 只有 bookIds（无 booksCount），本数 = bookIds.size。
-                // 列表端点已带 bookIds，只有为空时才逐条拉详情兜底（老版本/精简响应），
-                // 避免每个阅读列表都多打一次详情请求。
-                readlists = client.getReadlists().map { list ->
-                    if (list.bookIds.isNotEmpty()) {
-                        list
-                    } else {
-                        runCatching { client.getReadlist(list.id) }.getOrNull()?.let { detail ->
-                            list.copy(bookIds = detail.bookIds)
-                        } ?: list
-                    }
-                }
-                // 收藏统计用 seriesIds.size；列表端点已返回，但同样用详情兜底保证准确。
-                collections = client.getCollections().map { col ->
-                    runCatching { client.getCollection(col.id) }.getOrNull()?.let { detail ->
-                        if (detail.seriesIds.isNotEmpty()) col.copy(seriesIds = detail.seriesIds) else col
-                    } ?: col
-                }
-            }.onFailure {
-                error = context.getString(R.string.load_failed, it.message)
-            }
-            loading = false
-        }
-    }
-
-    LaunchedEffect(Unit) { load() }
-
-    Column(Modifier.fillMaxSize()) {
-        // SY: 顶部三分段切换；下载段整体复用 DownloadsTab（自带空态、删除与打开）。
-        TabRow(selectedTabIndex = segment) {
-            Tab(
-                selected = segment == 0,
-                onClick = { segment = 0 },
-                text = { Text(composeStringResource(R.string.tab_downloads), maxLines = 1) },
-            )
-            Tab(
-                selected = segment == 1,
-                onClick = { segment = 1 },
-                text = { Text(composeStringResource(R.string.section_collections), maxLines = 1) },
-            )
-            Tab(
-                selected = segment == 2,
-                onClick = { segment = 2 },
-                text = { Text(composeStringResource(R.string.section_readlists), maxLines = 1) },
-            )
-        }
-        if (segment == 0) {
-            DownloadsTab(client = client, onBookClick = onBookClick)
-        } else {
-            Box(Modifier.fillMaxSize()) {
-                when {
-                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-                    }
-                    error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(error ?: "", color = MaterialTheme.colorScheme.error)
-                            Spacer(Modifier.height(12.dp))
-                            TextButton(onClick = { load() }) { Text(composeStringResource(R.string.retry)) }
-                        }
-                    }
-                    segment == 1 && collections.isEmpty() ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(composeStringResource(R.string.no_collections))
-                        }
-                    segment == 2 && readlists.isEmpty() ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(composeStringResource(R.string.no_readlists))
-                        }
-                    else -> LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        // SY: 分段后由顶部 tab 表明是哪一类，段内不再重复标题。
-                        if (segment == 2) {
-                            items(readlists, key = { it.id }) { rl ->
-                                var menuOpen by remember { mutableStateOf(false) }
-                                Box {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .combinedClickable(
-                                                onClick = { onReadlistClick(rl.id, rl.name) },
-                                                onLongClick = { menuOpen = true },
-                                            ),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            val firstBookId = rl.bookIds.firstOrNull()
-                                            if (firstBookId != null) {
-                                                KomgaCover(
-                                                    client = client,
-                                                    url = client.bookThumbnailUrl(firstBookId),
-                                                    modifier = Modifier.width(42.dp).height(56.dp),
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(42.dp)
-                                                        .height(56.dp)
-                                                        .background(
-                                                            MaterialTheme.colorScheme.surfaceContainerHighest,
-                                                            RoundedCornerShape(6.dp),
-                                                        ),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(rl.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(
-                                                    text = composeStringResource(R.string.books_count, rl.booksCount),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            Text(
-                                                text = "›",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    DropdownMenu(
-                                        expanded = menuOpen,
-                                        onDismissRequest = { menuOpen = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text(composeStringResource(R.string.delete)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Delete,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                menuOpen = false
-                                                pendingDelete = DeleteTarget("readlist", rl.id, rl.name)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (segment == 1) {
-                            items(collections, key = { it.id }) { c ->
-                                var menuOpen by remember { mutableStateOf(false) }
-                                Box {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .combinedClickable(
-                                                onClick = { onCollectionClick(c.id, c.name) },
-                                                onLongClick = { menuOpen = true },
-                                            ),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            val firstSeriesId = c.seriesIds.firstOrNull()
-                                            if (firstSeriesId != null) {
-                                                KomgaCover(
-                                                    client = client,
-                                                    url = client.seriesThumbnailUrl(firstSeriesId),
-                                                    modifier = Modifier.width(42.dp).height(56.dp),
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(42.dp)
-                                                        .height(56.dp)
-                                                        .background(
-                                                            MaterialTheme.colorScheme.surfaceContainerHighest,
-                                                            RoundedCornerShape(6.dp),
-                                                        ),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(c.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(
-                                                    text = composeStringResource(R.string.series_in_collection, c.seriesIds.size),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            Text(
-                                                text = "›",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    DropdownMenu(
-                                        expanded = menuOpen,
-                                        onDismissRequest = { menuOpen = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text(composeStringResource(R.string.delete)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Delete,
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            onClick = {
-                                                menuOpen = false
-                                                pendingDelete = DeleteTarget("collection", c.id, c.name)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // 删除确认弹窗
-    pendingDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(composeStringResource(R.string.confirm_delete_title)) },
-            text = {
-                Text(
-                    composeStringResource(
-                        R.string.confirm_delete_message,
-                        if (target.kind == "readlist") {
-                            composeStringResource(R.string.section_readlists)
-                        } else {
-                            composeStringResource(R.string.section_collections)
-                        },
-                        target.name,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val t = target
-                        pendingDelete = null
-                        scope.launch {
-                            runCatching {
-                                if (t.kind == "readlist") client.deleteReadlist(t.id)
-                                else client.deleteCollection(t.id)
-                            }.onFailure {
-                                error = context.getString(R.string.delete_failed, it.message)
-                            }
-                            load()
-                        }
-                    },
-                ) { Text(composeStringResource(R.string.delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text(composeStringResource(R.string.cancel))
-                }
-            },
-        )
     }
 }
 
@@ -10436,10 +9845,8 @@ private suspend fun dashboardRemote(
     query: RecentBooksQuery,
     recentHistory: List<LocalHistoryItem>,
     refreshTick: Int,
-): RemoteRecents = withContext(Dispatchers.IO) {
+): RemoteRecents = withShelfCatalogue(Injekt.get<android.app.Application>(), KomgaApiClient(conn)) { client, journal, request ->
     val requestedAt = System.currentTimeMillis()
-    val client = KomgaApiClient(conn)
-    val journal = ProgressJournal(Injekt.get<android.app.Application>())
     val books = client.getBooks(
         readStatus = "IN_PROGRESS",
         sort = "readProgress.readDate,desc",
@@ -10463,7 +9870,7 @@ private suspend fun dashboardRemote(
             KomgaDbBridge.refreshLegacyNames(existing.mangaId, existing.id, series, book)
             return series to existing
         }
-        return series to KomgaDbBridge.ensureBook(client, manga.id, book)
+        return series to KomgaDbBridge.ensureBook(client, manga.id, book, request = request)
     }
     val serverRecents = mutableListOf<DashboardRecent>()
     var skipped = 0
@@ -11630,276 +11037,6 @@ private fun BookmarkPageRow(
     }
 }
 // SY <--
-
-// ---------- Downloads (offline) tab ----------
-
-/**
- * Komiho V2: 离线下载书架。
- *
- * 纯本地、不联网：从 [KomgaDownloadStore] 读已下载 bookId 列表，经本地 DB
- * 反查 chapter（book 名 + mangaId）→ manga（series 名），列出已下载书。
- * 断网时此 tab 照常可用——点书走 KomgaReaderLauncher.open() 的离线优先逻辑。
- *
- * 封面用占位图标（离线无本地缓存封面；CBZ 内页缩略图留待后续）。
- */
-private data class DownloadedChapter(
-    val bookId: String,
-    val bookName: String,
-    val sourceOrder: Long, // Komga 系列内 book 顺序，用于组内排序
-)
-
-private data class DownloadedSeries(
-    val identityKey: String,
-    val seriesId: String,
-    val seriesName: String,
-    val coverPath: String = "",
-    val totalBooks: Int = 0,
-    val chapters: List<DownloadedChapter>,
-)
-
-private fun downloadedSeriesIdentity(store: KomgaDownloadStore, bookId: String, entry: KomgaDownloadEntry): String {
-    entry.seriesId.takeIf(String::isNotBlank)?.let { return "series:$it" }
-    val path = entry.path
-    val localPath = runCatching {
-        if (path.startsWith("content://") || path.startsWith("file://")) store.fileFor(path)?.filePath else path
-    }.getOrNull()?.takeIf(String::isNotBlank)
-    if (localPath != null) return "folder:${File(localPath).parentFile?.absolutePath ?: localPath}"
-    if (path.startsWith("content://")) {
-        val uri = runCatching { android.net.Uri.parse(path) }.getOrNull()
-        val documentId = uri?.let { runCatching { DocumentsContract.getDocumentId(it) }.getOrNull() }
-        val parentDocumentId = documentId?.substringBeforeLast('/', "")?.takeIf(String::isNotBlank)
-        if (uri?.authority != null && parentDocumentId != null) return "document:${uri.authority}:$parentDocumentId"
-    }
-    return "book:$bookId"
-}
-
-@Composable
-private fun DownloadsTab(
-    client: KomgaApiClient,
-    onBookClick: suspend (String) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val store = remember(client.readerScope) { KomgaDownloadStore(context, client.readerScope) }
-    var seriesList by remember(store) { mutableStateOf<List<DownloadedSeries>>(emptyList()) }
-    var loading by remember(store) { mutableStateOf(true) }
-    var loadError by remember(store) { mutableStateOf(false) }
-    var reload by remember(store) { mutableIntStateOf(0) }
-    var expanded by remember(store) { mutableStateOf<Set<String>>(emptySet()) }
-    var pendingDeleteSeries by remember(store) { mutableStateOf<DownloadedSeries?>(null) }
-    val unknownSeries = composeStringResource(R.string.unknown_series)
-    val unknownFile = composeStringResource(R.string.unknown_file)
-    val metadata = KomgaTitles.current()
-    val owner = LocalLifecycleOwner.current
-    fun load() { reload++ }
-    LaunchedEffect(store, reload, metadata, owner) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            try {
-                seriesList = withContext(Dispatchers.IO) {
-                    val mangaRepo = Injekt.get<MangaRepository>()
-                    val chapterRepo = Injekt.get<ChapterRepository>()
-                    // Resolve display names from the local catalogue with the stored download index as fallback.
-                    val grouped = store.allDownloaded().filter { (bookId, _) -> store.isDownloaded(bookId) }
-                        .toList().groupBy { (bookId, entry) -> downloadedSeriesIdentity(store, bookId, entry) }
-                    grouped.map { (identityKey, entries) ->
-                        val first = entries.first().second
-                        val seriesId = first.seriesId
-                        val manga = seriesId.takeIf(String::isNotBlank)?.let {
-                            mangaRepo.getMangaByUrlAndSourceId(client.seriesUrl(it), KomgaSource.ID)
-                        }
-                        val directory = manga?.let { chapterRepo.getChapterByMangaId(it.id).associateBy { ch -> ch.url.substringAfterLast('/') } }.orEmpty()
-                        val sample = directory[entries.first().first]
-                        // 单本下载可能没 series meta（旧数据），用章节数兜底；新下载单本也会存封面。
-                        val meta = seriesId.takeIf { it.isNotBlank() }?.let { store.getSeriesMeta(it) }
-                        val seriesName = KomgaNameCache.readerTitles(
-                            manga?.ogTitle ?: first.seriesName, null, manga?.memo, sample?.memo, metadata,
-                        ).series.orEmpty().ifBlank { first.seriesName.ifBlank { meta?.seriesName?.trim().orEmpty().ifBlank { unknownSeries } } }
-                        // 封面来源：系列 meta 优先；单本下载没写 meta 但已存 _covers/<seriesId>.jpg，兜底读之。
-                        val coverPath = meta?.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
-                            ?: seriesId.takeIf { it.isNotBlank() }?.let {
-                                val f = store.coverFile(it)
-                                if (f.exists()) f.absolutePath else ""
-                            } ?: ""
-                        val chapters = entries.map { (bid, e) ->
-                            val chapter = directory[bid]
-                            val name = KomgaNameCache.storedLabel(chapter?.name) ?: KomgaNameCache.storedLabel(e.bookName)
-                                ?: runCatching { store.fileFor(e.path)?.name?.takeIf(String::isNotBlank) }.getOrNull()
-                                ?: if (e.number > 0) context.getString(R.string.downloaded_book_number, e.number) else unknownFile
-                            val title = KomgaNameCache.readerTitles(
-                                seriesName, name, manga?.memo, chapter?.memo, metadata,
-                            ).book.orEmpty().ifBlank { name }
-                            DownloadedChapter(
-                                bookId = bid,
-                                bookName = bookLabelInSeries(title, seriesName, metadata),
-                                sourceOrder = e.number.toLong(),
-                            )
-                        }.sortedWith(
-                            compareBy<DownloadedChapter> { it.sourceOrder.takeIf { number -> number > 0 } ?: Long.MAX_VALUE }
-                                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.bookName }
-                                .thenBy { it.bookId },
-                        )
-                        DownloadedSeries(
-                            identityKey = identityKey,
-                            seriesId = seriesId,
-                            seriesName = seriesName,
-                            coverPath = coverPath,
-                            totalBooks = meta?.totalBooks ?: chapters.size,
-                            chapters = chapters,
-                        )
-                    }.sortedBy { it.seriesName }
-                }
-                loadError = false
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                loadError = true
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    // 系列级删除确认框。
-    pendingDeleteSeries?.let { s ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteSeries = null },
-            title = { Text(composeStringResource(R.string.delete_series_title)) },
-            text = { Text(composeStringResource(R.string.delete_series_msg, s.seriesName, s.chapters.size)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val sId = s.seriesId
-                    scope.launch {
-                        if (sId.isNotBlank()) withContext(Dispatchers.IO) { store.deleteSeries(sId) }
-                        else withContext(Dispatchers.IO) { s.chapters.forEach { store.deleteWithFile(it.bookId) } }
-                        pendingDeleteSeries = null
-                        load()
-                    }
-                }) { Text(composeStringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { pendingDeleteSeries = null }) { Text(composeStringResource(R.string.cancel)) } },
-        )
-    }
-
-    when {
-        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-        }
-        loadError && seriesList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            TextButton(onClick = ::load) { Text(composeStringResource(R.string.retry)) }
-        }
-        seriesList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    imageVector = Icons.Filled.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = composeStringResource(R.string.downloads_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = composeStringResource(R.string.downloads_empty_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        else -> {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-                items(seriesList.size) { si ->
-                    val series = seriesList[si]
-                    val isExp = expanded.contains(series.identityKey)
-                    // 系列卡片头
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { expanded = if (isExp) expanded - series.identityKey else expanded + series.identityKey }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // 本地封面（离线可用）。
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.size(44.dp, 58.dp),
-                        ) {
-                            if (series.coverPath.isNotBlank()) {
-                                SubcomposeAsyncImage(
-                                    colorFilter = einkArtworkFilter(),
-                                    model = ImageRequest.Builder(context).data(File(series.coverPath)).build(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Book, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(series.seriesName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                composeStringResource(R.string.download_progress, series.chapters.size, series.totalBooks),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        IconButton(onClick = { pendingDeleteSeries = series }) {
-                            Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                        }
-                        Icon(
-                            imageVector = if (isExp) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    // 展开后章节列表
-                    if (isExp) {
-                        series.chapters.forEach { ch ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { scope.launch { onBookClick(ch.bookId) } }
-                                    .padding(horizontal = 32.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(ch.bookName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) { store.deleteWithFile(ch.bookId) }
-                                            load()
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 
 // ---------- Shared components ----------
 

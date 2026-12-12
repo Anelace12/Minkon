@@ -9,6 +9,17 @@
     python3 tools/qa_komga.py --control --offline 0 --delay-ms 0
     python3 tools/qa_komga.py --control --delay-page 1-1:6:3000
     python3 tools/qa_komga.py --control --delay-page off
+    python3 tools/qa_komga.py --control --page-list 1-1:duplicate
+    python3 tools/qa_komga.py --control --page-list off
+    python3 tools/qa_komga.py --control --mark-fault books/1-2:503
+    python3 tools/qa_komga.py --control --mark-fault series/1:lost
+    python3 tools/qa_komga.py --control --mark-fault off
+    python3 tools/qa_komga.py --series 4 --books 3 --lists
+    python3 tools/qa_komga.py --control --list-fault readlists:lost
+    python3 tools/qa_komga.py --control --list-fault collections/1:missing
+    python3 tools/qa_komga.py --control --fail-get series/2
+    python3 tools/qa_komga.py --control --fail-get readlists/1/books
+    python3 tools/qa_komga.py --control --fail-get off
     python3 tools/qa_komga.py --control
 
 Book IDs are SERIES-VOLUME, both one-based. Page 0 clears progress. The last
@@ -16,12 +27,25 @@ page marks a book complete. State only lives until Ctrl-C. Start a second port
 with --label B for a separate library with identical IDs. Use --series 201 or
 --books 201 to exercise pagination. --offline 1 returns HTTP 503. --disconnect 1 drops the socket without headers.
 Use --file-mode error, empty, truncated or corrupt to test failed replacement of a download.
-Set --file-mode valid and both fault switches to 0 to restore service.
+--page-list alters only the selected book's page metadata. "duplicate" repeats
+the previous page at the end, "short" skips the last page, "swap" reverses the
+last two entries. The actual images, progress and media.pagesCount stay intact.
+--mark-fault targets one read-progress endpoint. 503 rejects the write, lost applies
+it then closes the connection without a response (logged as APPLIED_DROP). The
+fault persists until replaced or switched off. GET and /_qa remain available.
+Use --tagged at startup for label-specific tags such as A-ODD and A-EVEN.
+--lists enables in-memory collections and reading lists, each starting with ID 1.
+Detail GETs return strong ETags. PATCH replaces all members in the supplied order.
+--list-fault affects one successful POST (kind) or PATCH (kind/id). "lost" closes
+the socket after applying the write. "missing" omits the members from that reply.
+--fail-get returns 503 for one GET path, leaving other lists and progress intact.
+Restore with --file-mode valid --page-list off --mark-fault off --list-fault off --fail-get off --offline 0 --disconnect 0.
 """
 
 import argparse
 import datetime as dt
 import functools
+import hashlib
 import http.client
 import http.server
 import io
@@ -37,6 +61,8 @@ import zlib
 
 DIGITS = ("75557", "26227", "71747", "71717", "55711", "74717",
           "74757", "71111", "75757", "75717", "00700")
+LOG_LOCK = threading.Lock()
+LIST_FIELDS = {"collections": "seriesIds", "readlists": "bookIds"}
 
 
 @functools.lru_cache(maxsize=64)
@@ -101,25 +127,62 @@ def mark(book, page, completed=False):
 
 
 def configure(update):
+    pending = {}
+    if "fail_get" in update:
+        path = update["fail_get"]
+        parts = path.split("/")
+        if path != "off" and not (
+            (len(parts) == 2 and parts[0] == "series" and parts[1] in volumes) or
+            (args.lists and lists.valid_path(parts))
+        ):
+            raise ValueError("invalid GET target")
+        pending["fail_get"] = path
+    if "list_fault" in update:
+        fault = update["list_fault"]
+        if fault != "off":
+            target, mode = fault.split(":")
+            if not args.lists or mode not in ("lost", "missing") or not lists.valid_path(target.split("/"), write=True):
+                raise ValueError("invalid list fault target")
+        pending["list_fault"] = fault
+    if "mark_fault" in update:
+        fault = update["mark_fault"]
+        if fault != "off":
+            target, mode = fault.split(":")
+            kind, key = target.split("/")
+            if mode not in ("503", "lost") or not (
+                (kind == "books" and key in books) or (kind == "series" and key in volumes)
+            ):
+                raise ValueError("invalid mark fault target")
+        pending["mark_fault"] = fault
+    if "page_list" in update:
+        item = update["page_list"]
+        if item == "off":
+            pending["page_list"] = None
+        else:
+            book, mode = item.split(":")
+            if book not in books or mode not in ("duplicate", "short", "swap"):
+                raise ValueError("invalid page list target")
+            pending["page_list"] = (book, mode)
     if "delay_page" in update:
         item = update["delay_page"]
         if item == "off":
-            state["delay_page"] = None
+            pending["delay_page"] = None
         else:
             book, page, milliseconds = item.split(":")
             if book not in books or not 1 <= int(page) <= args.pages or not 0 <= int(milliseconds) <= 120000:
                 raise ValueError("invalid delay target")
-            state["delay_page"] = (book, int(page), int(milliseconds))
-    if "page" in update:
-        book, page = update["page"].split(":")
-        mark(book, int(page))
+            pending["delay_page"] = (book, int(page), int(milliseconds))
     if "file_mode" in update:
         if update["file_mode"] not in ("valid", "error", "empty", "corrupt", "truncated"):
             raise ValueError
-        state["file_mode"] = update["file_mode"]
+        pending["file_mode"] = update["file_mode"]
     for option in ("delay_ms", "offline", "disconnect"):
         if option in update:
-            state[option] = max(0, min(120000, int(update[option])))
+            pending[option] = max(0, min(120000, int(update[option])))
+    if "page" in update:
+        book, page = update["page"].split(":")
+        mark(book, int(page))
+    state.update(pending)
     return dict(**state, progress=progress.copy())
 
 
@@ -150,12 +213,19 @@ def book_data(book):
                 media=dict(mediaType="application/zip", pagesCount=args.pages, status="READY"))
 
 
+def series_tag(series):
+    return f"{args.label}-{'ODD' if int(series) % 2 else 'EVEN'}"
+
+
 def series_data(series):
     counts = [status(b) for b in volumes[series]]
+    metadata = dict(title=title(series), titleSort=title(series), status="ONGOING")
+    if args.tagged:
+        metadata["tags"] = [series_tag(series)]
     return dict(id=series, name=title(series), libraryId="1", booksCount=len(counts),
                 booksReadCount=counts.count("READ"), booksUnreadCount=counts.count("UNREAD"),
                 booksInProgressCount=counts.count("IN_PROGRESS"),
-                metadata=dict(title=title(series), titleSort=title(series), status="ONGOING"))
+                metadata=metadata)
 
 
 def paginate(ids, query, convert):
@@ -168,6 +238,89 @@ def paginate(ids, query, convert):
                 totalElements=len(ids), totalPages=(len(ids) + size - 1) // size)
 
 
+class FixtureLists:
+    """One store per synthetic library. Access under the fixture lock, including If-Match."""
+
+    def __init__(self, label, series):
+        # Deliberately differ from library order so sorting bugs are visible.
+        ids = list(reversed(list(series)[:3]))
+        self.rows = {
+            "collections": {"1": dict(id="1", name=f"{label}-Collection", ordered=True, seriesIds=ids)},
+            "readlists": {"1": dict(id="1", name=f"{label}-Reading", ordered=True,
+                                    bookIds=[series[s][0] for s in ids])},
+        }
+        self.next_id = {kind: 2 for kind in self.rows}
+
+    def valid_path(self, path, write=False):
+        kind = path[0]
+        if kind not in self.rows:
+            return False
+        if len(path) == 1 or (not write and path[1:] == ["index"]):
+            return True
+        return path[1] in self.rows[kind] and (
+            len(path) == 2 or (not write and kind == "readlists" and path[2:] == ["books"])
+        )
+
+    @staticmethod
+    def etag(item):
+        return '"' + hashlib.sha256(json.dumps(item).encode()).hexdigest() + '"'
+
+    def handle(self, method, path, query, body, match):
+        kind = path[0]
+        rows = self.rows[kind]
+        field = LIST_FIELDS[kind]
+        if not self.valid_path(path):
+            raise KeyError(path)
+        if method == "GET" and (len(path) == 1 or path[1:] == ["index"]):
+            return 200, paginate(list(rows.values()), query, lambda item: item), None
+        if method == "GET" and len(path) == 3:
+            return 200, paginate(rows[path[1]][field], query, book_data), None
+        creating = method == "POST"
+        if len(path) > 2 or path[1:] == ["index"] or creating != (len(path) == 1):
+            return 405, {}, None
+        key = str(self.next_id[kind]) if creating else path[1]
+        previous = {} if creating else rows[key]
+        if match is not None:
+            tags = [tag.strip() for tag in match.split(",")]
+            if creating or (tags != ["*"] and self.etag(previous) not in tags):
+                return 412, {}, None
+        if method == "GET":
+            return 200, previous, self.etag(previous)
+        if method == "DELETE":
+            del rows[key]
+            return 204, b"", None
+
+        allowed = {"name", "ordered", field}
+        if kind == "readlists":
+            allowed.add("summary")
+        if not isinstance(body, dict) or set(body) - allowed:
+            raise ValueError
+        name = body.get("name", previous.get("name"))
+        ordered = body.get("ordered", previous.get("ordered", kind == "readlists"))
+        members = body.get(field)
+        library = books if kind == "readlists" else volumes
+        if (not isinstance(name, str) or not name.strip() or not isinstance(ordered, bool) or
+                not isinstance(body.get("summary", ""), str) or
+                not isinstance(members, list) or not members or
+                any(not isinstance(member, str) or member not in library for member in members) or
+                len(set(members)) != len(members)):
+            raise ValueError
+        # Replace rather than mutate: an earlier response may still be serializing.
+        item = dict(previous, id=key, name=name, ordered=ordered)
+        item.update(body)
+        rows[key] = item
+        if creating:
+            self.next_id[kind] += 1
+        code = 201 if creating else 200
+        target, _, mode = state.get("list_fault", "off").partition(":")
+        if target == "/".join(path):
+            state["list_fault"] = "off"
+            if mode == "lost":
+                return "APPLIED_DROP", None, None
+            return code, {k: v for k, v in item.items() if k != field}, None
+        return code, item, self.etag(item)
+
+
 def listing(path, query):
     sort = query.get("sort", "")
     selected = query.get("read_status")
@@ -176,6 +329,7 @@ def listing(path, query):
             return series_data(path[1])
         search = query.get("search", "").casefold()
         ids = [s for s in volumes if search in title(s).casefold() and
+               (not args.tagged or "tag" not in query or series_tag(s) == query["tag"]) and
                (not selected or any(status(b) == selected for b in volumes[s]))]
         if query.get("library_id", "1") != "1":
             ids.clear()
@@ -195,19 +349,42 @@ def listing(path, query):
     return paginate(ids, query, book_data)
 
 
-class Handler(http.server.BaseHTTPRequestHandler):
-    def log_request(self, code="-", size="-"):
-        print(self.command, self.path.partition("?")[0], code, flush=True)
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
 
-    def send(self, payload, mime="application/json", code=200):
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        # BaseHTTPRequestHandler may otherwise log a raw request line on malformed input.
+        pass
+
+    def log_request(self, code="-", size="-"):
+        try:
+            path = urllib.parse.urlsplit(getattr(self, "path", "")).path
+        except ValueError:
+            path = "-"
+        with LOG_LOCK:
+            print(f"{getattr(self, 'command', '-')} {path} {code}", flush=True)
+
+    def send(self, payload, mime="application/json", code=200, etag=None):
         if not isinstance(payload, bytes):
             payload = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.end_headers()
         self.wfile.write(payload)
+
+    def drop(self, reason):
+        self.log_request(reason)
+        self.close_connection = True
+        self.connection.shutdown(socket.SHUT_RDWR)
 
     def handle_api(self):
         try:
@@ -216,7 +393,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass  # A cancelled prefetch closes its HTTP request.
         except (KeyError, IndexError):
             self.send({}, code=404)
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, RecursionError):
             self.send({"error": "invalid fixture request"}, code=400)
 
     do_GET = do_PATCH = do_DELETE = do_POST = handle_api
@@ -224,55 +401,87 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def dispatch(self):
         url = urllib.parse.urlsplit(self.path)
         query = dict(urllib.parse.parse_qsl(url.query))
+        path = url.path.removeprefix("/komga").strip("/").split("/")
+        list_route = path[:2] == ["api", "v1"] and len(path) > 2 and path[2] in LIST_FIELDS
+        # A full replacement may contain up to 999 x 999 synthetic book IDs.
+        large_list = args.lists and list_route and self.command in ("POST", "PATCH")
         size = int(self.headers.get("Content-Length", 0))
-        if not 0 <= size <= 8192:
+        if (not 0 <= size <= (16 * 1024 * 1024 if large_list else 8192) or
+                len(self.headers.get_all("Content-Length", [])) > 1 or "Transfer-Encoding" in self.headers):
             raise ValueError
-        body = json.loads(self.rfile.read(size)) if size else {}
+        raw = self.rfile.read(size)
+        if len(raw) != size:
+            raise ValueError
+        body = json.loads(raw, object_pairs_hook=unique_fields) if size else {}
         if url.path == "/_qa" and self.command == "POST":
             with lock:
-                return self.send(configure(body))
+                result = configure(body)
+            return self.send(result)
         with lock:
             delay = state["delay_ms"]
             offline = state["offline"]
             mode = state["file_mode"]
             disconnect = state["disconnect"]
             delay_page = state.get("delay_page")
+            page_list = state.get("page_list")
+            mark_fault = state["mark_fault"]
+            fail_get = state.get("fail_get", "off")
         if disconnect:
-            self.log_request("DROP")
-            self.close_connection = True
-            self.connection.shutdown(socket.SHUT_RDWR)
-            return
+            return self.drop("DROP")
         if offline:
             return self.send({}, code=503)
         time.sleep(delay / 1000)
-        path = url.path.removeprefix("/komga").strip("/").split("/")
         if path[:2] != ["api", "v1"]:
             return self.send({}, code=404)
         path = path[2:]
+        if list_route:
+            if not args.lists:
+                if self.command == "GET" and path[1:] in ([], ["index"]):
+                    return self.send(paginate([], query, str))
+                return self.send({}, code=404)
+            if any(value != "1" for key, value in urllib.parse.parse_qsl(url.query, keep_blank_values=True)
+                   if key in ("library_id", "libraryId")):
+                raise ValueError
+            if self.command == "GET" and "/".join(path) == fail_get:
+                return self.send({}, code=503)
+            if len(self.headers.get_all("If-Match", [])) > 1 or (self.command == "DELETE" and size):
+                raise ValueError
+            with lock:
+                code, result, etag = lists.handle(self.command, path, query, body, self.headers.get("If-Match"))
+            if code == "APPLIED_DROP":
+                return self.drop(code)
+            return self.send(result, code=code, etag=etag)
         if self.command != "GET":
             kind, key, action = path
             if action != "read-progress":
                 return self.send({}, code=404)
+            if not ((kind == "books" and self.command in ("PATCH", "DELETE")) or
+                    (kind == "series" and self.command in ("POST", "DELETE"))):
+                return self.send({}, code=405)
+            if mark_fault == f"{kind}/{key}:503":
+                return self.send({}, code=503)
             with lock:
                 if kind == "books" and self.command == "PATCH":
                     mark(key, int(body["page"]), body.get("completed", False))
                 elif kind == "books" and self.command == "DELETE":
                     mark(key, 0)
-                elif kind == "series" and self.command in ("POST", "DELETE"):
+                else:
                     for book in volumes[key]:
                         mark(book, args.pages if self.command == "POST" else 0)
-                else:
-                    return self.send({}, code=405)
+            if mark_fault == f"{kind}/{key}:lost":
+                return self.drop("APPLIED_DROP")
             return self.send(b"", code=204)
 
         if path == ["login"]:
             return self.send({"id": "qa"})
+        if fail_get != "off" and "/".join(path) == fail_get:
+            return self.send({}, code=503)
         if path == ["libraries"]:
             return self.send([dict(id="1", name=f"{args.label}-Library")])
+        if args.tagged and path == ["tags", "series"] and query.get("library_id", "1") == "1":
+            return self.send(sorted({series_tag(s) for s in volumes}))
         if path[0] in ("tags", "genres", "authors"):
             return self.send([])
-        if path[0] in ("collections", "readlists"):
-            return self.send(paginate([], query, str))
         if path[0] == "series" and path[-1] == "thumbnail":
             return self.send(png(volumes[path[1]][0], 0, True), "image/png")
         if path[0] == "series" or path in (["books"], ["books", "ondeck"]):
@@ -307,8 +516,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif tail == ["thumbnail"]:
             return self.send(png(book, 0, True), "image/png")
         elif tail == ["pages"]:
+            numbers = list(range(1, args.pages + 1))
+            if page_list and page_list[0] == book:
+                if page_list[1] == "duplicate":
+                    numbers[-1] = numbers[-2]
+                elif page_list[1] == "short":
+                    numbers.pop()
+                elif page_list[1] == "swap":
+                    numbers[-2], numbers[-1] = numbers[-1], numbers[-2]
             return self.send([dict(number=p, fileName=f"{p:03}.png", mediaType="image/png",
-                                   width=768, height=1024) for p in range(1, args.pages + 1)])
+                                   width=768, height=1024) for p in numbers])
         elif tail[0] == "pages" and 1 <= int(tail[1]) <= args.pages:
             if delay_page and delay_page[:2] == (book, int(tail[1])) and tail[-1] != "thumbnail":
                 time.sleep(delay_page[2] / 1000)
@@ -321,19 +538,29 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=25600)
     parser.add_argument("--label", default="A")
     parser.add_argument("--long-titles", action="store_true", help="Chinese series with identical prefixes and numbered volumes")
+    parser.add_argument("--tagged", action="store_true", help="add label-specific odd and even series tags")
+    parser.add_argument("--lists", action="store_true", help="enable writable collections and reading lists in memory")
     parser.add_argument("--series", type=int, default=2)
     parser.add_argument("--books", type=int, default=3, help="volumes per series")
     parser.add_argument("--pages", type=int, default=24)
     parser.add_argument("--control", action="store_true", help="change running fixture and report current state")
     parser.add_argument("--page", metavar="SERIES-VOLUME:PAGE")
+    parser.add_argument("--page-list", metavar="SERIES-VOLUME:MODE|off",
+                        help="return a duplicate, short or swapped page list for one book")
     parser.add_argument("--delay-ms", type=int)
     parser.add_argument("--delay-page", metavar="SERIES-VOLUME:PAGE:MS|off",
                         help="delay only the selected full page to test partial spreads")
     parser.add_argument("--offline", type=int, choices=(0, 1))
     parser.add_argument("--disconnect", type=int, choices=(0, 1))
     parser.add_argument("--file-mode", choices=("valid", "error", "empty", "corrupt", "truncated"))
+    parser.add_argument("--mark-fault", metavar="TARGET:503|TARGET:lost|off",
+                        help="target a single write, e.g. books/4-3:503 or series/4:lost")
+    parser.add_argument("--list-fault", metavar="TARGET:lost|TARGET:missing|off",
+                        help="affect one applied POST or PATCH, e.g. readlists:lost or collections/1:missing")
+    parser.add_argument("--fail-get", metavar="PATH|off", help="reply 503 to one list or series GET path")
     args = parser.parse_args()
-    settings = ("page", "delay_ms", "delay_page", "offline", "disconnect", "file_mode")
+    settings = ("page", "page_list", "delay_ms", "delay_page", "offline", "disconnect", "file_mode",
+                "mark_fault", "list_fault", "fail_get")
     update = {k: v for k, v in vars(args).items() if k in settings and v is not None}
     if args.control:
         client = http.client.HTTPConnection("127.0.0.1", args.port, timeout=5)
@@ -347,13 +574,17 @@ if __name__ == "__main__":
     books = dict.fromkeys(b for group in volumes.values() for b in group)
     lock = threading.Lock()
     progress = {}
-    state = dict(delay_ms=0, offline=0, disconnect=0, file_mode="valid")
+    lists = FixtureLists(args.label, volumes) if args.lists else None
+    state = dict(delay_ms=0, offline=0, disconnect=0, file_mode="valid", mark_fault="off", list_fault="off")
     if args.books >= 2:
         mark("1-2", args.pages)
     if args.series >= 2:
         mark("2-1", 1)
     mark("1-1", min(3, args.pages - 1))
-    configure(update)
+    try:
+        configure(update)
+    except ValueError as error:
+        parser.error(str(error) or "invalid fixture settings")
     with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"Serving synthetic library at http://127.0.0.1:{args.port}", flush=True)
         try:

@@ -19,10 +19,12 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 | 任务 | 从这里开始 |
 | --- | --- |
 | 首启、来源、最近、主页与库 | [Komga UI](app/src/main/java/app/mihonsy/komga/ui/) 中的 `KomgaLauncherActivity`、`OnboardingActivity`、`AddSourceFlow`、`KomgaMainActivity`、`RecentDashboard` 和 `LibraryShelfSnapshots`。最近页的分区及文字基线在 `KomgaMainActivity` 的 `SourceDashboardPane` 和 `DashboardRecentRow`，改动时复验[中英文页码与窄屏换行](docs/ui-qa/v0.5.1/README.md)。书架有内容时的服务器临时故障见 [标题行重试](docs/ui-qa/quiet-shelf-retry/README.md)，无内容或需要重新授权时保留完整提示。系列和分区分别看 `KomgaSeriesActivity`、`KomgaSectionListActivity`。 |
-| 请求、开卷及进度 | [komga-data](komga-data/src/main/java/app/mihonsy/komga/data/) → [KomgaReaderLauncher](app/src/main/java/app/mihonsy/komga/ui/KomgaReaderLauncher.kt) → [阅读器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/) 的 `ReaderActivity`、`ReaderViewModel`、`RenderedPageProgress` 和 `KomgaResumePrompt`。本机日志及补传见 [BookProgress](app/src/main/java/app/mihonsy/komga/data/sync/BookProgress.kt)。 |
+| 请求、开卷及进度 | [komga-data](komga-data/src/main/java/app/mihonsy/komga/data/) → [KomgaReaderLauncher](app/src/main/java/app/mihonsy/komga/ui/KomgaReaderLauncher.kt) → [阅读器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/) 的 `ReaderActivity`、`ReaderViewModel`、`RenderedPageProgress`、`KomgaResumePrompt` 和 `KomgaResumeDialog`。本机日志及补传见 [BookProgress](app/src/main/java/app/mihonsy/komga/data/sync/BookProgress.kt)。 |
 | 断网、翻页与面板 | [加载器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/) 中的 `ChapterLoader`、`KomgaPageLoader` 和 `KomgaRecovery`，以及 [分页显示与预加载](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/)、[灰阶](app/src/main/java/eu/kanade/tachiyomi/util/eink/EinkGray.kt)、[掌阅刷新](app/src/main/java/eu/kanade/tachiyomi/util/system/IReaderPageRipple.kt)。 |
 | 阅读设置 | [ReaderSettingsDialog](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderSettingsDialog.kt) 的「阅读」管理本册、系列、全局与继承值。下方全局选项根据当前范围生效的阅读模式自动展开。手动选择与收起按范围保留，换模式时恢复自动展开。「显示」调整界面，「图像」切换滤镜和增强，「高级」提供其他选项。墨水屏模式另有「墨水屏」，与「设置 → 阅读 → E-Ink」共用 `ReaderEinkSettings`。[页眉与页脚](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderHudEditor.kt)可从阅读器顶栏或「显示」进入。核对电量与 Wi-Fi 组合项互换时保留字号、颜色和位置，墨水屏默认无常驻网络监听。 |
 | 存储、备份与下载 | [应用数据](app/src/main/java/app/mihonsy/komga/data/) 中的 `KomgaDbBridge`、`download/`、`backup/`、`webdav/`，以及 [SQLDelight](data/src/main/sqldelight/)、[本地来源](source-local/)。[系统设置入口](settings-entry/README.md) 为独立 APK。 |
+| 列表、批量操作与离线文件 | [Komga UI](app/src/main/java/app/mihonsy/komga/ui/) 中的 `KomgaLists`、`ListDetails`、`BatchProgress`、`ShelfAccount` 和 `KomgaDownloads`。收藏和阅读列表各自加载和重试。用 `ListPickerDialog` 固定多选顺序，写入前核对账号、名称和完整成员。更新回执丢失时先在 Komga 确认。下载副本校验及替换见 `KomgaBookDownloader`、`KomgaDownloadStore` 和[归档读取](core/common/src/main/kotlin/mihon/core/common/archive/ArchiveReader.kt)。 |
+| 目录与首开 | [目录加载](app/src/main/java/app/mihonsy/komga/data/SeriesBookDirectory.kt)、[章节排序](app/src/main/java/app/mihonsy/komga/data/KomgaChapterOrder.kt)、[起始页](app/src/main/java/eu/kanade/tachiyomi/ui/reader/KomgaDirectoryResume.kt) 和 `ReaderViewModel`。系列页与阅读器目录均需验证首次开卷、已读冲突及离线回退。首张图显示前禁用本卷书签。 |
 
 图标源文件为 [minkon-mark.svg](app/artwork/minkon-mark.svg)。修改后使用 librsvg 和 `python3 tools/render_launcher.py` 同步桌面、启动画面和 README 图标，核对正式版白底及调试版黑底 DEV 标记。
 
@@ -34,11 +36,17 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 使用 JDK 17、Gradle Wrapper 和 Android SDK。按 [CI](.github/workflows/build.yml) 安装 platform-tools、Android 36、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1，设置 `JAVA_HOME`、`ANDROID_HOME` 和 adb 路径。本机如已准备工具链，可选用 `source dist/prepare050/tools/env.sh`。
 
 ```sh
-./gradlew :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a
+./gradlew :core:common:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a
 ```
 
 - 单测在 [app/src/test](app/src/test/)，用 `--tests '*KomgaRecoveryTest'` 等过滤相关测试。查看 `app/build/reports/tests/testDebugUnitTest/`。从各模块 `build/outputs/apk/debug/output-metadata.json` 确认安装包、版本及 ABI。
 - 用 [合成书库](tools/qa_komga.py) 和独立测试账号验证。运行 `python3 tools/qa_komga.py --help` 查看双来源、分页、断网和损坏下载的复现步骤。升级、恢复和写回用独立目录与数据。按[本轮交接](docs/air3pro-optimization-plan.md)逐项标明通过、失败或未测。
+- 改动合成服务时运行 `python3 -B tools/test_qa_komga.py`。`--tagged --lists` 提供来源标签、收藏夹和阅读列表。`--control --fail-get series/2` 模拟单个详情失败。`--mark-fault books/4-3:503` 拒绝写入，`books/4-3:lost` 在写入后断开。分别核对勾选项、请求次数和另一设备的后续进度。完成后将两类故障设回 `off`。
+- 书单用 `--books 201 --lists` 验证跨页顺序。`--control --list-fault readlists:lost` 与 `--control --list-fault collections/1:missing` 各影响一次成功写入。确认前从另一客户端修改名称或成员，检查旧确认不能写入。丢失回执后刷新只读，带强 ETag 时核对 If-Match。系列标记先取当前目录，已有待传或冲突时跳过该系列。
+- 同一合成卷先用 `--pages 4 --page 7-2:3` 缓存，再保留账号和书号切为 64 页。确认第 3 页重新收到图像，可翻过第 4 页。核对本机和服务器都未提前完成，再离线重开。页表与缓存图片关联见 `ChapterCache` 和 `KomgaPageLoader`。
+- 再用无缓存的合成卷分别试 `--page-list 1-1:duplicate`、`1-1:short` 和 `1-1:swap`。页码重复或缺失时应能返回或手动重试，完整的乱序页表应按页号显示。对照图中数字、页脚、书架与两端进度。恢复用 `--page-list off`。开卷失败的按钮在 `ReaderNetworkPanel`，进度差异弹窗中超出本地范围的服务器位置仅供核对。
+- 在「主页 → 继续阅读 → 全部」标记最后一本并延迟刷新。旧行可读，不能再触发写入。核对列表清空前后只有预期的一次操作。
+- 离线替换检查空包、缺页、损坏图片、截断文件、错误网页和中途取消。记录替换前后 SHA-256、可用数量及残留文件。旧索引缺少总数时只展示已下载数。短屏用 640 × 320 dp、英文 1.3 倍字复查定位、多选、结果提示、书签和带数字键盘的跳页。
 - UI 改前、改后、关键操作和异常截图按 `docs/ui-qa/<迭代>/{emulator,device}/` 分类，文件名含设备、提交或 APK 哈希前缀、界面和状态。索引记录系统、固件、ABI、模式、样本、完整 SHA-256、步骤、预期和观察。移除地址、凭据与个人书目。
 - 性能对照固定设备、固件、供电、显示模式、素材和缓存状态。区分冷启动、开卷、预取命中和需加载翻页，报告样本量、中位数、P95、失败数、请求量及内存。用 `KomgaStartup`、`MinkonFrame` 和 `dumpsys gfxinfo` 核对应用帧，实体刷新方向和残影单独目视。[历史采样命令](docs/releases/agents-v0.4.0.md#性能定位和优化)
 

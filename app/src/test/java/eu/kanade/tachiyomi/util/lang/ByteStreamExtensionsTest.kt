@@ -17,6 +17,18 @@ import java.io.ByteArrayInputStream
 class ByteStreamExtensionsTest {
 
     @Test
+    fun `unexpectedly large hints use a bounded read buffer and return only real bytes`() {
+        val data = byteArrayOf(3, 0, 4)
+        val stream = object : ByteArrayInputStream(data) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                assertTrue(buffer.size <= 64 * 1024)
+                return super.read(buffer, offset, length)
+            }
+        }
+        assertArrayEquals(data, stream.readAllBytesCompact(65L * 1024 * 1024))
+    }
+
+    @Test
     fun `exact hint returns identical bytes`() {
         val data = byteArrayOf(1, 2, 3, 4, 5)
         assertArrayEquals(data, ByteArrayInputStream(data).readAllBytesCompact(data.size.toLong()))

@@ -40,7 +40,7 @@ fun ReaderTopBar(
     onEditHud: (() -> Unit)?,
     pageCounter: String,
     bookmarked: Boolean,
-    onToggleBookmarked: () -> Unit,
+    onToggleBookmarked: (() -> Unit)?,
     // SY --> Komiho: 长按书签按钮弹出本书签列表（跳转 / 删除）。
     onOpenBookmarks: () -> Unit,
     // SY <--
@@ -93,7 +93,8 @@ fun ReaderTopBar(
                 modifier = Modifier
                     .size(48.dp)
                     .combinedClickable(
-                        onClick = onToggleBookmarked,
+                        enabled = onToggleBookmarked != null,
+                        onClick = { onToggleBookmarked?.invoke() },
                         onLongClick = onOpenBookmarks,
                         onLongClickLabel = androidStringResource(R.string.reader_bookmarks_title),
                         role = Role.Button,
@@ -103,10 +104,18 @@ fun ReaderTopBar(
                 Icon(
                     imageVector = if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd,
                     contentDescription = androidStringResource(
-                        if (bookmarked) R.string.reader_unbookmark_this_page else R.string.reader_bookmark_this_page,
+                        when {
+                            onToggleBookmarked == null -> R.string.reader_bookmarks_wait
+                            bookmarked -> R.string.reader_unbookmark_this_page
+                            else -> R.string.reader_bookmark_this_page
+                        },
                     ),
                     // 已加书签时用主题色高亮，避免和未加状态时视觉上分不开
-                    tint = if (bookmarked) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    tint = when {
+                        onToggleBookmarked == null -> LocalContentColor.current.copy(alpha = .38f)
+                        bookmarked -> MaterialTheme.colorScheme.primary
+                        else -> LocalContentColor.current
+                    },
                 )
             }
             // SY <--

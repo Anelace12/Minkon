@@ -33,7 +33,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.reader.ReaderPageDisplay
 import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
@@ -56,7 +55,7 @@ internal fun ReaderAppBars(
     navigateUp: () -> Unit,
     onClickTopAppBar: () -> Unit,
     bookmarked: Boolean,
-    onToggleBookmarked: () -> Unit,
+    onToggleBookmarked: (() -> Unit)?,
     // SY --> Komiho: 长按书签按钮打开书签列表
     onOpenBookmarks: () -> Unit,
     // SY <--
@@ -73,7 +72,6 @@ internal fun ReaderAppBars(
     enabledPrevious: Boolean,
     pageDisplay: ReaderPageDisplay,
     onPageIndexChange: (Int) -> Unit,
-    onPageIndexChangeFinished: () -> Unit,
 
     readingMode: ReadingMode,
     onClickReadingMode: () -> Unit,
@@ -196,7 +194,6 @@ internal fun ReaderAppBars(
                                     // SY <--
                                     totalPages = pageDisplay.total,
                                     onPageIndexChange = onPageIndexChange,
-                                    onPageIndexChangeFinished = onPageIndexChangeFinished,
                                 )
                             }
                         }
@@ -216,6 +213,8 @@ internal fun ReaderAppBars(
             Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
                 if (chapterNavigatorType.isHorizontal()) {
                     ChapterNavigator(
+                        // Measure settings and the navigation bar before allocating preview space.
+                        modifier = Modifier.weight(1f, fill = false),
                         type = chapterNavigatorType,
                         onNextChapter = onNextChapter,
                         enabledNext = enabledNext,
@@ -229,7 +228,6 @@ internal fun ReaderAppBars(
                         // SY <--
                         totalPages = pageDisplay.total,
                         onPageIndexChange = onPageIndexChange,
-                        onPageIndexChangeFinished = onPageIndexChangeFinished,
                     )
                 }
                 ReaderBottomBar(

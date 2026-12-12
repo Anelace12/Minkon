@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,10 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.ViewList
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.RemoveDone
@@ -49,15 +44,9 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import app.mihonsy.komga.data.download.DownloadUiState
 import app.mihonsy.komga.data.sync.Position
-import app.mihonsy.komga.data.sync.ProgressJournal
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.compose.material.icons.outlined.FlipToBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import eu.kanade.tachiyomi.util.system.EinkMotion
-import tachiyomi.presentation.core.components.CombinedCircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,11 +55,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +66,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource as composeStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -87,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.model.BookDto
-import app.mihonsy.komga.data.model.ReadingListDto
 import app.mihonsy.komga.data.model.SeriesDto
 import eu.kanade.tachiyomi.R
 import eu.kanade.presentation.components.TabbedDialog
@@ -96,8 +81,8 @@ import tachiyomi.presentation.core.components.SliderItem
 import tachiyomi.presentation.core.components.SortItem
 import androidx.annotation.StringRes
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.verticalScroll
-import kotlinx.coroutines.launch
 
 // 划动选择命中检测已移除（长按圈选废弃）。
 
@@ -268,14 +253,10 @@ fun ShelfOptionsMenu(
 }
 // SY <--
 
-/** Grid/list toggle button for TopAppBar actions. */
 @Composable
-fun ShelfModeToggle(mode: LibraryDisplayMode, onToggle: () -> Unit) {
-    IconButton(onClick = onToggle) {
-        Icon(
-            imageVector = if (mode == LibraryDisplayMode.List) Icons.Filled.GridView else Icons.Filled.ViewList,
-            contentDescription = if (mode == LibraryDisplayMode.List) composeStringResource(R.string.cd_toggle_grid) else composeStringResource(R.string.cd_toggle_list),
-        )
+internal fun ShelfDisplayOptions(onOpen: () -> Unit) {
+    IconButton(onClick = onOpen) {
+        Icon(Icons.Filled.Tune, contentDescription = composeStringResource(R.string.cd_display_options))
     }
 }
 
@@ -304,7 +285,8 @@ fun SeriesShelf(
                     client = client,
                     series = s,
                     onClick = { onSeriesClick(s.id) },
-                    onLongClick = onSeriesLongClick?.let { cb -> { cb(s.id) } } ?: {},
+                    onLongClick = onSeriesLongClick?.let { cb -> { cb(s.id) } },
+                    onLongClickLabel = if (onSeriesLongClick != null) composeStringResource(R.string.remove_from_collection) else null,
                 )
             }
         }
@@ -330,8 +312,10 @@ fun SeriesShelf(
                 LibrarySeriesCard(
                     client = client,
                     series = s,
+                    separateEdition = true,
                     onClick = { onSeriesClick(s.id) },
-                    onLongClick = onSeriesLongClick?.let { cb -> { cb(s.id) } } ?: {},
+                    onLongClick = onSeriesLongClick?.let { cb -> { cb(s.id) } },
+                    onLongClickLabel = if (onSeriesLongClick != null) composeStringResource(R.string.remove_from_collection) else null,
                 )
             }
         }
@@ -350,7 +334,7 @@ fun SeriesShelf(
  * the user either pick an existing readlist or type a new name to create one.
  */
 @Composable
-fun BookShelf(
+internal fun BookShelf(
     client: KomgaApiClient,
     books: List<BookDto>,
     seriesContext: String? = null,
@@ -368,85 +352,46 @@ fun BookShelf(
     // 可选头部（如系列详情的简介区）：手机端作为列表首个 item 随书籍一起滚动。
     header: @Composable (() -> Unit)? = null,
     markerFor: (String) -> String? = { null },
-    // 选择模式变化上报宿主：宿主据此隐藏右下角 FAB。否则 FAB 会压住底部选择栏
-    // 最右侧的「下载所选」（issue #1：「下载按键会被继续阅读按键遮挡」）。
-    onSelectionModeChange: (Boolean) -> Unit = {},
+    selection: BatchSelection = rememberBatchSelection(client),
+    canEditSelection: () -> Boolean = { true },
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var showReadlistPicker by remember { mutableStateOf(false) }
-
-    // 独立的选择模式状态：长按 item 进入选择时置 true，点取消(X)才置 false。
-    // 不再用 selectedIds.isNotEmpty() 推导，否则全选后反选=空集会误退选择栏。
-    var selectionMode by remember { mutableStateOf(false) }
-    val inSelection = selectionMode
+    val selectedIds = selection.ids
+    val inSelection = selection.active
+    val shortSelection = inSelection && LocalWindowInfo.current.containerDpSize.height < 480.dp
+    val marking = selection.marking
+    var picker by remember(client, selection) { mutableStateOf<ListPickerState?>(null) }
     val selectedBooks = remember(selectedIds, books) { books.filter { it.id in selectedIds } }
-    var marking by remember { mutableStateOf(false) }
+    val canSubmit = canEditSelection() && !marking && selectedBooks.isNotEmpty()
 
-    val setSelect: (String, Boolean) -> Unit = { id, value ->
-        selectedIds = if (value) selectedIds + id else selectedIds - id
-    }
-    val toggleSelect: (String) -> Unit = { id ->
-        setSelect(id, id !in selectedIds)
-    }
-    val exitSelection: () -> Unit = { selectionMode = false; selectedIds = emptySet() }
-
-    // 选择状态下拦截系统返回手势：退出选择而不是退出程序
-    BackHandler(inSelection) { exitSelection() }
-
-    // 上报选择模式给宿主（issue #1：宿主需据此隐藏右下角 FAB，它会遮住底部选择栏的「下载所选」）
-    LaunchedEffect(inSelection) { onSelectionModeChange(inSelection) }
+    BackHandler(inSelection) { selection.close() }
 
     fun performBatchUpdate(completed: Boolean) {
-        if (marking) return
-        val snapshot = selectedBooks
-        if (snapshot.isEmpty()) {
-            // 列表换过之后旧的选中 id 可能已无对应行：空集合不发请求，也不弹「成功」。
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.selection_stale_hint),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-            exitSelection()
-            return
+        if (!canEditSelection()) return
+        val targets = selectedBooks.associate { book ->
+            book.id to if (completed) Position(book.media.pagesCount.coerceAtLeast(1), true) else Position()
         }
-        marking = true
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val journal = ProgressJournal(context.applicationContext)
-                    snapshot.forEach { b ->
-                        val target = if (completed) Position(b.media.pagesCount.coerceAtLeast(1), true) else Position()
-                        val applied = journal.mark(mapOf(client.bookUrl(b.id) to target)) {
-                            if (completed) client.updateReadProgress(b.id, target.page, true)
-                            else client.deleteReadProgress(b.id)
-                        }
-                        check(applied) { context.getString(R.string.shelf_progress_busy) }
-                    }
-                }
-                android.widget.Toast.makeText(context, context.getString(R.string.batch_marked, snapshot.size), android.widget.Toast.LENGTH_SHORT).show()
-                exitSelection()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.widget.Toast.makeText(context, context.getString(R.string.operation_failed, error.message), android.widget.Toast.LENGTH_LONG).show()
-            } finally {
-                marking = false
-                // Earlier volumes may have been accepted even if a later request failed.
-                onDataChanged()
+        selection.mark(targets.keys, onDataChanged, titleFor = { id ->
+            val book = selectedBooks.first { it.id == id }
+            val title = book.titledWithNumber(seriesContext ?: book.seriesTitle)
+            val series = book.seriesTitle?.takeIf { seriesContext == null && it.isNotBlank() }
+            listOfNotNull(title, series).joinToString(" · ")
+        }) { id, stop ->
+            val target = targets.getValue(id)
+            markOutcome(mapOf(client.bookUrl(id) to target), stop = stop) {
+                if (completed) client.updateReadProgress(id, target.page, true)
+                else client.deleteReadProgress(id)
             }
         }
     }
 
-    if (showReadlistPicker) {
-        ReadlistPickerDialog(
-            client = client,
-            bookIds = selectedBooks.map { it.id },
-            onDismiss = { showReadlistPicker = false },
+    picker?.let { request ->
+        ListPickerDialog(
+            state = request,
+            onDismiss = { picker = null },
             onAdded = {
-                showReadlistPicker = false
-                exitSelection()
+                picker = null
+                selection.close()
                 onDataChanged()
             },
         )
@@ -455,49 +400,35 @@ fun BookShelf(
     Column(Modifier.fillMaxSize()) {
         // ── Mihon-style selection top bar: 取消 / 已选 N 项 / 全选 ──
         if (inSelection) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = exitSelection) {
-                        Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.cancel))
-                    }
-                    Text(
-                        // 数字要等于批量操作真正会碰到的条目数（books ∩ selectedIds）。
-                        composeStringResource(R.string.selected_count, selectedBooks.size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { selectedIds = books.map { it.id }.toSet() }) {
-                        Icon(Icons.Filled.SelectAll, contentDescription = composeStringResource(R.string.select_all))
-                    }
-                    IconButton(onClick = { selectedIds = books.map { it.id }.toSet() - selectedIds }) {
-                        Icon(Icons.Outlined.FlipToBack, contentDescription = composeStringResource(R.string.select_inverse))
-                    }
-                }
-            }
+            BatchSelectionBar(selection, selectedBooks.size) { books.map { it.id }.toSet() }
         }
 
         val itemOnClick: (BookDto) -> Unit = { b ->
-            if (inSelection) toggleSelect(b.id) else onBookClick(b.id)
+            if (!inSelection) onBookClick(b.id)
+            else if (canEditSelection()) selection.toggle(b.id)
+        }
+        fun hold(book: BookDto) {
+            if (!canEditSelection()) return
+            if (!inSelection && onBookLongClick != null) onBookLongClick(book.id)
+            else selection.toggle(book.id)
         }
 
-        if (mode == LibraryDisplayMode.List) {
+        // A short landscape cannot fit the selection bars, series header and a row
+        // of covers. Start the temporary list at the tapped volume; the grid keeps
+        // its original position when the user dismisses selection.
+        if (mode == LibraryDisplayMode.List || shortSelection) {
+            val visibleList = if (shortSelection) {
+                val start = remember { books.indexOfFirst { it.id in selectedIds }.coerceAtLeast(0) }
+                rememberLazyListState(initialFirstVisibleItemIndex = start)
+            } else listState
             LazyColumn(
-                state = listState,
+                state = visibleList,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (inSelection) Modifier.weight(1f) else Modifier)
             ) {
-                if (header != null) item { header() }
+                if (header != null && !shortSelection) item { header() }
                 items(books, key = { it.id }) { b ->
                     BookShelfListRow(
                         client = client,
@@ -507,10 +438,10 @@ fun BookShelf(
                         marker = markerFor(b.id),
                         selecting = inSelection,
                         onClick = { itemOnClick(b) },
-                        onLongClick = {
-                            if (!inSelection && onBookLongClick != null) onBookLongClick.invoke(b.id)
-                            else { selectionMode = true; toggleSelect(b.id) }
-                        },
+                        onLongClickLabel = if (!inSelection && onBookLongClick != null) {
+                            composeStringResource(R.string.confirm_remove_book_title)
+                        } else null,
+                        onLongClick = { hold(b) },
                         showDownload = showDownload && onDownloadClick != null,
                         downloadState = downloadState,
                         onDownloadClick = { onDownloadClick?.invoke(b.id) },
@@ -553,10 +484,10 @@ fun BookShelf(
                         marker = markerFor(b.id),
                         selecting = inSelection,
                         onClick = { itemOnClick(b) },
-                        onLongClick = {
-                            if (!inSelection && onBookLongClick != null) onBookLongClick.invoke(b.id)
-                            else { selectionMode = true; toggleSelect(b.id) }
-                        },
+                        onLongClickLabel = if (!inSelection && onBookLongClick != null) {
+                            composeStringResource(R.string.confirm_remove_book_title)
+                        } else null,
+                        onLongClick = { hold(b) },
                         showDownload = showDownload && onDownloadClick != null,
                         downloadState = downloadState(b.id),
                         onDownloadClick = { onDownloadClick?.invoke(b.id) },
@@ -580,19 +511,23 @@ fun BookShelf(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     SelectionActionItem(
-                        enabled = !marking && selectedBooks.isNotEmpty(),
+                        enabled = canSubmit,
                         icon = Icons.Outlined.BookmarkAdd,
                         label = composeStringResource(R.string.add_to_readlist),
-                        onClick = { showReadlistPicker = true },
+                        onClick = {
+                            if (picker == null && canEditSelection() && !selection.marking && selection.ids == selectedIds) {
+                                picker = ListPickerState(client, ListPickerAction.BooksToReadlist, selectedBooks.map { it.id })
+                            }
+                        },
                     )
                     SelectionActionItem(
-                        enabled = !marking && selectedBooks.isNotEmpty(),
+                        enabled = canSubmit,
                         icon = Icons.Outlined.DoneAll,
                         label = composeStringResource(R.string.mark_read),
                         onClick = { performBatchUpdate(true) },
                     )
                     SelectionActionItem(
-                        enabled = !marking && selectedBooks.isNotEmpty(),
+                        enabled = canSubmit,
                         icon = Icons.Outlined.RemoveDone,
                         label = composeStringResource(R.string.mark_unread),
                         onClick = { performBatchUpdate(false) },
@@ -612,7 +547,7 @@ fun BookShelf(
                                     downloadStartedText,
                                     android.widget.Toast.LENGTH_SHORT,
                                 ).show()
-                                exitSelection()
+                                selection.close()
                             },
                         )
                     }
@@ -650,117 +585,6 @@ fun RowScope.SelectionActionItem(
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-/**
- * Mihon-style "add to readlist" dialog. The top row is a search-or-create
- * field + "创建" button. Typing a non-existing name and tapping 创建 both
- * creates the readlist and adds the selected books. Typing a query filters
- * the list of existing readlists below; tapping one adds the books.
- */
-@Composable
-private fun ReadlistPickerDialog(
-    client: KomgaApiClient,
-    bookIds: List<String>,
-    onDismiss: () -> Unit,
-    onAdded: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var readlists by remember { mutableStateOf<List<ReadingListDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        runCatching { client.getReadlists() }
-            .onSuccess { readlists = it }
-            .onFailure { error = it.message }
-        loading = false
-    }
-
-    val filtered = remember(readlists, query) {
-        if (query.isBlank()) readlists
-        else readlists.filter { it.name.contains(query, ignoreCase = true) }
-    }
-
-    fun addToReadlist(readlistId: String) {
-        scope.launch {
-            runCatching { client.addBooksToReadlist(readlistId, bookIds) }
-                .onSuccess {
-                    android.widget.Toast.makeText(context, context.getString(R.string.added_to_readlist), android.widget.Toast.LENGTH_SHORT).show()
-                    onAdded()
-                }
-                .onFailure {
-                    android.widget.Toast.makeText(context, context.getString(R.string.add_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
-                }
-        }
-    }
-
-    fun createAndAdd() {
-        val name = query.trim()
-        if (name.isBlank()) return
-        scope.launch {
-            runCatching {
-                // Komga 禁止创建空阅读列表（bookIds 必须 ≥1），书级对话框已持有
-                // 所选书的 id，直接一次性建表（建表即含这些书，无需再 addBooks）。
-                if (bookIds.isEmpty()) throw KomgaException(context.getString(R.string.no_books_to_add))
-                client.createReadlist(name, bookIds)
-            }.onSuccess {
-                android.widget.Toast.makeText(context, context.getString(R.string.created_and_added), android.widget.Toast.LENGTH_SHORT).show()
-                onAdded()
-            }.onFailure {
-                android.widget.Toast.makeText(context, context.getString(R.string.create_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(composeStringResource(R.string.add_to_readlist_title)) },
-        text = {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text(composeStringResource(R.string.search_or_create_readlist)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(
-                        onClick = ::createAndAdd,
-                        enabled = query.isNotBlank(),
-                    ) { Text(composeStringResource(R.string.create)) }
-                }
-                Spacer(Modifier.height(8.dp))
-                when {
-                    loading -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-                        CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-                    }
-                    error != null -> Text(error ?: context.getString(R.string.load_failed_short), color = MaterialTheme.colorScheme.error)
-                    filtered.isEmpty() -> Text(
-                        if (query.isBlank()) composeStringResource(R.string.no_readlists) else composeStringResource(R.string.no_match_create_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    else -> Column {
-                        filtered.forEach { rl ->
-                            TextButton(
-                                onClick = { addToReadlist(rl.id) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(rl.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(composeStringResource(R.string.cancel)) } },
-    )
 }
 
 /** Komiho: 书籍展示序号 —— 优先 Komga 卷号 `metadata.number`，取不到回退整型 [BookDto.number]
@@ -825,6 +649,7 @@ fun BookShelfListRow(
     selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
+    onLongClickLabel: String? = null,
     showDownload: Boolean = false,
     downloadState: (String) -> DownloadUiState? = { DownloadUiState.NONE },
     onDownloadClick: () -> Unit = {},
@@ -842,7 +667,7 @@ fun BookShelfListRow(
         modifier = Modifier
             .fillMaxWidth()
             .semantics { this.selected = selected }
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -855,7 +680,7 @@ fun BookShelfListRow(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                if (marker != null) SeriesVolumeMarker(marker)
+                if (marker != null && !selecting) SeriesVolumeMarker(marker)
                 Text(
                     text = book.titledWithNumber(seriesContext ?: book.seriesTitle),
                     style = MaterialTheme.typography.bodyMedium,
@@ -864,12 +689,10 @@ fun BookShelfListRow(
                 )
                 val seriesTitle = book.seriesTitle
                 if (seriesTitle != null && seriesContext == null) {
-                    Text(
-                        text = seriesTitle,
+                    ShelfSeriesTitle(
+                        name = seriesTitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -878,7 +701,7 @@ fun BookShelfListRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            if (showDownload) {
+            if (showDownload || selecting) {
                 Spacer(Modifier.width(8.dp))
                 if (selecting) BookSelectionIndicator(selected) else DownloadBadge(
                     state = downloadState(book.id),
@@ -916,7 +739,7 @@ fun DownloadBadge(
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
-        DownloadUiState.ERROR -> IconButton(onClick = onDownloadClick, modifier = modifier) {
+        DownloadUiState.UNAVAILABLE, DownloadUiState.ERROR -> IconButton(onClick = onDownloadClick, modifier = modifier) {
             Icon(Icons.Filled.Warning, contentDescription = composeStringResource(R.string.ui_download_retry), tint = MaterialTheme.colorScheme.error)
         }
     }

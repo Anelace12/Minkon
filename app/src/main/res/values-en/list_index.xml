@@ -1,0 +1,15 @@
+<resources>
+    <string name="list_count_unknown">Count unavailable</string>
+    <string name="list_reload">Reload</string>
+    <string name="list_filtered">Limited view</string>
+    <string name="list_delete_unconfirmed">Deletion unconfirmed. Reload to check.</string>
+    <string name="list_change_rejected">The server declined the request. Check the list in Komga.</string>
+    <string name="list_update_blocked">List changed or incomplete. No edits applied.</string>
+    <string name="list_delete_collection">Delete the collection “%1$s” (%2$s)? This cannot be undone.</string>
+    <string name="list_delete_readlist">Delete the reading list “%1$s” (%2$s)? This cannot be undone.</string>
+    <string name="list_change_unknown">Change unconfirmed. Check in Komga before trying again.</string>
+    <plurals name="list_book_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+</resources>

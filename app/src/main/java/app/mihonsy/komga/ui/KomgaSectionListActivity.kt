@@ -2,7 +2,7 @@ package app.mihonsy.komga.ui
 
 import android.content.res.Configuration
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,13 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.EinkMotion
 import tachiyomi.presentation.core.components.CombinedCircularProgressIndicator
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Warning
 import app.mihonsy.komga.data.download.DownloadUiState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -36,6 +35,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,16 +46,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource as composeStringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
-import kotlin.math.ceil
 import kotlinx.coroutines.launch
-import tachiyomi.core.common.i18n.stringResource as ctxStringRes
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -71,12 +71,13 @@ class KomgaSectionListActivity : KomgaBaseActivity() {
         val section = runCatching { HomeSection.valueOf(sectionName) }.getOrDefault(
             HomeSection.RecentlyUpdatedSeries,
         )
+        val client = shelfClient() ?: return
         setContent {
             KomihoTheme {
                 // Komiho: 二级页面复用主界面的 rail（平板 AUTO/左/右 时），不再「全屏无导航」。
                 val navPrefs = remember { KomgaPreferences(applicationContext) }
                 KomgaSecondaryNavHost(navPrefs) { modifier ->
-                    KomgaSectionListScreen(section, modifier)
+                    key(client, section) { KomgaSectionListScreen(client, section, modifier) }
                 }
             }
         }
@@ -84,16 +85,18 @@ class KomgaSectionListActivity : KomgaBaseActivity() {
 }
 
 @Composable
-private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Modifier) {
+private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
-    val client = remember { KomgaApiClient(prefs.connection()) }
     val scope = rememberCoroutineScope()
+    // A successful edit with a lost reply can remove the last row from the current
+    // filter. Keep the result outside the shelf until the user dismisses it.
+    val selection = rememberBatchSelection(client, section.name)
 
     var series by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
     var books by remember { mutableStateOf<List<BookDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<Int?>(null) }
+    val hasContent = if (section.isSeries) series.isNotEmpty() else books.isNotEmpty()
     val configuration = LocalConfiguration.current
     val isLandscape = remember(configuration) {
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -101,20 +104,26 @@ private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Mo
     // Column count for this page's grid (0 = auto).
     val columns = if (isLandscape) prefs.libraryLandscapeColumns else prefs.libraryPortraitColumns
 
-    suspend fun load() {
-        loading = true
+    var revision by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var loadedRevision by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val request = revision
+    val displayed = loadedRevision
+    val loading = displayed != request
+    LaunchedEffect(client, section, request) {
         error = null
-        runCatching {
+        try {
             val content = section.load(client, 200)
+            if (revision != request) return@LaunchedEffect
             series = content.series
             books = content.books
-        }.onFailure {
-            error = context.ctxStringRes(MR.strings.load_failed_error, it.message ?: "")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            if (revision == request) error = listFailureMessage(e)
+        } finally {
+            if (revision == request) loadedRevision = request
         }
-        loading = false
     }
-
-    LaunchedEffect(section) { load() }
 
     // Read directly from prefs every recomposition so the TopAppBar toggle
     // shows the current mode across the whole app.
@@ -127,35 +136,44 @@ private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Mo
         topBar = {
             TopAppBar(
                 navigationIcon = { SecondaryBackButton() },
-                title = { Text(section.labelText()) },
+                title = {
+                    Column {
+                        Text(section.labelText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (loading && hasContent) {
+                            Text(composeStringResource(R.string.shelf_loading), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
                 actions = {
-                    ShelfModeToggle(mode) { displayOpen = true }
+                    if (error != null && hasContent && !loading) {
+                        TextButton(enabled = !selection.marking, onClick = { if (!selection.marking) revision++ }) {
+                            Text(stringResource(MR.strings.action_retry))
+                        }
+                    }
+                    ShelfDisplayOptions { displayOpen = true }
                 },
             )
         },
     ) { padding ->
         when {
-            loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            // Keep the shelf and its unconfirmed selection mounted during a refresh.
+            loading && !hasContent -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
             }
-            error != null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            error != null && !hasContent -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(error ?: stringResource(MR.strings.reader_load_failed), color = MaterialTheme.colorScheme.error)
+                    error?.let { Text(composeStringResource(it), color = MaterialTheme.colorScheme.error) }
                     Spacer(Modifier.height(12.dp))
-                    TextButton(onClick = { scope.launch { load() } }) { Text(stringResource(MR.strings.action_retry)) }
+                    TextButton(onClick = { revision++ }) { Text(stringResource(MR.strings.action_retry)) }
                 }
             }
-            (section.isSeries && series.isEmpty()) || (!section.isSeries && books.isEmpty()) -> Box(
-                Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(stringResource(MR.strings.empty_section_list))
-            }
+            !hasContent -> EmptySection(selection, Modifier.fillMaxSize().padding(padding))
             else -> Box(Modifier.fillMaxSize().padding(padding)) {
                 if (section.isSeries) {
                     SeriesShelf(client, series, mode, columns) { s ->
                         context.startActivity(
                             android.content.Intent(context, KomgaSeriesActivity::class.java)
+                                .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
                                 .putExtra("seriesId", s),
                         )
                     }
@@ -163,19 +181,24 @@ private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Mo
                     BookShelf(
                         client = client,
                         books = books,
+                        selection = selection,
+                        // A progress change can remove every row. Block a second write
+                        // on the old rows immediately, even before recomposition.
+                        canEditSelection = { displayed == revision },
                         mode = mode,
                         columns = columns,
                         onBookClick = { b ->
                             scope.launch {
                                 runCatching { KomgaReaderLauncher.open(context, client, b, books.firstOrNull { it.id == b }) }
                                     .onFailure {
+                                        if (it is kotlinx.coroutines.CancellationException) throw it
                                         android.widget.Toast.makeText(
-                                            context, context.ctxStringRes(MR.strings.open_reader_failed, it.message ?: ""), android.widget.Toast.LENGTH_LONG,
+                                            context, R.string.dashboard_open_error, android.widget.Toast.LENGTH_LONG,
                                         ).show()
                                     }
                             }
                         },
-                        onDataChanged = { scope.launch { load() } },
+                        onDataChanged = { revision++ },
                     )
                 }
             }
@@ -204,6 +227,24 @@ private fun KomgaSectionListScreen(section: HomeSection, modifier: Modifier = Mo
     }
 }
 
+@Composable
+private fun EmptySection(selection: BatchSelection, modifier: Modifier) {
+    val notice = selection.notice
+    BackHandler(enabled = notice != null) { selection.close() }
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (notice != null) {
+            Text(notice, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = selection::close) { Text(stringResource(MR.strings.action_ok)) }
+            Spacer(Modifier.height(12.dp))
+        }
+        Text(stringResource(MR.strings.empty_section_list))
+    }
+}
+
 /**
  * Compact book card. titleInside=true overlays the title on the cover's
  * bottom (compact grid); false puts it below the cover (comfortable grid).
@@ -218,12 +259,19 @@ fun BookShelfCard(
     selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
+    onLongClickLabel: String? = null,
     showDownload: Boolean = false,
     downloadState: DownloadUiState? = DownloadUiState.NONE,
     onDownloadClick: () -> Unit = {},
     marker: String? = null,
     selecting: Boolean = false,
 ) {
+    val windowHeight = LocalWindowInfo.current.containerDpSize.height
+    // Leave room for two lines of title and the 48 dp download target even if
+    // the first row is the only one that fits. Keep the complete cover visible.
+    val cover = if (showDownload && windowHeight < 480.dp) {
+        Modifier.widthIn(max = windowHeight * 0.22f)
+    } else Modifier
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent,
@@ -235,11 +283,12 @@ fun BookShelfCard(
         modifier = modifier
             .fillMaxWidth()
             .semantics { this.selected = selected }
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel),
     ) {
         Column {
             Box(
-                modifier = Modifier
+                modifier = cover
+                    .align(Alignment.CenterHorizontally)
                     .fillMaxWidth()
                     .aspectRatio(3f / 4f),
             ) {
@@ -284,13 +333,11 @@ fun BookShelfCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        book.seriesTitle?.let {
-                            Text(
-                                text = it,
-                                color = Color.White.copy(alpha = 0.8f),
+                        book.seriesTitle?.takeIf { seriesContext == null }?.let {
+                            ShelfSeriesTitle(
+                                name = it,
+                                color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -309,12 +356,12 @@ fun BookShelfCard(
                     modifier = Modifier.padding(start = inset, end = inset, top = if (showDownload) 6.dp else 4.dp),
                 )
                 book.seriesTitle?.takeIf { seriesContext == null }?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelSmall,
+                    ShelfSeriesTitle(
+                        name = it,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        editionLine = shelfEditionStart(it) >= 0,
+                        modifier = Modifier.padding(horizontal = 2.dp),
                     )
                 }
             }

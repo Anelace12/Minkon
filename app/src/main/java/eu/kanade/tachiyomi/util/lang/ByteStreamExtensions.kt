@@ -12,13 +12,15 @@ import java.io.InputStream
  * 叠加足以撑爆 512MB heap。
  *
  * - 有 [sizeHint]（SMB 的 endOfFile / WebDAV 的 Content-Length / 本地文件长度）
- *   时一次精确分配，峰值 1 倍；读到末尾会再确认一次是否还有剩余数据，避免远端
+ *   且不超过预分配上限时一次精确分配，峰值 1 倍；读到末尾会再确认一次是否还有剩余数据，避免远端
  *   文件在查询大小后被换成更大的文件时静默截断；
- * - 无长度信息（归档条目 / 缩略图）时按 64KB 分块收集、最后精确组装，峰值 2 倍
+ * - 无长度信息（归档条目 / 缩略图）或预估值过大时按 64KB 分块收集、最后精确组装，峰值 2 倍
  *   且不会产生反复申请大块连续内存的扩容抖动。
  */
 fun InputStream.readAllBytesCompact(sizeHint: Long = -1L): ByteArray {
-    if (sizeHint > 0 && sizeHint <= Int.MAX_VALUE) {
+    // Archive metadata and transport headers are hints. Don't reserve most of the heap
+    // before reading the first byte. Larger pages remain readable via the chunked path.
+    if (sizeHint in 1..maxPreallocation) {
         val expected = sizeHint.toInt()
         val bytes = ByteArray(expected)
         var offset = 0
@@ -80,3 +82,4 @@ private fun InputStream.collectRemaining(chunks: MutableList<ByteArray>, initial
 }
 
 private const val CHUNK_SIZE = 64 * 1024
+private val maxPreallocation = minOf(64L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)

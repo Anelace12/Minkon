@@ -2,6 +2,7 @@ package eu.kanade.presentation.reader
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,7 +31,7 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import app.mihonsy.komga.data.download.KomgaDownloadStore
+import app.mihonsy.komga.data.download.KomgaDownloadEntry
 import app.mihonsy.komga.source.KomgaSource
 import java.time.Instant
 import java.time.LocalDate
@@ -43,10 +44,9 @@ fun ChapterListDialog(
     chapters: List<ReaderChapterItem>,
     onClickChapter: (Chapter) -> Unit,
     onBookmark: (Chapter) -> Unit,
-    onDownloadClick: (Chapter) -> Unit,
+    onDownloadClick: (Chapter, KomgaDownloadEntry?) -> Unit,
     dateRelativeTime: Boolean,
 ) {
-    val manga by screenModel.mangaFlow.collectAsState()
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val context = LocalContext.current
     val state = rememberLazyListState(chapters.indexOfFirst { it.isCurrent }.coerceAtLeast(0))
@@ -66,8 +66,8 @@ fun ChapterListDialog(
     ) {
         LazyColumn(
             state = state,
-            modifier = Modifier.heightIn(min = 200.dp, max = 500.dp),
-            contentPadding = PaddingValues(vertical = 16.dp),
+            modifier = Modifier.heightIn(min = 200.dp, max = 500.dp).padding(top = 8.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
         ) {
             items(
                 items = chapters,
@@ -75,21 +75,22 @@ fun ChapterListDialog(
             ) { chapterItem ->
                 val activeDownload = downloadQueueState.find { it.chapter.id == chapterItem.chapter.id }
                 val progress = if (activeDownload != null && downloadManager != null) {
-                    downloadManager.progressFlow()
-                        .filter { it.chapter.id == chapterItem.chapter.id }
-                        .map { it.progress }
-                        .collectAsState(0).value
+                    val chapterId = chapterItem.chapter.id
+                    remember(downloadManager, chapterId) {
+                        downloadManager.progressFlow()
+                            .filter { it.chapter.id == chapterId }
+                            .map { it.progress }
+                    }.collectAsState(0).value
                 } else {
                     0
                 }
                 // Komga 源的下载状态走本地 KomgaDownloadStore（与 Mihon DownloadManager 无关）。
                 val isKomga = chapterItem.manga.source == KomgaSource.ID
-                val partition = if (isKomga) komgaSource.forUrlOrNull(chapterItem.chapter.url)?.readerPartition else null
+                val partition = remember(isKomga, chapterItem.chapter.url) {
+                    if (isKomga) komgaSource.forUrlOrNull(chapterItem.chapter.url)?.readerPartition else null
+                }
                 val downloaded = if (chapterItem.manga.isLocal()) {
                     true
-                } else if (isKomga) {
-                    val bookId = chapterItem.chapter.url.substringAfterLast('/')
-                    partition != null && KomgaDownloadStore(context, partition).isDownloaded(bookId)
                 } else {
                     downloadManager?.isChapterDownloaded(
                         chapterItem.chapter.name,
@@ -112,8 +113,11 @@ fun ChapterListDialog(
                     if (chapterItem.isCurrent) stringResource(R.string.reader_chapter_current) else null,
                     pageLabel ?: if (chapterItem.chapter.read) stringResource(R.string.reader_chapter_finished) else null,
                 ).joinToString(" · ").ifEmpty { null }
+                val title = rememberReaderTitles(
+                    chapterItem.manga, chapterItem.chapter.name, chapterItem.chapter.url, chapterItem.chapter.memo, metadata,
+                ).book.orEmpty()
                 MangaChapterListItem(
-                    title = rememberReaderTitles(chapterItem.manga, chapterItem.chapter.name, chapterItem.chapter.url, chapterItem.chapter.memo, metadata).book.orEmpty(),
+                    title = title,
                     date = chapterItem.chapter.dateUpload
                         .takeIf { it > 0L }
                         ?.let {
@@ -126,16 +130,25 @@ fun ChapterListDialog(
                     scanlator = chapterItem.chapter.scanlator,
                     sourceName = null,
                     read = chapterItem.chapter.read,
+                    showUnreadIndicator = !chapterItem.chapter.read &&
+                        (!isKomga || (!chapterItem.isCurrent && chapterItem.visiblePage == null)),
                     bookmark = chapterItem.chapter.bookmark,
                     selected = chapterItem.isCurrent,
-                    downloadIndicatorEnabled = partition != null,
+                    downloadIndicatorEnabled = false,
+                    downloadAction = if (partition == null) null else {
+                        {
+                            ChapterOfflineAction(partition, chapterItem.chapter.url.substringAfterLast('/'), title) {
+                                onDownloadClick(chapterItem.chapter, it)
+                            }
+                        }
+                    },
                     downloadStateProvider = { downloadState },
                     downloadProgressProvider = { progress },
                     chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.ToggleBookmark,
                     chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.ToggleBookmark,
-                    onLongClick = { /*TODO*/ },
+                    onLongClick = null,
                     onClick = { onClickChapter(chapterItem.chapter) },
-                    onDownloadClick = { onDownloadClick(chapterItem.chapter) },
+                    onDownloadClick = null,
                     onChapterSwipe = {
                         onBookmark(chapterItem.chapter)
                     },

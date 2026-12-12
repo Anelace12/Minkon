@@ -9,6 +9,7 @@ import java.io.InputStream
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
+import java.util.zip.ZipEntry
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
@@ -66,6 +67,9 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
     )
 
     override val archiveHashCode: Int = source.hashCode()
+    // The index and its ranges belong to the same archive. Do not reprobe remote
+    // sources for each header or page.
+    private val fileSize = source.size
 
     private var hasEncrypted = false
 
@@ -109,10 +113,10 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
 
     /** @return 条目索引 / 是否含加密条目 / 第一个加密条目（供密码校验） */
     private fun parseCentralDirectory(): Triple<Map<String, CdEntry>, Boolean, CdEntry?> {
-        val fileSize = source.size
+        if (fileSize < 22) throw RemoteZipUnsupportedException("未找到 EOCD（文件过短）")
 
         // 1. 拉尾部 64KB，找 EOCD（PK\005\006，从后往前扫以容忍注释）
-        val tailLen = minOf(TAIL_SIZE.toLong(), fileSize).toInt()
+        val tailLen = minOf(TAIL_SIZE.toLong(), fileSize)
         val tail = readFully(fileSize - tailLen, tailLen)
         val eocdIdx = findSignature(tail, EOCD_SIG, fromEnd = true)
             ?: throw RemoteZipUnsupportedException("未找到 EOCD（不是 ZIP？）")
@@ -141,8 +145,10 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
         }
 
         // 3. 拉中央目录并解析
-        if (cdSize > Int.MAX_VALUE) throw RemoteZipUnsupportedException("中央目录超大（超过 2GB）")
-        val cd = readFully(cdOffset, cdSize.toInt())
+        val cd = readFully(cdOffset, cdSize)
+        if (totalEntries < 0 || totalEntries > cdSize / 46) {
+            throw RemoteZipUnsupportedException("中央目录条目数越界")
+        }
 
         val map = HashMap<String, CdEntry>(totalEntries.coerceAtMost(1_000_000).toInt())
         var p = 0
@@ -154,12 +160,16 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
             val flags = cd.u16(p + 8)
             val useTimeCheckByte = flags and 0x0008 != 0 // bit3：CRC 存于 data descriptor，CD crc 不可信
             var method = cd.u16(p + 10)
-            val crc = cd.u32(p + 14).toLong() and 0xFFFFFFFFL
+            // DOS time and date occupy bytes 12..15. CRC-32 is the following four bytes.
+            val crc = cd.u32(p + 16).toLong() and 0xFFFFFFFFL
             var compSize = cd.u32(p + 20).toLong() and 0xFFFFFFFFL
             var uncompSize = cd.u32(p + 24).toLong() and 0xFFFFFFFFL
             val nameLen = cd.u16(p + 28)
             val extraLen = cd.u16(p + 30)
             val commentLen = cd.u16(p + 32)
+            if (nameLen + extraLen + commentLen > cd.size - p - 46) {
+                throw RemoteZipUnsupportedException("中央目录条目不完整")
+            }
             var localOffset = cd.u32(p + 42).toLong() and 0xFFFFFFFFL
             // ZipCrypto 校验字节数据：DOS time 高字节（CD offset 13 = time 低字节序的第二个字节）
             val dosTimeHigh = cd[p + 13].toInt() and 0xFF
@@ -174,6 +184,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
                 while (q + 4 <= extraEnd) {
                     val id = cd.u16(q)
                     val sz = cd.u16(q + 2)
+                    if (sz > extraEnd - q - 4) throw RemoteZipUnsupportedException("ZIP64 扩展字段不完整")
                     if (id == 0x0001) {
                         var r = q + 4
                         val dataEnd = q + 4 + sz
@@ -202,6 +213,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
                 while (q + 4 <= extraEnd) {
                     val id = cd.u16(q)
                     val sz = cd.u16(q + 2)
+                    if (sz > extraEnd - q - 4) throw RemoteZipUnsupportedException("AES 扩展字段不完整")
                     if (id == 0x9901 && sz >= 7) {
                         aesStrength = cd[q + 7].toInt() and 0xFF
                         method = cd.u16(q + 8)
@@ -216,7 +228,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
             if (method != METHOD_STORED && method != METHOD_DEFLATED) {
                 throw RemoteZipUnsupportedException("不支持的压缩方法 method=$method（$name）")
             }
-            if (compSize > Int.MAX_VALUE) throw RemoteZipUnsupportedException("单条目超 2GB（$name）")
+            if (compSize < 0 || compSize > Int.MAX_VALUE) throw RemoteZipUnsupportedException("单条目大小越界（$name）")
 
             if (!name.endsWith("/") && name.isNotEmpty()) {
                 val checkByte = if (flags and 0x0008 != 0) dosTimeHigh else ((crc ushr 24) and 0xFF).toInt()
@@ -243,6 +255,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
             count++
         }
 
+        if (count != totalEntries.toInt()) throw RemoteZipUnsupportedException("中央目录条目缺失")
         if (map.isEmpty()) throw RemoteZipUnsupportedException("中央目录无有效条目")
         return Triple(map, anyEncrypted, firstEncrypted)
     }
@@ -265,7 +278,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
         return if (entry.aesStrength != 0) {
             val keyLen = aesKeyLen(entry.aesStrength)
             val saltLen = aesSaltLen(entry.aesStrength)
-            val head = readFully(dataStart, saltLen + 2)
+            val head = readFully(dataStart, saltLen + 2L)
             val derived = pbkdf2Sha1(passwordBytes!!, head.copyOfRange(0, saltLen), keyLen)
             (derived[2 * keyLen].toInt() and 0xFF) == (head[saltLen].toInt() and 0xFF) &&
                 (derived[2 * keyLen + 1].toInt() and 0xFF) == (head[saltLen + 1].toInt() and 0xFF)
@@ -281,7 +294,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
             val canValidate = entry.uncompSize in 1..UNCOMP_VALIDATE_LIMIT &&
                 (!entry.useTimeCheckByte || entry.method == METHOD_DEFLATED)
             if (canValidate) {
-                val full = readFully(dataStart, entry.compSize.toInt())
+                val full = readFully(dataStart, entry.compSize)
                 for (i in 12 until full.size) full[i] = zc.dec(full[i])
                 val needCrc = !entry.useTimeCheckByte // CD CRC 可信时才比对
                 if (entry.method == METHOD_STORED) {
@@ -323,7 +336,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
         val e = entries[entryName] ?: return null
 
         val dataStart = locateData(e)
-        val raw = readFully(dataStart, e.compSize.toInt())
+        val raw = readFully(dataStart, e.compSize)
 
         val payload: ByteArray = when {
             e.aesStrength != 0 -> decryptAes(e, raw)
@@ -351,7 +364,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
         // 判定口径与 getInputStream 对齐：AES 看 aesStrength，ZipCrypto 看 encrypted。
         if (e.encrypted || e.aesStrength != 0) return super<ArchiveHandle>.peek(entryName, maxBytes)
         val dataStart = locateData(e)
-        val prefixLen = minOf(e.compSize, PEEK_COMPRESSED_BYTES.toLong()).toInt()
+        val prefixLen = minOf(e.compSize, PEEK_COMPRESSED_BYTES.toLong())
         if (prefixLen <= 0) return ByteArray(0)
         val raw = readFully(dataStart, prefixLen)
         return when (e.method) {
@@ -385,6 +398,23 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
     }
 
     override fun entrySize(entryName: String): Long = entries[entryName]?.uncompSize ?: -1L
+
+    /**
+     * Compare the index used when reading offline with a fully consumed ZipInputStream entry.
+     * Only used on local downloads. A valid sequential CRC alone says nothing about whether
+     * random access points at the same page. Keep normal remote reads free of extra probes.
+     */
+    fun matchesPhysicalEntry(physical: ZipEntry): Boolean {
+        val entry = entries[physical.name] ?: return false
+        if (entry.encrypted || physical.isDirectory || entry.method != physical.method ||
+            entry.compSize != physical.compressedSize || entry.uncompSize != physical.size ||
+            entry.crc != physical.crc
+        ) return false
+        val name = entry.name.encodeToByteArray()
+        val header = readFully(entry.localOffset, 30L + name.size)
+        return header.u32(0) == LFH_SIG && header.u16(26) == name.size &&
+            name.indices.all { header[30 + it] == name[it] }
+    }
 
     override fun close() {
         source.close()
@@ -498,8 +528,14 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
 
     private fun aesSaltLen(strength: Int): Int = 4 * (strength + 1) // 1→8, 2→12, 3→16
 
-    /** 从 source 循环读满 [length] 字节（source 单次可能只返回一个块）。 */
-    private fun readFully(offset: Long, length: Int): ByteArray {
+    /** 从 source 循环读满 [byteCount] 字节（source 单次可能只返回一个块）。 */
+    private fun readFully(offset: Long, byteCount: Long): ByteArray {
+        // Check ZIP64 values before narrowing or allocating. Adding offset and
+        // byteCount could overflow, and the source can only report EOF after allocation.
+        if (offset < 0 || offset > fileSize || byteCount < 0 || byteCount > Int.MAX_VALUE ||
+            byteCount > fileSize - offset
+        ) throw RemoteZipUnsupportedException("ZIP 读取范围越界")
+        val length = byteCount.toInt()
         val out = ByteArray(length)
         var pos = 0
         while (pos < length) {

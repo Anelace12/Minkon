@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_bookmarks_close">關閉</string>
+    <string name="reader_bookmarks_wait">頁面顯示後即可使用書籤。</string>
+    <string name="reader_bookmarks_add">為第 %1$d 頁新增書籤</string>
+    <string name="reader_bookmarks_added">第 %1$d 頁已加書籤</string>
+    <string name="reader_bookmarks_empty">本卷尚無書籤。</string>
+    <string name="reader_bookmarks_delete_page">刪除第 %1$d 頁的書籤</string>
+</resources>

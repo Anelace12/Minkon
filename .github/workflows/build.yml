@@ -22,6 +22,8 @@ jobs:
           python3 tools/check_release.py
       - name: Verify file history clearing with isolated SQLite data
         run: python3 tools/test_history_scope.py
+      - name: Check Komga fixture requests and failure controls
+        run: python3 -B tools/test_qa_komga.py
 
   android:
     runs-on: ubuntu-latest
@@ -38,7 +40,7 @@ jobs:
       - name: Install build tools
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Test and assemble
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a
+        run: ./gradlew :core:common:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a
       - uses: actions/upload-artifact@v4
         with:
           name: minkon-arm64-debug

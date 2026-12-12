@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="resume_title">Reading progress differs</string>
-    <string name="resume_difference">This device shows %1$s. The server shows %2$s. Keep local to upload your position, or use the server to jump to its page.</string>
-    <string name="resume_invalid_page">The server page is outside this volume.</string>
-    <string name="resume_completed">completed</string>
-    <string name="resume_unread">unread</string>
-    <string name="resume_page">page %1$d</string>
+    <string name="resume_upload_detail">Sync this position to the server.</string>
+    <string name="resume_jump_detail">Continue from the server position.</string>
+    <string name="resume_server_position">Server</string>
+    <string name="resume_invalid_page">This copy has %1$d pages. Check the edition before syncing.</string>
+    <string name="resume_completed">Finished</string>
+    <string name="resume_unread">Unread</string>
+    <string name="resume_page">Page %1$d</string>
     <string name="resume_keep_local">Keep local</string>
     <string name="resume_use_server">Use server</string>
     <string name="resume_later">Later</string>

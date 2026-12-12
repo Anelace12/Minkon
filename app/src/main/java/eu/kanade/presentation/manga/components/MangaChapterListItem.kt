@@ -63,11 +63,13 @@ fun MangaChapterListItem(
     downloadProgressProvider: () -> Int,
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
-    onLongClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
     onClick: () -> Unit,
     onDownloadClick: ((ChapterDownloadAction) -> Unit)?,
     onChapterSwipe: (LibraryPreferences.ChapterSwipeAction) -> Unit,
     modifier: Modifier = Modifier,
+    downloadAction: (@Composable () -> Unit)? = null,
+    showUnreadIndicator: Boolean = !read,
 ) {
     val start = getSwipeAction(
         action = chapterSwipeStartAction,
@@ -111,7 +113,7 @@ fun MangaChapterListItem(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     var textHeight by remember { mutableIntStateOf(0) }
-                    if (!read) {
+                    if (showUnreadIndicator) {
                         Icon(
                             imageVector = Icons.Filled.Circle,
                             contentDescription = stringResource(MR.strings.unread),
@@ -126,14 +128,14 @@ fun MangaChapterListItem(
                             imageVector = Icons.Filled.Bookmark,
                             contentDescription = stringResource(MR.strings.action_filter_bookmarked),
                             modifier = Modifier
-                                .sizeIn(maxHeight = with(LocalDensity.current) { textHeight.toDp() - 2.dp }),
+                                .sizeIn(maxHeight = with(LocalDensity.current) { (textHeight.toDp() - 2.dp).coerceAtLeast(12.dp) }),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Text(
                         text = title,
                         style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
+                        maxLines = if (downloadAction != null) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { textHeight = it.size.height },
                         color = LocalContentColor.current.copy(alpha = if (read) DISABLED_ALPHA else 1f),
@@ -192,7 +194,7 @@ fun MangaChapterListItem(
                 }
             }
 
-            ChapterDownloadIndicator(
+            if (downloadAction != null) downloadAction() else ChapterDownloadIndicator(
                 enabled = downloadIndicatorEnabled,
                 modifier = Modifier.padding(start = 4.dp),
                 downloadStateProvider = downloadStateProvider,

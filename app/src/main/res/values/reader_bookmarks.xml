@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_bookmarks_close">关闭</string>
+    <string name="reader_bookmarks_wait">页面显示后即可使用书签。</string>
+    <string name="reader_bookmarks_add">为第 %1$d 页添加书签</string>
+    <string name="reader_bookmarks_added">第 %1$d 页已加书签</string>
+    <string name="reader_bookmarks_empty">本卷暂无书签。</string>
+    <string name="reader_bookmarks_delete_page">删除第 %1$d 页的书签</string>
+</resources>

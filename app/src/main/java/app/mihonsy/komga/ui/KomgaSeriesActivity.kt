@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import androidx.compose.ui.res.stringResource as composeStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.core.common.i18n.stringResource as ctxStringRes
 import eu.kanade.tachiyomi.util.system.toast
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -56,6 +55,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,18 +71,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import app.mihonsy.komga.data.download.KomgaBookDownloader
 import app.mihonsy.komga.data.download.KomgaDownloadStore
+import app.mihonsy.komga.data.download.KomgaDownloadEntry
 import app.mihonsy.komga.data.download.DownloadUiState
 import app.mihonsy.komga.data.download.KomgaDownloadEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.mihonsy.komga.data.KomgaConnection
-import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.AuthorDto
@@ -102,25 +103,25 @@ class KomgaSeriesActivity : KomgaBaseActivity() {
         internal const val EXTRA_SEARCH_ACCOUNT = "searchAccount"
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        val sameShelf = intent.getStringExtra("seriesId") == this.intent.getStringExtra("seriesId") &&
+            intent.getStringExtra(EXTRA_SEARCH_ACCOUNT) == this.intent.getStringExtra(EXTRA_SEARCH_ACCOUNT)
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!sameShelf) recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val seriesId = intent.getStringExtra("seriesId").orEmpty()
-        val searchAccount = intent.getStringExtra(EXTRA_SEARCH_ACCOUNT)
-        val connection = searchAccount?.let { account ->
-            KomgaPreferences(applicationContext).connections().firstOrNull { it.readerScope() == account }
-        }
-        if (searchAccount != null && connection == null) {
-            android.widget.Toast.makeText(this, R.string.load_failed_short, android.widget.Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
+        val client = shelfClient() ?: return
         setContent {
             KomihoTheme {
                 // Komiho: 二级页面复用主界面的 rail（平板 AUTO/左/右 时），不再「全屏无导航」。
                 val navPrefs = remember { KomgaPreferences(applicationContext) }
                 KomgaSecondaryNavHost(navPrefs) { modifier ->
                     BoxWithConstraints(modifier) {
-                        KomgaSeriesScreen(seriesId, connection, maxWidth, maxHeight)
+                        KomgaSeriesScreen(seriesId, client, maxWidth, maxHeight)
                     }
                 }
             }
@@ -129,10 +130,10 @@ class KomgaSeriesActivity : KomgaBaseActivity() {
 }
 
 @Composable
-private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, width: Dp, height: Dp) {
+private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: Dp, height: Dp) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
-    val client = remember(connection) { KomgaApiClient(connection ?: prefs.connection()) }
 
     val configuration = LocalConfiguration.current
     val isLandscape = remember(configuration) {
@@ -149,26 +150,29 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
     var bookSort by remember { mutableStateOf(BookSort.fromPref(prefs.bookSort)) }
     var readFilter by remember { mutableStateOf(ReadFilter.All) }
     var optionsOpen by remember { mutableStateOf(false) }
-    // Portrait e-readers need the whole shelf width. Reserve a rail only on wide tablets.
-    val split = isTabletUi() && isLandscape && width >= 760.dp
+    // On a short phone the bottom resume panel and header can consume the whole
+    // viewport. Keep them together in an independently scrollable side column.
+    val shortLandscape = isLandscape && height < 480.dp && width >= 520.dp
+    val split = shortLandscape || (isTabletUi() && isLandscape && width >= 760.dp)
+    val detailsWeight = if (shortLandscape) 0.40f else 0.33f
     val pinCounts = !split && width >= 480.dp && height >= 600.dp
-    val shelfWidth = if (split) width * 0.67f else width
+    val shelfWidth = if (split) width * (1f - detailsWeight) else width
     // Fixed column preferences can come from a wider device. Keep each download target 48 dp.
     val maxColumns = ((shelfWidth - 16.dp) / 62.dp).toInt().coerceAtLeast(1)
 
     val loadScope = rememberCoroutineScope()
     val journal = remember(context) { ProgressJournal(context.applicationContext) }
     val downloadStore = remember(client) { KomgaDownloadStore(context.applicationContext, client.readerScope) }
-    var stored by remember(client, seriesId, readFilter) { mutableStateOf<Set<String>?>(null) }
-    val downloadStates = remember(client) { mutableStateOf<Map<String, DownloadUiState>>(emptyMap()) }
-    fun downloadState(id: String) = downloadStates.value[id]
-        ?: stored?.let { if (id in it) DownloadUiState.DOWNLOADED else DownloadUiState.NONE }
+    var stored by remember(client, seriesId, readFilter) { mutableStateOf<Map<String, DownloadUiState>?>(null) }
+    val pending = remember(client) { androidx.compose.runtime.mutableStateMapOf<String, DownloadUiState>() }
+    var replacement by remember(client, seriesId) { mutableStateOf<Pair<String, KomgaDownloadEntry>?>(null) }
+    fun downloadState(id: String) = pending[id] ?: stored?.get(id)
 
     var refreshRevision by remember(client, seriesId) { androidx.compose.runtime.mutableIntStateOf(0) }
     var directory by remember(client, seriesId, bookSort, readFilter) {
         mutableStateOf<Pair<SeriesDto, List<BookDto>>?>(null)
     }
-    var error by remember(client, seriesId, bookSort, readFilter) { mutableStateOf<String?>(null) }
+    var error by remember(client, seriesId, bookSort, readFilter) { mutableStateOf<Int?>(null) }
     fun refresh() { refreshRevision++ }
 
     LaunchedEffect(client, seriesId, bookSort, readFilter, refreshRevision) {
@@ -185,7 +189,7 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (ex: Exception) {
-            error = ex.localizedMessage ?: context.getString(R.string.load_failed_short)
+            error = listFailureMessage(ex)
         }
     }
 
@@ -224,15 +228,21 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
 
     LaunchedEffect(books, refreshRevision, client) {
         if (directory == null) return@LaunchedEffect
+        val before = stored
         val downloaded = withContext(Dispatchers.IO) {
-            books.mapNotNullTo(mutableSetOf()) { book ->
-                book.id.takeIf { downloadStore.isDownloaded(it) }
+            books.associate { book ->
+                book.id to downloadStore.downloadState(downloadStore.getStatus(book.id))
             }
         }
-        stored = downloaded
+        // A transfer can finish while a slow storage provider is being queried.
+        val completed = stored.orEmpty().filter { (id, status) -> id in downloaded && before?.get(id) != status }
+        stored = downloaded + completed
     }
 
-    var shelfInSelection by remember { mutableStateOf(false) }
+    // Change the chrome and the selection in the same composition. A one-frame
+    // full-width grid can otherwise snap the restored anchor to another row.
+    val selection = key(seriesId, bookSort, readFilter) { rememberBatchSelection(client) }
+    val shelfInSelection = selection.active
 
     // Keep the shelf position while a refresh runs in the background.
     val bookListState = rememberLazyListState()
@@ -248,7 +258,7 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                context.toast(context.ctxStringRes(MR.strings.open_reader_failed, error.message.orEmpty()))
+                context.toast(resources.getString(R.string.dashboard_open_error))
             } finally {
                 opening = false
             }
@@ -257,10 +267,15 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
 
     val resume: @Composable () -> Unit = {
         if (!shelfInSelection && nextBook != null && series != null) {
+            val targetUrl = client.bookUrl(nextBook.id)
+            val status by key(targetUrl) {
+                remember { journal.observeSyncStatus(setOf(targetUrl)) }.collectAsState(initial = emptyMap())
+            }
             SeriesResumeActions(
                 shelf = shelf,
                 seriesTitle = KomgaTitles.series(series),
-                download = downloadStates.value[nextBook.id] ?: stored?.let { downloadState(nextBook.id) },
+                download = downloadState(nextBook.id),
+                sync = status[targetUrl],
                 opening = opening,
                 onLocate = {
                     val index = shelf.targetIndex(hasHeader)
@@ -278,7 +293,7 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (!shelfInSelection || height >= 480.dp) TopAppBar(
                 navigationIcon = { SecondaryBackButton() },
                 // Komiho: 顶栏标题同样尊重「显示系列标题」开关（关闭时显示原始文件夹名）。
                 title = {
@@ -326,56 +341,73 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
             }
             directory == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    error?.let { Text(composeStringResource(it), color = MaterialTheme.colorScheme.error) }
                     androidx.compose.material3.TextButton(onClick = ::refresh) { Text(composeStringResource(R.string.retry)) }
                 }
             }
             series != null -> {
                 val s = series
                 val downloader = remember(client) { KomgaBookDownloader(client, downloadStore) }
-                fun startDownload(bookId: String) {
-                    val book = books.firstOrNull { it.id == bookId }
-                    if (!canStartDownload(downloadState(bookId))) return
-                    downloadStates.value = downloadStates.value + (bookId to DownloadUiState.QUEUED)
+                fun transfer(bookId: String, previous: KomgaDownloadEntry?) {
+                    val book = books.firstOrNull { it.id == bookId } ?: return
+                    if (bookId in pending) return
+                    pending[bookId] = DownloadUiState.QUEUED
                     loadScope.launch {
-                        downloader.downloadBook(
-                            bookId,
-                            s.name,
-                            s.id,
-                            bookName = book?.name ?: "",
-                            number = book?.number ?: 0,
-                            coverUrl = client.seriesThumbnailUrl(s.id),
-                        ).collect { ev ->
-                            val cur = downloadStates.value.toMutableMap()
-                            when (ev) {
-                                is KomgaDownloadEvent.Queued -> cur[ev.bookId] = DownloadUiState.QUEUED
-                                is KomgaDownloadEvent.Progress -> cur[ev.bookId] = DownloadUiState.DOWNLOADING
-                                is KomgaDownloadEvent.Completed -> {
-                                    cur[ev.bookId] = DownloadUiState.DOWNLOADED
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        context.getString(R.string.download_complete),
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                                is KomgaDownloadEvent.Error -> {
-                                    cur[ev.bookId] = DownloadUiState.ERROR
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        context.getString(R.string.download_failed, ev.message),
+                        try {
+                            downloader.downloadBook(
+                                bookId, s.name, s.id,
+                                bookName = book.name,
+                                number = book.number ?: 0,
+                                coverUrl = client.seriesThumbnailUrl(s.id),
+                                replacing = previous,
+                            ).collect { event ->
+                                when (event) {
+                                    is KomgaDownloadEvent.Progress -> pending[bookId] = DownloadUiState.DOWNLOADING
+                                    is KomgaDownloadEvent.Completed -> context.toast(resources.getString(R.string.download_complete))
+                                    is KomgaDownloadEvent.Error -> android.widget.Toast.makeText(
+                                        context, resources.getString(R.string.download_failed, resources.getString(event.reason)),
                                         android.widget.Toast.LENGTH_LONG,
                                     ).show()
+                                    else -> Unit
                                 }
-                                is KomgaDownloadEvent.Canceled -> cur.remove(ev.bookId)
                             }
-                            downloadStates.value = cur
+                            val state = withContext(Dispatchers.IO) {
+                                downloadStore.downloadState(downloadStore.getStatus(bookId))
+                            }
+                            stored = stored.orEmpty() + (bookId to state)
+                        } finally {
+                            pending.remove(bookId)
                         }
                     }
+                }
+
+                fun startDownload(bookId: String) {
+                    val state = downloadState(bookId)
+                    if (state == DownloadUiState.UNAVAILABLE) {
+                        downloadStore.getStatus(bookId)?.takeIf { it.status == "completed" }?.let {
+                            replacement = bookId to it
+                        }
+                    } else if (canStartDownload(state)) {
+                        transfer(bookId, null)
+                    }
+                }
+                replacement?.let { (id, entry) ->
+                    val book = books.firstOrNull { it.id == id }
+                    ConfirmDownloadAgain(
+                        title = book?.name ?: entry.bookName,
+                        enabled = book != null && id !in pending,
+                        onDismiss = { replacement = null },
+                        onConfirm = {
+                            replacement = null
+                            transfer(id, entry)
+                        },
+                    )
                 }
 
                 val onChipClick: (String, String) -> Unit = { type, value ->
                     // Komga WebUI parity: tap a tag/author → open the Library filtered by it.
                     val intent = android.content.Intent(context, KomgaMainActivity::class.java)
+                        .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
                         .putExtra("filterType", type)
                         .putExtra("filterValue", value)
                     context.startActivity(intent)
@@ -389,7 +421,7 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
                 }
                 val header: (@Composable () -> Unit)? = if (!hasHeader) null else {
                     {
-                        Column {
+                        if (!shelfInSelection || width >= 480.dp) Column {
                             if (!pinCounts) counts()
                             details()
                             Spacer(Modifier.height(12.dp))
@@ -398,10 +430,10 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
                     }
                 }
                 Row(Modifier.fillMaxSize().padding(padding)) {
-                    if (split) {
+                    if (split && !(shortLandscape && shelfInSelection)) {
                         Column(
                             Modifier
-                                .weight(0.33f)
+                                .weight(detailsWeight)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 12.dp),
@@ -415,7 +447,7 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
                             details()
                         }
                     }
-                    Column(Modifier.weight(if (split) 0.67f else 1f)) {
+                    Column(Modifier.weight(if (split) 1f - detailsWeight else 1f)) {
                         if (pinCounts) {
                             Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { counts() }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -435,7 +467,7 @@ private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, wi
                             downloadState = ::downloadState,
                             onDownloadClick = ::startDownload,
                             markerFor = { id -> marker.takeIf { id == nextBook?.id } },
-                            onSelectionModeChange = { shelfInSelection = it },
+                            selection = selection,
                         )
                     }
                 }

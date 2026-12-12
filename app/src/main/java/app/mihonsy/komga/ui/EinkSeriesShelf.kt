@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +61,7 @@ internal fun EinkSeriesShelf(
     totalItems: Int? = null,
     subtitles: Map<String, SearchSeriesSubtitle> = emptyMap(),
     onNearEnd: (() -> Unit)? = null,
+    showCount: Boolean = false,
 ) {
     val context = LocalContext.current
     val positions = remember(context) { context.getSharedPreferences("eink_shelf_position", Context.MODE_PRIVATE) }
@@ -80,7 +82,10 @@ internal fun EinkSeriesShelf(
     val list = mode == LibraryDisplayMode.List
     val compact = mode == LibraryDisplayMode.CompactGrid
     val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier.padding(horizontal = 8.dp)) {
+    BoxWithConstraints(modifier.clipToBounds().padding(horizontal = 8.dp)) {
+        val horizontal = ShelfPage.horizontalCards(maxWidth.value, (maxHeight - 48.dp).value, fontScale)
+        val includeCount = showCount && maxWidth.value >= 360f * fontScale
+        val twoLines = (maxHeight - 48.dp).value >= 12f + 42f * fontScale
         val page = ShelfPage.fit(maxWidth.value, (maxHeight - 48.dp).value, columns, list, compact, fontScale, series.size, index)
         val pages = totalItems?.takeIf { it > 0 }?.let { 1 + (it - 1) / page.capacity }
         val showEditions = !list && subtitles.isEmpty() && maxWidth / page.columns < 136.dp * fontScale &&
@@ -124,10 +129,27 @@ internal fun EinkSeriesShelf(
                                             .background(MaterialTheme.colorScheme.surfaceVariant) else Modifier)
                                         .combinedClickable(
                                             onClick = { save(i); onOpen(item.id) },
-                                            onLongClick = onLongClick?.let { select -> { select(item.id) } },
+                                            onLongClick = onLongClick?.let { select -> { save(i); select(item.id) } },
                                         ).padding(4.dp),
                                 ) {
-                                    if (list) {
+                                    if (horizontal) {
+                                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                            if (twoLines) {
+                                                KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.width(44.dp).fillMaxHeight())
+                                            }
+                                            val name = KomgaTitles.series(item)
+                                            val subtitle = subtitles[item.id]?.displayText()
+                                            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                                                ShelfSeriesTitle(
+                                                    name,
+                                                    editionLine = twoLines && subtitle == null && shelfEditionStart(name) >= 0,
+                                                )
+                                                if (twoLines && subtitle != null) {
+                                                    ShelfSeriesTitle(subtitle, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    } else if (list) {
                                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                             KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.width(46.dp).fillMaxHeight())
                                             Column(Modifier.weight(1f).padding(start = 8.dp)) {
@@ -164,12 +186,13 @@ internal fun EinkSeriesShelf(
                 TextButton(enabled = page.number > 0, onClick = { save(page.startAfter(-1)) }) {
                     Text(stringResource(R.string.eink_shelf_previous))
                 }
-                Text(
-                    if (pages == null && onLongClick == null) stringResource(R.string.library_partial_page, page.number + 1)
-                    else "${page.number + 1} / ${pages ?: page.pages}",
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
+                val pageLabel = if (pages == null && onLongClick == null) {
+                    stringResource(R.string.library_partial_page, page.number + 1)
+                } else "${page.number + 1} / ${pages ?: page.pages}"
+                val label = if (includeCount) {
+                    stringResource(R.string.library_series_count, series.size) + "  ·  " + pageLabel
+                } else pageLabel
+                Text(label, fontWeight = FontWeight.Bold, maxLines = 1)
                 TextButton(enabled = page.number + 1 < page.pages, onClick = { save(page.startAfter(1)) }) {
                     Text(stringResource(R.string.eink_shelf_next))
                 }

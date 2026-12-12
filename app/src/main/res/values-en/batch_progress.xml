@@ -1,0 +1,10 @@
+<resources>
+    <string name="batch_marking">Marking…</string>
+    <string name="batch_stopping">Stopping…</string>
+    <string name="batch_stopped">Stopped</string>
+    <string name="batch_accepted">Confirmed %1$d of %2$d</string>
+    <string name="batch_result">View result</string>
+    <string name="batch_unconfirmed_item">“%1$s” was deselected because the update was not confirmed. Check its progress in Komga before retrying.</string>
+    <string name="batch_local_changed">Local progress changed. Check before marking again.</string>
+    <string name="batch_failed">Update unconfirmed. Refresh to check.</string>
+</resources>

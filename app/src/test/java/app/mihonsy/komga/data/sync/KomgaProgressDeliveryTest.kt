@@ -2,10 +2,16 @@ package app.mihonsy.komga.data.sync
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.mihonsy.komga.data.seriesMarkTargets
+import app.mihonsy.komga.data.KOMGA_READER_SORT
+import app.mihonsy.komga.data.model.PageableDto
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaConnection
+import app.mihonsy.komga.data.KomgaException
 import app.mihonsy.komga.data.model.BookDto
+import app.mihonsy.komga.data.model.MediaDto
 import app.mihonsy.komga.data.model.ReadProgressDto
+import eu.kanade.tachiyomi.ui.reader.unopenedDirectoryPosition
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -35,6 +41,196 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 
 class KomgaProgressDeliveryTest {
+    private val key = "komga://book/b/7"
+    private val series = "komga://series/b/1"
+    private val sixthPage = BookDto("7", "book", seriesId = "1", readProgress = ReadProgressDto(page = 6))
+    private fun directoryClient(): KomgaApiClient = mockk {
+        every { bookUrl(any()) } answers { "komga://book/b/" + firstArg<String>() }
+        every { seriesUrl(any()) } answers { "komga://series/b/" + firstArg<String>() }
+    }
+
+    @Test
+    fun firstDirectoryTapRechecksTheTargetButDoesNotClaimThePageWasRendered() = runTest {
+        val journal = ProgressJournal(journalContext())
+        journal.seedAll(mapOf(key to Position(3)))
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } returns sixthPage
+        assertEquals(Position(6), journal.unopenedDirectoryPosition(key, series, false) { client })
+        assertTrue(journal.read(key).catalogOnly)
+        assertNull(journal.read(key).localPosition)
+        journal.record(key, Position(6), scheduleNow = false)
+        assertEquals(Position(6), journal.read(key).localPosition)
+        assertNull(journal.read(key).pending)
+        assertNull(journal.unopenedDirectoryPosition(key, series, false) { client })
+        coVerify(exactly = 1) { client.getBook(any(), true) }
+    }
+
+    @Test
+    fun delayedDirectoryCannotUndoANewerSingleBookCheckEvenForUnchangedAndZeroPages() = runTest {
+        for (target in listOf(6, 0)) {
+            val context = journalContext()
+            val directory = ProgressJournal(context)
+            val reader = ProgressJournal(context)
+            val client = directoryClient()
+            val sibling = "komga://book/b/8"
+            if (target != 0) reader.seedAll(mapOf(key to Position(target)))
+            val delayed = CompletableDeferred<Unit>()
+            val old = async(start = CoroutineStart.UNDISPATCHED) {
+                directory.withCatalogueRead("komga://book/b/") { request ->
+                    delayed.await()
+                    directory.seedAll(mapOf(key to Position(1), sibling to Position(7)), request)
+                }
+            }
+            coEvery { client.getBook("7", true) } returns sixthPage.copy(
+                media = MediaDto(pagesCount = 16),
+                readProgress = ReadProgressDto(page = target).takeIf { target > 0 },
+            )
+            var count = 0
+            val checked = reader.unopenedDirectoryPosition(key, series, false, onPageCount = { count = it }) { client }
+            assertEquals(Position(target), checked)
+            assertEquals(16, count)
+            delayed.complete(Unit)
+            old.await()
+            assertEquals(checked, reader.read(key).openingPosition)
+            assertNull(reader.read(key).localPosition)
+            assertEquals(Position(7), reader.read(sibling).openingPosition)
+            directory.withCatalogueRead("komga://book/b/") { request ->
+                directory.seedAll(mapOf(key to Position(9)), request)
+            }
+            assertEquals(Position(9), reader.read(key).openingPosition)
+        }
+    }
+
+    @Test
+    fun failedBookCheckDoesNotInvalidateTheDirectoryAlreadyInFlight() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } throws IOException("offline")
+        journal.withCatalogueRead("komga://book/b/") { request ->
+            assertNull(journal.unopenedDirectoryPosition(key, series, false) { client })
+            journal.seedAll(mapOf(key to Position(9)), request)
+        }
+        assertEquals(Position(9), journal.read(key).openingPosition)
+    }
+
+    @Test
+    fun delayedFirstOpenCannotUndoAManualMarkOrUseAnotherAccountsPage() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } coAnswers {
+            journal.mark(mapOf(key to Position())) {}
+            sixthPage
+        }
+        assertNull(journal.unopenedDirectoryPosition(key, series, true) { client })
+        assertNull(journal.unopenedDirectoryPosition("komga://book/a/7", series, false) { client })
+        assertEquals(Position(), journal.unopenedDirectoryPosition(key, series, false) { client })
+        assertEquals(Position(), journal.read(key).openingPosition)
+        coVerify(exactly = 1) { client.getBook(any(), true) }
+    }
+
+    @Test
+    fun aStaleShelfAfterMarkUnreadCannotRestoreTheOldPageWhenOffline() = runTest {
+        val journal = ProgressJournal(journalContext())
+        journal.seedCachedShelf(mapOf(key to Position(6)))
+        assertTrue(journal.read(key).catalogOnly)
+        assertEquals(Position(6), journal.read(key).openingPosition)
+        journal.mark(mapOf(key to Position())) {}
+        journal.seedCachedShelf(mapOf(key to Position(6)))
+        assertEquals(Position(), journal.read(key).openingPosition)
+        assertNull(journal.read(key).localPosition)
+        journal.withCatalogueRead("komga://book/b/") { request ->
+            journal.seedAll(mapOf(key to Position(18)), request)
+        }
+        journal.seedCachedShelf(mapOf(key to Position(6)))
+        assertEquals(Position(18), journal.read(key).openingPosition)
+    }
+
+    @Test
+    fun unopenedShelfCanResetAnOldCatalogueHintButNotARealFirstPage() = runTest {
+        val journal = ProgressJournal(journalContext())
+        journal.seedAll(mapOf(key to Position(64, completed = true)))
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } returns sixthPage.copy(readProgress = null)
+        assertEquals(Position(), journal.unopenedDirectoryPosition(key, series, true) { client })
+        assertNull(journal.read(key).localPosition)
+        journal.record(key, Position(1), scheduleNow = false)
+        assertNull(journal.unopenedDirectoryPosition(key, series, false) { error("Opened book rechecked") })
+        assertEquals(Position(1), journal.read(key).localPosition)
+    }
+
+    @Test
+    fun aLocalPageRecordedDuringTheFirstShelfRequestWins() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } coAnswers {
+            journal.record(key, Position(12), scheduleNow = false)
+            sixthPage
+        }
+        assertEquals(Position(12), journal.unopenedDirectoryPosition(key, series, false) { client })
+        assertEquals(Position(12), journal.read(key).pending)
+        assertNull(journal.read(key).baseline)
+    }
+
+    @Test
+    fun slowOrMismatchedDirectoryCheckLeavesTheKnownPageAvailable() = runTest {
+        val journal = ProgressJournal(journalContext())
+        journal.seedAll(mapOf(key to Position(2)))
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } returns sixthPage.copy(seriesId = "other")
+        assertNull(journal.unopenedDirectoryPosition(key, series, false) { client })
+        coEvery { client.getBook("7", true) } coAnswers { awaitCancellation() }
+        assertNull(journal.unopenedDirectoryPosition(key, series, false) { client })
+        assertEquals(Position(2), journal.read(key).openingPosition)
+        assertNull(journal.read(key).localPosition)
+    }
+
+    @Test
+    fun stoppingWhileQueuedForAnEarlierManualMarkCannotStartAnotherWrite() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val release = CompletableDeferred<Unit>()
+        val first = async(start = CoroutineStart.UNDISPATCHED) {
+            journal.markOutcome(mapOf(key to Position(6))) { release.await() }
+        }
+        var stopped = false
+        val queued = async(start = CoroutineStart.UNDISPATCHED) {
+            journal.markOutcome(mapOf(key to Position()), stop = { stopped }) { error("must not send") }
+        }
+        assertFalse(queued.isCompleted)
+        stopped = true
+        release.complete(Unit)
+        assertEquals(MarkOutcome.Applied, first.await())
+        assertEquals(MarkOutcome.Stopped, queued.await())
+        assertEquals(Position(6), journal.read(key).baseline)
+    }
+
+    @Test
+    fun liveSeriesMembershipProtectsMovedBooksAndMigratedPendingRows() = runTest {
+        val entries = mutableMapOf<String, String>()
+        val journal = ProgressJournal(journalContext(entries))
+        val client = directoryClient()
+        val moved = client.bookUrl("8")
+        val unopened = client.bookUrl("9")
+        val current = sixthPage.copy(media = MediaDto(pagesCount = 64))
+        coEvery { client.getSeriesBooks("1", 0, 200, null, KOMGA_READER_SORT) } returns PageableDto(
+            content = listOf(current, current.copy(id = "8", deleted = true), current.copy(id = "9")),
+            totalElements = 3, totalPages = 1,
+        )
+        val targets = client.seriesMarkTargets("1", completed = true)
+        assertEquals(mapOf(key to Position(64, true), unopened to Position(64, true)), targets)
+        journal.seed(moved, Position(13))
+        journal.seed(key, Position(6))
+        assertEquals(MarkOutcome.Applied, journal.markOutcome(targets, existingOnly = true) {})
+        assertEquals(Position(64, true), journal.read(key).baseline)
+        assertEquals(Position(13), journal.read(moved).baseline)
+        assertFalse(entries.containsKey(unopened))
+        // A scoped journal under a legacy parent still blocks the command.
+        journal.record(unopened, Position(14), scheduleNow = false)
+        val unread = client.seriesMarkTargets("1", completed = false)
+        assertEquals(MarkOutcome.Blocked, journal.markOutcome(unread, existingOnly = true) { error("must not send") })
+        assertEquals(Position(14), journal.read(unopened).pending)
+        assertEquals(Position(64, true), journal.read(key).baseline)
+    }
+
     private fun journalContext(entries: MutableMap<String, String> = mutableMapOf()): Context {
         val context = mockk<Context>()
         val prefs = mockk<SharedPreferences>()
@@ -79,6 +275,77 @@ class KomgaProgressDeliveryTest {
     }
 
     @Test
+    fun delayedDirectoryCannotUndoManualMarksEvenForNewOrUnchangedRows() = runTest {
+        val context = journalContext()
+        val reader = ProgressJournal(context)
+        val menu = ProgressJournal(context)
+        val prefix = "komga://book/directory-test/"
+        val old = prefix + "old"
+        val new = prefix + "new"
+        val same = prefix + "same"
+        val untouched = prefix + "untouched"
+        val rendered = prefix + "rendered"
+        val done = Position(64, true)
+        reader.seedAll(mapOf(old to Position(5), same to done))
+        reader.seed(rendered, Position(7))
+        val release = CompletableDeferred<Unit>()
+        val delayed = async(start = CoroutineStart.UNDISPATCHED) {
+            reader.withCatalogueRead(prefix) { request ->
+                release.await()
+                reader.seedAll(
+                    listOf(old, new, same, untouched, rendered).associateWith { Position(22) },
+                    request,
+                )
+            }
+        }
+        assertTrue(menu.mark(mapOf(old to Position(), new to done, same to done)) {})
+        release.complete(Unit)
+        delayed.await()
+        assertEquals(Position(), reader.read(old).openingPosition)
+        assertEquals(done, reader.read(new).seededCataloguePosition(Position(22)))
+        assertEquals(done, reader.read(same).openingPosition)
+        assertEquals(Position(22), reader.read(untouched).openingPosition)
+        assertEquals(Position(7), reader.read(rendered).localPosition)
+        assertEquals(Position(22), reader.read(rendered).seededCataloguePosition(Position(22)))
+        reader.withCatalogueRead(prefix) { fresh ->
+            reader.seedAll(mapOf(old to Position(18), new to Position(9), same to Position()), fresh)
+        }
+        assertEquals(Position(18), reader.read(old).openingPosition)
+        assertEquals(Position(9), reader.read(new).openingPosition)
+        assertEquals(Position(), reader.read(same).openingPosition)
+    }
+
+    @Test
+    fun catalogueFinishingDuringMarkDoesNotCountAsAnInterveningPageTurn() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val prefix = "komga://book/directory-write/"
+        val book = prefix + "1"
+        journal.withCatalogueRead(prefix) { request ->
+            val result = journal.markOutcome(mapOf(book to Position())) {
+                journal.seedAll(mapOf(book to Position(23)), request)
+            }
+            assertEquals(MarkOutcome.Applied, result)
+        }
+        assertEquals(Position(), journal.read(book).openingPosition)
+    }
+
+    @Test
+    fun failedAndOtherAccountMarksDoNotBlockAValidDirectoryRefresh() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val prefix = "komga://book/directory-a/"
+        val book = prefix + "1"
+        val other = "komga://book/directory-b/1"
+        journal.withCatalogueRead(prefix) { request ->
+            val failure = runCatching { journal.mark(mapOf(book to Position())) { throw IOException("failed") } }
+            assertTrue(failure.exceptionOrNull() is IOException)
+            assertTrue(journal.mark(mapOf(other to Position(64, true))) {})
+            journal.seedAll(mapOf(book to Position(12), other to Position(5)), request)
+        }
+        assertEquals(Position(12), journal.read(book).openingPosition)
+        assertEquals(Position(64, true), journal.read(other).openingPosition)
+    }
+
+    @Test
     fun menuMarksSkipPendingProgressAndNeverReplaceAnInterveningPageTurn() = runTest {
         val key = "komga://book/test/book"
         val journal = ProgressJournal(journalContext())
@@ -87,6 +354,43 @@ class KomgaProgressDeliveryTest {
         assertFalse(journal.mark(targets) { journal.record(key, Position(14), scheduleNow = false) })
         assertFalse(journal.mark(targets) { error("do not send") })
         assertEquals(Position(14), journal.read(key).pending)
+    }
+
+    @Test
+    fun markingBooksAndSeriesExposesAStatusForTheShelfFailureMessage() = runBlocking {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .message("Unavailable").code(503).body("".toResponseBody()).build()
+        }.build()
+        val client = KomgaApiClient(KomgaConnection(baseUrl = "https://fixture.invalid"), http)
+        val requests = listOf<suspend () -> Unit>(
+            { client.deleteReadProgress("book") },
+            { client.markSeriesRead("series") },
+            { client.markSeriesUnread("series") },
+        )
+        for (request in requests) {
+            val error = runCatching { request() }.exceptionOrNull()
+            assertEquals(503, (error as? KomgaException)?.statusCode)
+        }
+    }
+
+    @Test
+    fun acceptedSeriesWriteIsNotRetryableWhenALocalPageChangesDuringSend() = runTest {
+        val book = "komga://book/test/1"
+        val sibling = "komga://book/test/2"
+        val journal = ProgressJournal(journalContext())
+        journal.seed(book, Position(5))
+        journal.seed(sibling, Position(8))
+        val targets = mapOf(book to Position(), sibling to Position())
+        val accepted = journal.markOutcome(targets) {
+            journal.record(book, Position(6), scheduleNow = false)
+        }
+        assertEquals(MarkOutcome.AcceptedWithLocalChange, accepted)
+        assertEquals(Position(6), journal.read(book).pending)
+        assertEquals(Position(), journal.read(sibling).openingPosition)
+        assertEquals(MarkOutcome.Blocked, journal.markOutcome(targets) { error("must not send") })
+        assertEquals(MarkOutcome.Applied, journal.markOutcome(mapOf(sibling to Position(64, true))) {})
+        assertEquals(Position(64, true), journal.read(sibling).openingPosition)
     }
 
     @Test
@@ -133,6 +437,91 @@ class KomgaProgressDeliveryTest {
         journal.record(key, Position(9), scheduleNow = false)
         journal.seedAll(mapOf(key to Position(15)))
         assertEquals(BookProgress(Position(6), Position(9)), journal.read(key))
+    }
+
+    @Test
+    fun shorterCachedEditionCannotCompleteALongerBookButStillUploadsItsRealPage() = runTest {
+        val client = directoryClient()
+        val journal = ProgressJournal(journalContext())
+        journal.seed(key, Position(3))
+        journal.record(key, Position(4, completed = true), scheduleNow = false)
+        coEvery { client.getBook("7", true) } returns sixthPage.copy(
+            media = MediaDto(pagesCount = 16), readProgress = ReadProgressDto(page = 3),
+        )
+        coEvery { client.updateReadProgress("7", 4, false) } returns Unit
+        assertTrue(syncKomgaProgress(key, journal, client))
+        coVerify(exactly = 1) { client.updateReadProgress("7", 4, false) }
+        coVerify(exactly = 0) { client.updateReadProgress(any(), any(), true) }
+        assertEquals(BookProgress(Position(4)), journal.read(key))
+    }
+
+    @Test
+    fun unknownOrMatchingPageCountPreservesNormalCompletion() = runTest {
+        for (count in listOf(0, 4)) {
+            val client = directoryClient()
+            val journal = ProgressJournal(journalContext())
+            journal.seed(key, Position(3))
+            journal.record(key, Position(4, true), scheduleNow = false)
+            coEvery { client.getBook("7", true) } returns sixthPage.copy(
+                media = MediaDto(pagesCount = count), readProgress = ReadProgressDto(page = 3),
+            )
+            coEvery { client.updateReadProgress("7", 4, true) } returns Unit
+            assertTrue(syncKomgaProgress(key, journal, client))
+            coVerify(exactly = 1) { client.updateReadProgress("7", 4, true) }
+            assertEquals(BookProgress(Position(4, true)), journal.read(key))
+        }
+    }
+
+    @Test
+    fun foregroundReviewReconcilesOldCompletionWithoutLosingANewerPageTurn() {
+        for (turnAgain in listOf(false, true)) {
+            val journal = ProgressJournal(journalContext())
+            journal.seed(key, Position(3))
+            journal.record(key, Position(4, true), scheduleNow = false)
+            assertTrue(journal.beginSend(key, journal.read(key)))
+            if (turnAgain) journal.record(key, Position(5), scheduleNow = false)
+            val result = journal.review(key, journal.read(key), Position(4), pageCount = 16)
+            val expected = BookProgress(Position(4), pending = Position(5).takeIf { turnAgain })
+            assertEquals(expected, result)
+            assertEquals(expected, journal.read(key))
+        }
+    }
+
+    @Test
+    fun differentEditionStillRespectsRemoteAcknowledgmentsAndConcurrentEdits() = runTest {
+        for (remote in listOf(Position(4), Position(16, true), Position(6))) {
+            val client = directoryClient()
+            val journal = ProgressJournal(journalContext())
+            journal.seed(key, Position(3))
+            journal.record(key, Position(4, true), scheduleNow = false)
+            coEvery { client.getBook("7", true) } returns sixthPage.copy(
+                media = MediaDto(pagesCount = 16), readProgress = ReadProgressDto(remote.page, remote.completed),
+            )
+            assertTrue(syncKomgaProgress(key, journal, client))
+            coVerify(exactly = 0) { client.updateReadProgress(any(), any(), any()) }
+            val expected = if (remote == Position(6)) {
+                BookProgress(Position(3), pending = Position(4), conflict = remote)
+            } else BookProgress(remote)
+            assertEquals(expected, journal.read(key))
+        }
+    }
+
+    @Test
+    fun longerOfflineCopyRetainsItsPendingPageWithoutSendingAnInvalidEnd() = runTest {
+        for (local in listOf(Position(16, true), Position(12), Position(4))) {
+            val client = directoryClient()
+            val journal = ProgressJournal(journalContext())
+            journal.seed(key, Position(3))
+            journal.record(key, local, scheduleNow = false)
+            coEvery { client.getBook("7", true) } returns sixthPage.copy(
+                media = MediaDto(pagesCount = 4), readProgress = ReadProgressDto(page = 3),
+            )
+            val error = runCatching { syncKomgaProgress(key, journal, client) }.exceptionOrNull()
+            assertTrue(error is KomgaProgressOutOfRange)
+            assertTrue(shouldDropKomgaProgressRetry(requireNotNull(error), 0))
+            assertEquals(BookProgress(Position(3), Position(local.page)), journal.read(key))
+            coVerify(exactly = 0) { client.updateReadProgress(any(), any(), any()) }
+        }
     }
 
     @Test

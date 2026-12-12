@@ -1,0 +1,27 @@
+<resources>
+    <string name="download_count_only">Downloaded books · %1$d</string>
+    <string name="download_availability">Available · %1$d  /  Unavailable · %2$d</string>
+    <string name="download_unavailable">Local file unavailable</string>
+    <string name="download_check_storage">Some downloads are unavailable. Check the files or grant access to the original folder in Settings → Storage.</string>
+    <string name="download_remove_title">Delete local downloads?</string>
+    <string name="download_remove_book">Remove “%2$s” from “%1$s” on this device? Reading progress and server files will be kept.</string>
+    <string name="download_remove_series">Delete all accessible downloads of “%1$s” (%2$d) from this device? Reading progress and server files will be kept.</string>
+    <string name="download_removing">Removing local copies…</string>
+    <string name="download_remove_failed">Could not remove %1$d. The files may have changed, be in use or be unavailable. Refresh to check.</string>
+    <string name="download_delete_named">Delete local download of %1$s</string>
+    <string name="download_expanded">Expanded</string>
+    <string name="download_collapsed">Collapsed</string>
+    <string name="download_again">Download again</string>
+    <string name="download_again_title">Download this book again?</string>
+    <string name="download_again_named">%1$s is downloaded. Download again</string>
+    <string name="download_start_named">Download %1$s</string>
+    <string name="download_retry_named">Retry download of %1$s</string>
+    <string name="download_active_named">Downloading %1$s</string>
+    <string name="download_file_changed">Copy changed. Download again in Lists.</string>
+    <string name="download_changed">Local copy changed</string>
+    <string name="download_changed_hint">Some files have changed. Expand the series to download those books again.</string>
+    <string name="download_replace_named">Download %1$s again</string>
+    <string name="download_replace_failed">Local copy kept. %1$s</string>
+    <string name="download_record_changed">The download record changed. Refresh and try again.</string>
+    <string name="download_again_message">The local copy of “%1$s” will be replaced once the new file passes verification. Your progress will be kept.</string>
+</resources>

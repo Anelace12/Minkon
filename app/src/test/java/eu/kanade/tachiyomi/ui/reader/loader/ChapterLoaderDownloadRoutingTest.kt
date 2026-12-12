@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import app.mihonsy.komga.data.download.KomgaDownloadEntry
+import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.smb.SmbCoverCache
 import app.mihonsy.komga.data.webdav.WebDavCoverCache
 import app.mihonsy.komga.source.KomgaSource
@@ -21,10 +22,17 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import mihon.core.common.archive.ArchiveHandle
 import mihon.core.common.archive.indexedArchiveHandle
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -34,6 +42,8 @@ import tachiyomi.source.local.io.Format
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import java.io.File
+import java.io.IOException
+import java.util.zip.ZipException
 
 class ChapterLoaderDownloadRoutingTest {
     private val manga = Manga.create().copy(ogTitle = "Fixture series", source = 42L)
@@ -88,10 +98,13 @@ class ChapterLoaderDownloadRoutingTest {
     fun komgaUsesSourceScopedWholeBookDownloadWithoutResolvingGenericDownloads() {
         val manager = unusedManager()
         val source = komgaSource()
-        val book = directory.resolve("fixture.cbz").apply { createNewFile() }
+        val book = directory.resolve("fixture.cbz").apply { writeText("Mocked archive") }
         every { komgaDownloads.getString("fixture", null) } returns
             Json.encodeToString(KomgaDownloadEntry(status = "completed", path = book.absolutePath))
-        val application = mockk<Application> { every { externalCacheDir } returns directory }
+        val application = mockk<Application> {
+            every { externalCacheDir } returns directory
+            every { getString(eu.kanade.tachiyomi.R.string.download_file_changed) } returns "Changed"
+        }
         val prefs = mockk<ReaderPreferences> {
             every { archiveReaderMode.get() } returns ReaderPreferences.ArchiveReaderMode.LOAD_FROM_FILE
         }
@@ -103,12 +116,111 @@ class ChapterLoaderDownloadRoutingTest {
             every { Injekt } returns inject
             every { any<UniFile>().indexedArchiveHandle(context) } returns mockk(relaxed = true)
 
-            assertInstanceOf(ArchivePageLoader::class.java, loader(source, manager).getPageLoader(chapter))
+            val archive = assertInstanceOf(ArchivePageLoader::class.java, loader(source, manager).getPageLoader(chapter))
+            try {
+                archive.verifyResumePage(0, 1)
+                archive.verifyResumePage(11, 12)
+                assertThrows(IOException::class.java) { archive.verifyResumePage(12, 12) }
+                assertThrows(IOException::class.java) { archive.verifyResumePage(27, 1) }
+            } finally {
+                archive.recycle()
+            }
             verify(exactly = 1) { source.forUrl("book/fixture") }
             verify(exactly = 1) { komgaDownloads.getString("fixture", null) }
         }
         verify(exactly = 0) { provider.findChapterDir(any(), any(), any(), any(), any()) }
         assertFalse(manager.isInitialized())
+    }
+
+    @Test
+    fun explicitStartsOverrideLegacyHistoryAndCompletedVolumesKeepTheirLastPageSemantics() {
+        assertEquals(0, legacyResumeIndex(requested = 0, saved = 27, completed = false))
+        assertEquals(12, legacyResumeIndex(requested = 12, saved = 27, completed = false))
+        assertEquals(27, legacyResumeIndex(requested = null, saved = 27, completed = false))
+        assertNull(legacyResumeIndex(requested = 63, saved = 63, completed = true))
+    }
+
+    @Test
+    fun komgaRefusesAnEmptyOrTruncatedLocalFileBeforeStartingTheReader() {
+        val manager = unusedManager()
+        val source = komgaSource()
+        val book = directory.resolve("fixture.cbz").apply { createNewFile() }
+        every { context.getString(eu.kanade.tachiyomi.R.string.download_file_changed) } returns "Changed"
+        every { komgaDownloads.getString("fixture", null) } returns
+            Json.encodeToString(KomgaDownloadEntry("completed", book.absolutePath, total = 100, pageCount = 64))
+        for (length in listOf(0, 50, 150)) {
+            book.writeBytes(ByteArray(length))
+            assertThrows(IOException::class.java) { loader(source, manager).getPageLoader(chapter) }
+        }
+        assertFalse(manager.isInitialized())
+    }
+
+    @Test
+    fun unreadableArchiveIsRecheckedButInterruptedReadsDoNotFlagTheCopy() {
+        val entry = installCopy()
+        val loader = loader(komgaSource(), unusedManager())
+        val store = KomgaDownloadStore(context, "fixture-partition")
+        mockkStatic("mihon.core.common.archive.ArchiveReaderKt") {
+            for (error in listOf(IOException(), SecurityException(), CancellationException(), OutOfMemoryError())) {
+                every { any<UniFile>().indexedArchiveHandle(context) } throws error
+                assertSame(error, assertThrows(error.javaClass) { loader.getPageLoader(chapter) })
+                assertEquals(entry, store.getStatus("fixture"))
+            }
+            val invalid = ZipException("Invalid archive")
+            every { any<UniFile>().indexedArchiveHandle(context) } throws invalid
+            assertSame(invalid, assertThrows(IOException::class.java) { loader.getPageLoader(chapter) }.cause)
+            val flagged = entry.copy(recheckPages = true)
+            assertEquals(flagged, store.getStatus("fixture"))
+            assertTrue(requireNotNull(store.localCopy(flagged)).changed)
+            every { any<UniFile>().indexedArchiveHandle(context) } throws IOException("Provider busy")
+            assertNull(store.localCopy(flagged))
+            every { any<UniFile>().indexedArchiveHandle(context) } throws CancellationException()
+            assertThrows(CancellationException::class.java) { store.localCopy(flagged) }
+        }
+    }
+
+    @Test
+    fun archiveDirectoryFailureAfterOpenAlsoFlagsTheConfirmedCopy() {
+        val entry = installCopy()
+        val archive = mockk<ArchiveHandle>(relaxed = true)
+        val failure = ZipException("Invalid directory")
+        every { archive.useEntries<List<*>>(any()) } throws failure
+        val application = mockk<Application> { every { externalCacheDir } returns directory }
+        val prefs = mockk<ReaderPreferences> {
+            every { archiveReaderMode.get() } returns ReaderPreferences.ArchiveReaderMode.LOAD_FROM_FILE
+        }
+        val inject = mockk<InjektScope> {
+            every { getInstance<Application>(Application::class.java) } returns application
+            every { getInstance<ReaderPreferences>(ReaderPreferences::class.java) } returns prefs
+        }
+        mockkStatic("mihon.core.common.archive.ArchiveReaderKt", "uy.kohesive.injekt.InjektKt") {
+            every { Injekt } returns inject
+            every { any<UniFile>().indexedArchiveHandle(context) } returns archive
+            val pages = loader(komgaSource(), unusedManager()).getPageLoader(chapter)
+            try {
+                assertSame(failure, assertThrows(IOException::class.java) { runBlocking { pages.getPages() } }.cause)
+            } finally {
+                pages.recycle()
+            }
+            verify(exactly = 1) { archive.close() }
+            assertEquals(
+                entry.copy(recheckPages = true),
+                KomgaDownloadStore(context, "fixture-partition").getStatus("fixture"),
+            )
+        }
+    }
+
+    private fun installCopy(): KomgaDownloadEntry {
+        val book = directory.resolve("fixture.cbz").apply { writeBytes(ByteArray(100)) }
+        val entry = KomgaDownloadEntry("completed", book.absolutePath, total = 100, pageCount = 64)
+        var raw = Json.encodeToString(entry)
+        val editor = mockk<SharedPreferences.Editor>()
+        every { context.getString(eu.kanade.tachiyomi.R.string.download_file_changed) } returns "Changed"
+        every { komgaDownloads.getString("fixture", null) } answers { raw }
+        every { komgaDownloads.edit() } returns editor
+        every { editor.putString("fixture", any()) } answers { raw = secondArg(); editor }
+        every { editor.commit() } returns true
+        return entry
     }
 
     @Test
