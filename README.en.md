@@ -1,19 +1,19 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon cat and book icon"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">An Android comic reader designed for E Ink, phones and tablets.</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/latest"><strong>Download the latest stable release</strong></a> · <a href="release-notes/v0.5.0.md">What’s new in 0.5.0</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-0.5.0.apk"><strong>Download Minkon 0.5.0</strong></a> · <a href="release-notes/v0.5.0.md">What’s new in 0.5.0</a> · <a href="README.md">简体中文</a></p>
 
 Minkon grew out of reading a personal Komga library on an iReader Air 3 Pro. Browse the shelf one screen at a time and pick up your last book from Recent. Bring your own comics from a server, a NAS or a folder on your device. Local reading works without a server.
 
 <p align="center">
   <img src=".github/readme-images/recent-050.png" width="29%" alt="Continue reading and source groups on Recent">
-  <img src=".github/readme-images/reader-050.png" width="29%" alt="Reader toolbar and page navigation">
-  <img src=".github/readme-images/eink-050.png" width="29%" alt="E Ink settings in the reader">
+  <img src="docs/ui-qa/v0.5.0-hud/emulator/api35-ff0d3b93-toolbar.png" width="29%" alt="Reader toolbar and page navigation">
+  <img src="docs/ui-qa/v0.5.0-hud/emulator/api35-ff0d3b93-slot.png" width="29%" alt="Header and footer editor with Wi-Fi and battery preview">
 </p>
 
 ## Install or upgrade
 
-**This branch contains the unpublished 0.5.0 release candidate.** To install Minkon now, use the [latest stable release](https://github.com/Anelace12/Minkon/releases/latest). This guide describes 0.5.0. The two links below will work once the [v0.5.0 release](https://github.com/Anelace12/Minkon/releases/tag/v0.5.0) is public.
+For reading comics, install the first APK only. See the [v0.5.0 release](https://github.com/Anelace12/Minkon/releases/tag/v0.5.0) or download the [SHA-256 checksums](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/SHA256SUMS.txt).
 
 | File | What to install |
 | --- | --- |

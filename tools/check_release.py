@@ -36,8 +36,12 @@ def check_copy(version, reader_name, settings_name):
         text = (ROOT / file).read_text()
         require(f"Anelace12/Minkon/releases/tag/v{version}" in text, f"Check release tag in {file}")
         for ref in re.findall(r'<img [^>]*src="([^"]+)"', text):
+            raw = f"https://raw.githubusercontent.com/Anelace12/Minkon/v{version}/"
+            if file.startswith("release-notes/"):
+                require(ref.startswith(raw), f"Release images must use the tagged source in {file}: {ref}")
+                ref = ref.removeprefix(raw)
             require((ROOT / ref).is_file(), f"Missing screenshot in {file}: {ref}")
-        for name in (reader_name, settings_name):
+        for name in (reader_name, settings_name, "SHA256SUMS.txt"):
             require(f"Anelace12/Minkon/releases/download/v{version}/{name}" in text, f"Check {name} link in {file}")
 
 

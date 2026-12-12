@@ -10,6 +10,7 @@
         <changelogtext>阅读选项更紧凑。点工具栏或「设置 → 显示」里的「页眉与页脚」，可预览布局、设置带框电量，或将 Wi-Fi 和电量放在同一格。</changelogtext>
         <changelogtext>整卷下载使用当前书籍所属的 Komga 来源，校验文件后才标记完成。离线前请确认「已下载」。</changelogtext>
         <changelogtext>编辑 Komga 连接会保留服务路径，默认端口可留空。带凭据恢复 WebDAV 时区分账号和路径大小写。迁移登录信息请使用加密备份。</changelogtext>
+        <changelogtext>从 Komga 目录切卷时保留该卷进度。恢复 SMB 或 WebDAV 历史会跳过无法确认账号的冲突记录。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.4.0" changeDate="December 2,2026">
         <changelogtext>阅读时按页数和时间合并 Komga 进度更新，离开阅读器时补传。</changelogtext>

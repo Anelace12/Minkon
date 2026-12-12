@@ -16,6 +16,7 @@
         <changelogtext>Reader options take up less space. Open Header &amp; footer from the toolbar or Settings → View to preview the layout and show Wi-Fi alongside the battery percentage inside a battery icon.</changelogtext>
         <changelogtext>Whole-book downloads use the open book’s Komga source and check the file before marking it complete. Look for Downloaded before going offline.</changelogtext>
         <changelogtext>Komga edits preserve the base path. Leave default ports blank. WebDAV restores with credentials distinguish accounts and case-sensitive paths. Use an encrypted backup to move login details.</changelogtext>
+        <changelogtext>Switching volumes from the Komga chapter list respects saved progress. Restoring SMB or WebDAV history skips conflicting records when the account cannot be verified.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.4.0" changeDate="December 2,2026">
         <changelogtext>Komga progress updates are batched while reading and flushed when leaving the reader.</changelogtext>

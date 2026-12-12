@@ -15,6 +15,7 @@
         <changelogtext>閱讀選項更精簡。點選工具列或「設定 → 顯示」中的「頁首與頁尾」，可預覽版面、設定帶框電量，或將 Wi-Fi 和電量放在同一格。</changelogtext>
         <changelogtext>整卷下載使用目前書籍所屬的 Komga 來源，驗證檔案後才標記完成。離線前請確認「已下載」。</changelogtext>
         <changelogtext>編輯 Komga 連線會保留服務路徑，預設連接埠可留空。還原含憑證的 WebDAV 備份時會區分帳號和路徑大小寫。移轉登入資訊請使用加密備份。</changelogtext>
+        <changelogtext>從 Komga 目錄切換卷冊時保留該卷進度。還原 SMB 或 WebDAV 記錄時會略過無法確認帳號的衝突項目。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.4.0" changeDate="December 2,2026">
         <changelogtext>閱讀時依頁數與時間合併 Komga 進度更新，離開閱讀器時補傳。</changelogtext>
