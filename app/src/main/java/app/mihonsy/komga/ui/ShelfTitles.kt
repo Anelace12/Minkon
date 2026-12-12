@@ -1,6 +1,8 @@
 package app.mihonsy.komga.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,6 +16,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
 import eu.kanade.tachiyomi.R
@@ -94,10 +97,25 @@ internal fun RecentShelfTitle(title: String, featured: Boolean, compact: Boolean
     } else {
         Column(modifier.clearAndSetSemantics { text = AnnotatedString(title) }) {
             ShelfSeriesTitle(parts.first, style = style)
-            Text(
-                parts.second, style = MaterialTheme.typography.bodyMedium,
-                maxLines = if (featured) 2 else 1, overflow = TextOverflow.Ellipsis,
-            )
+            val volume = parts.second
+            // Wrap between the volume number and subtitle, never just before the last glyph.
+            if (featured && " · " in volume) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        volume.substringBefore(" · "), modifier = Modifier.alignByBaseline(),
+                        style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        volume.substringAfter(" · "), modifier = Modifier.alignByBaseline(),
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    volume, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (featured) 2 else 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

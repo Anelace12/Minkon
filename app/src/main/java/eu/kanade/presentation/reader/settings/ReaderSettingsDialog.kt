@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import eu.kanade.domain.ui.UiPreferences
@@ -54,9 +55,12 @@ fun ReaderSettingsDialog(
         add(androidString(R.string.ui_tab_more))
     }
     val pagerState = rememberPagerState { tabTitles.size }
+    // On short landscape windows the scope selector otherwise takes the entire
+    // first screen. Leave space for the current mode without shrinking the controls.
+    val compactHeight = LocalConfiguration.current.screenHeightDp < 480
 
     TabbedDialog(
-        modifier = Modifier.fillMaxHeight(0.75f),
+        modifier = Modifier.fillMaxHeight(if (compactHeight) 0.96f else 0.75f),
         onDismissRequest = onDismissRequest,
         tabTitles = tabTitles,
         pagerState = pagerState,
@@ -78,7 +82,7 @@ fun ReaderSettingsDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = TabbedDialogPaddings.Vertical)
+                .padding(vertical = if (compactHeight) 4.dp else TabbedDialogPaddings.Vertical)
                 .then(if (page == 0) Modifier else Modifier.verticalScroll(rememberScrollState())),
         ) {
             when (page) {

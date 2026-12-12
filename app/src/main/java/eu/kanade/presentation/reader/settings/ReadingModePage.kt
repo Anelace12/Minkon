@@ -2,6 +2,7 @@ package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
@@ -83,7 +84,7 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
         }
         val selectedSettings = choice.resolve(viewerSettingsForMode(readyMode))
         // Keep scrolling labels clear of the sheet's rounded bottom corners.
-        LazyColumn(Modifier.fillMaxSize().padding(bottom = 12.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
             item {
                 Column {
                     ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
