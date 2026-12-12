@@ -881,16 +881,14 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * Called when the user is going to load the prev/next chapter through the toolbar buttons.
      */
-    private suspend fun loadAdjacent(chapter: ReaderChapter) {
-        val loader = loader ?: return
+    private suspend fun loadAdjacent(chapter: ReaderChapter): ReaderChapter? {
+        val loader = loader ?: return null
 
         logcat { "Loading adjacent ${chapter.chapter.url}" }
 
         mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
         try {
-            withIOContext {
-                loadChapter(loader, chapter)
-            }
+            return withIOContext { loadChapter(loader, chapter).currChapter }
         } catch (e: Throwable) {
             if (e is CancellationException) {
                 throw e
@@ -905,24 +903,29 @@ class ReaderViewModel @JvmOverloads constructor(
             // Komiho: 失败原因是「本地文件已被删除/移走」时，不把用户钉在报错页 ——
             // 沿同一方向继续找第一个仍存在的章节并打开（列表是打开阅读器时的快照，
             // 阅读期间被删的章节仍在里面）。
-            if (openNextExistingLocalChapter(loader, chapter)) return
+            return openNextExistingLocalChapter(loader, chapter)
         } finally {
+            if (_openingChapterId != getCurrentChapter()?.chapter?.id) {
+                _chapterOpening.value = false
+                _openingChapterId = null
+                _chapterCaching.value = false
+            }
             mutableState.update { it.copy(isLoadingAdjacentChapter = false) }
         }
     }
 
     /**
      * Komiho: [failed] 确认已从磁盘消失时，沿原方向（下一章 / 上一章）跳到第一个仍存在的
-     * 章节并打开。返回 true = 已经改打开别的章节。
+     * 章节并打开。返回实际打开的章节。
      *
      * 只在「确认不存在」时生效：判不了的情况按原来的失败处理，避免把权限问题、损坏文件
      * 误当成「这章没了」静默跳过。
      */
-    private suspend fun openNextExistingLocalChapter(loader: ChapterLoader, failed: ReaderChapter): Boolean {
-        val existing = localExistingChapterUrls(manga ?: return false) ?: return false
-        if (chapterExistsLocally(failed.chapter.url, existing)) return false
+    private suspend fun openNextExistingLocalChapter(loader: ChapterLoader, failed: ReaderChapter): ReaderChapter? {
+        val existing = localExistingChapterUrls(manga ?: return null) ?: return null
+        if (chapterExistsLocally(failed.chapter.url, existing)) return null
         val failedIndex = chapterList.indexOf(failed)
-        if (failedIndex < 0) return false
+        if (failedIndex < 0) return null
         val currentIndex = getCurrentChapter()?.let { chapterList.indexOf(it) } ?: -1
         val step = if (failedIndex > currentIndex) 1 else -1
         var i = failedIndex + step
@@ -932,7 +935,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 return try {
                     withIOContext { loadChapter(loader, candidate) }
                     logcat { "跳过已删除的本地章节 ${failed.chapter.url} → ${candidate.chapter.url}" }
-                    true
+                    candidate
                 } catch (e: Throwable) {
                     if (e is CancellationException) throw e
                     eu.kanade.tachiyomi.diagnostic.DiagLog.e(
@@ -940,12 +943,12 @@ class ReaderViewModel @JvmOverloads constructor(
                         "跳过缺失章节后仍失败 chapter=${candidate.chapter.url}",
                         e,
                     )
-                    false
+                    null
                 }
             }
             i += step
         }
-        return false
+        return null
     }
 
     /**
@@ -1631,17 +1634,17 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * Called from the activity to load and set the next chapter as active.
      */
-    suspend fun loadNextChapter() {
-        val nextChapter = state.value.viewerChapters?.nextChapter ?: return
-        loadAdjacent(nextChapter)
+    suspend fun loadNextChapter(): ReaderChapter? {
+        val target = state.value.viewerChapters?.nextChapter ?: return null
+        return loadAdjacent(target)
     }
 
     /**
      * Called from the activity to load and set the previous chapter as active.
      */
-    suspend fun loadPreviousChapter() {
-        val prevChapter = state.value.viewerChapters?.prevChapter ?: return
-        loadAdjacent(prevChapter)
+    suspend fun loadPreviousChapter(): ReaderChapter? {
+        val target = state.value.viewerChapters?.prevChapter ?: return null
+        return loadAdjacent(target)
     }
 
     /**

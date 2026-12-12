@@ -1831,8 +1831,10 @@ class ReaderActivity : BaseActivity() {
      */
     private fun loadNextChapter() {
         lifecycleScope.launch {
-            viewModel.loadNextChapter()
-            moveToPageIndex(0)
+            val previous = viewModel.state.value.currentChapter
+            val loaded = viewModel.loadNextChapter()
+            val state = viewModel.state.value
+            firstPageAfterSwitch(previous, loaded, state.currentChapter)?.let { state.viewer?.moveToPage(it) }
         }
     }
 
@@ -1842,8 +1844,10 @@ class ReaderActivity : BaseActivity() {
      */
     private fun loadPreviousChapter() {
         lifecycleScope.launch {
-            viewModel.loadPreviousChapter()
-            moveToPageIndex(0)
+            val previous = viewModel.state.value.currentChapter
+            val loaded = viewModel.loadPreviousChapter()
+            val state = viewModel.state.value
+            firstPageAfterSwitch(previous, loaded, state.currentChapter)?.let { state.viewer?.moveToPage(it) }
         }
     }
 

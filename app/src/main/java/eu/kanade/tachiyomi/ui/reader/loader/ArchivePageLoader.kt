@@ -21,6 +21,12 @@ import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
 import java.io.File
 
+// The archive is already sorted. Different subdirectories often contain the same filenames.
+internal fun archiveDiskName(index: Int, path: String): String {
+    val extension = path.substringAfterLast('.', "").takeIf { it.length in 1..12 && it.all(Char::isLetterOrDigit) }
+    return index.toString().padStart(10, '0') + (extension?.let { ".$it" } ?: "")
+}
+
 /**
  * Loader used to load a chapter from an archive file.
  */
@@ -53,15 +59,11 @@ internal class ArchivePageLoader(private val reader: ArchiveHandle) : PageLoader
                 entries
                     .filter { it.isFile && sniffIsImage(it) }
                     .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
-                    .forEach { entry ->
-                        File(tmpDir, entry.name.substringAfterLast("/"))
-                            .also { it.createNewFile() }
-                            .outputStream()
-                            .use { output ->
-                                reader.getInputStream(entry.name)?.use { input ->
-                                    input.copyTo(output)
-                                }
-                            }
+                    .forEachIndexed { index, entry ->
+                        val destination = File(tmpDir, archiveDiskName(index, entry.name))
+                        val input = checkNotNull(reader.getInputStream(entry.name)) { "Unreadable archive page" }
+                        val size = input.use { stream -> destination.outputStream().use { stream.copyTo(it) } }
+                        check(size > 0) { "Empty archive page" }
                     }
             }
         }

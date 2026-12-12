@@ -75,6 +75,17 @@ class RenderedPageProgressTest {
         }
     }
 
+    @Test
+    fun failedOrSupersededToolbarSwitchCannotRewindTheVisibleChapter() {
+        val old = pages.first().chapter
+        val next = chapterPages().first().chapter
+        assertNull(firstPageAfterSwitch(old, null, old))
+        assertNull(firstPageAfterSwitch(old, old, old))
+        assertNull(firstPageAfterSwitch(old, next, old))
+        assertNull(firstPageAfterSwitch(old, next, chapterPages().first().chapter))
+        assertEquals(next.pages!!.first(), firstPageAfterSwitch(old, next, next))
+    }
+
     private fun chapterPages(): List<ReaderPage> {
         val chapter = ReaderChapter(mockk<Chapter>())
         val pages = List(4) { ReaderPage(it).also { page -> page.chapter = chapter } }

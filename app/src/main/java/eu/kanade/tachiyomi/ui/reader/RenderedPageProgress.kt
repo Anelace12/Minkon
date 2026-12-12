@@ -2,8 +2,16 @@ package eu.kanade.tachiyomi.ui.reader
 
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import java.util.WeakHashMap
+
+/** A failed or superseded toolbar request must never seek within the chapter left on screen. */
+internal fun firstPageAfterSwitch(
+    previous: ReaderChapter?,
+    loaded: ReaderChapter?,
+    current: ReaderChapter?,
+): ReaderPage? = loaded?.takeIf { it !== previous && it === current }?.pages?.firstOrNull()
 
 internal fun restoredPageIndex(saved: LongArray?, chapterId: Long?, incognito: Boolean): Int? {
     if (incognito || saved == null || saved.size != 2 || saved[0] != chapterId) return null
