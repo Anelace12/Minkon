@@ -1114,7 +1114,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * if the event was handled, false otherwise.
      */
     override fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (pageKeys.handle(event, config)) return true
+        if (pageKeys.handle(event, config, activity.viewModel.state.value.menuVisible)) return true
         val isUp = event.action == KeyEvent.ACTION_UP
         val ctrlPressed = event.metaState.and(KeyEvent.META_CTRL_ON) > 0
 

@@ -17,7 +17,10 @@ class ReaderPageKeysTest {
         time: Long = 1000,
         enabled: Boolean = true,
         inverted: Boolean = false,
-    ) = keys.handle(code, action, repeat, time, enabled, inverted)
+        toolbar: Boolean = true,
+        downTime: Long = 1000,
+        canceled: Boolean = false,
+    ) = keys.handle(code, action, repeat, time, enabled, inverted, toolbar, downTime, canceled)
 
     @Test
     fun volumeKeysConsumeTheWholePressAndTurnOnceEvenIfTheToolbarClosesOnDown() {
@@ -59,5 +62,26 @@ class ReaderPageKeysTest {
         assertTrue(press(code, KeyEvent.ACTION_UP, time = 1201))
         assertTrue(press(code, time = 1210))
         assertEquals(3, turns.size)
+    }
+
+    @Test
+    fun recoverOnlyDedicatedReleasesWhosePressWasUsedToFocusTheToolbar() {
+        assertTrue(press(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.ACTION_UP))
+        assertTrue(press(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.ACTION_UP))
+        assertTrue(press(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_UP))
+        assertTrue(press(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.ACTION_UP, canceled = true))
+        assertTrue(press(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.ACTION_UP, toolbar = false))
+        assertEquals(listOf("down", "up"), turns)
+    }
+
+    @Test
+    fun normalAndRepeatedPageKeysNeverTurnAgainOnRelease() {
+        val code = KeyEvent.KEYCODE_PAGE_DOWN
+        assertTrue(press(code))
+        assertTrue(press(code, repeat = 1, time = 1100))
+        assertTrue(press(code, KeyEvent.ACTION_UP, time = 1150))
+        assertEquals(listOf("down"), turns)
+        assertTrue(press(code, KeyEvent.ACTION_UP, time = 1400, downTime = 1300, inverted = true))
+        assertEquals(listOf("down", "up"), turns)
     }
 }

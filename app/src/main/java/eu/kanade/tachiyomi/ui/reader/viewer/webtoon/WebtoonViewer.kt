@@ -569,7 +569,7 @@ class WebtoonViewer(
      * if the event was handled, false otherwise.
      */
     override fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (pageKeys.handle(event, config)) return true
+        if (pageKeys.handle(event, config, activity.viewModel.state.value.menuVisible)) return true
         val isUp = event.action == KeyEvent.ACTION_UP
 
         when (event.keyCode) {
