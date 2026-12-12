@@ -23,6 +23,17 @@ class LibraryShelfSnapshotsTest {
     @TempDir lateinit var folder: File
 
     @Test
+    fun oneRetryCoversBothFailuresButFilteredShelvesAreIndependentOfTheDirectory() {
+        val query = LibraryShelfQuery("alice", "A", null, null, "name,asc", "name,asc", ReadFilter.All)
+        assertEquals(LibraryShelfFailure(1, true), query.failure(directoryError = 1, seriesError = 2))
+        assertEquals(LibraryShelfFailure(1, true), query.failure(directoryError = 1, seriesError = null))
+        assertEquals(LibraryShelfFailure(2, false), query.failure(directoryError = null, seriesError = 2))
+        val filtered = query.copy(libraryId = null, filterType = "tag", filterValue = "test")
+        assertEquals(LibraryShelfFailure(2, false), filtered.failure(directoryError = 1, seriesError = 2))
+        assertNull(filtered.failure(directoryError = 1, seriesError = null))
+    }
+
+    @Test
     fun coldShelfRestoresOnlyCompletedPagesForTheSameQueryAndAccount() = runTest {
         val disk = TabSnapshotDisk(folder)
         val cache = TabDataCache<String, List<SeriesDto>>(this, 2)

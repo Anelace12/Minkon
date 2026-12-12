@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 
+internal data class LibraryShelfFailure(val message: Int, val refreshDirectory: Boolean)
+
 internal data class LibraryShelfQuery(
     val scope: String,
     val libraryId: String?,
@@ -17,6 +19,14 @@ internal data class LibraryShelfQuery(
     val apiSort: String?,
     val readFilter: ReadFilter,
 ) {
+    fun failure(directoryError: Int?, seriesError: Int?): LibraryShelfFailure? {
+        // Refreshing the directory advances the shared revision and retries both requests.
+        if (directoryError != null && filterType.isNullOrBlank()) {
+            return LibraryShelfFailure(directoryError, refreshDirectory = true)
+        }
+        return seriesError?.let { LibraryShelfFailure(it, refreshDirectory = false) }
+    }
+
     fun key(id: String? = libraryId): String = listOf(
         scope, id.orEmpty(), filterType.orEmpty(), filterValue.orEmpty(), sortPreference, readFilter.name,
     ).joinToString("/") { value ->

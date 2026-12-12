@@ -2763,12 +2763,13 @@ private fun LibraryTab(
     val series = snapshot ?: preview.orEmpty()
     val partial = snapshot == null && preview != null
     var loadError by remember(cache, queryKey) { mutableStateOf<Int?>(null) }
-    val error = loadError ?: directoryError?.takeIf { filterType.isNullOrBlank() }
+    val failure = query.failure(directoryError, loadError)
+    val error = failure?.message
     val invalidConnection = error == R.string.dashboard_connection_invalid
     var retry by remember(cache, queryKey) { mutableIntStateOf(0) }
     val onFailureAction: () -> Unit = when {
         invalidConnection -> onManageSources
-        loadError == null -> onRetryDirectory
+        failure?.refreshDirectory == true -> onRetryDirectory
         else -> { { retry++ } }
     }
     val failureAction = if (invalidConnection) R.string.addsrc_title else R.string.retry
