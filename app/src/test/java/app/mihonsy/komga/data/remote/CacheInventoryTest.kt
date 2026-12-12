@@ -49,10 +49,30 @@ class CacheInventoryTest {
         val writing = file("komiho_smb_covers/new.tmp")
         Files.createSymbolicLink(link.toPath(), outside.parentFile!!.toPath())
         Files.createSymbolicLink(File(base, "komiho_webdav_covers").toPath(), outside.parentFile!!.toPath())
-        val roots = CacheInventory.coverRoots(base)
+        val roots = CacheInventory.coverRoots(base, File(base, "cache"))
         assertEquals(5L, CacheInventory.scan(roots).remove())
         assertTrue(link.exists() && outside.isFile && writing.isFile)
         assertFalse(browse.exists() || cover.exists())
+    }
+
+    @Test
+    fun oldCoverWorkFilesAreRemovableWithoutTouchingActiveCoversOriginalsOrReaderPages() {
+        val old = listOf(
+            "komiho_smb_pdf_cover/old.pdf", "komiho_webdav_pdf_cover/old.pdf",
+            "komiho_webdav_mobi_cover/book.mobi", "komiho_smb_mobi_cover/pages_x/1.jpg",
+            "komiho_smb_mobi_cover_browse/pages_y/2.jpg", "komiho_local_mobi_cover/old.mobi",
+        ).map { file("cache/$it") }
+        val keep = listOf(
+            "cache/cover_work/active/source.pdf", "cache/cover_work/active/pages/1.jpg",
+            "cache/remote_mobi/pages_x/1.jpg", "cache/remote_pdf/book", "files/downloads/user.mobi",
+            "files/komiho_smb_pdf_cover/original.pdf", "cache/komiho_webdav_pdf_cover/legacy.tmp",
+        ).map { file(it) }
+        val roots = CacheInventory.coverRoots(File(base, "files"), File(base, "cache"))
+        val inventory = CacheInventory.scan(roots)
+        assertEquals(6L, inventory.bytes)
+        assertEquals(6L, inventory.remove())
+        assertTrue(old.none(File::exists))
+        assertTrue(keep.all(File::isFile))
     }
 
     @Test

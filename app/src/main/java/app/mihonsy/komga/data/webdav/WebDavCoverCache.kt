@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 // SY --> Komiho Phase7: 页缓存上提为共用实现（data.remote 包），需显式导入。
 import app.mihonsy.komga.data.remote.CacheLimits
 import app.mihonsy.komga.data.remote.CachingArchiveHandle
+import app.mihonsy.komga.data.remote.CoverWork
 import app.mihonsy.komga.data.remote.RemotePageCache
 // SY <--
 import eu.kanade.tachiyomi.data.coil.decodeCoverBitmap
@@ -30,10 +31,8 @@ import uy.kohesive.injekt.api.get
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import kotlin.concurrent.thread
-import kotlin.math.min
 
 // SY --> Komiho Phase4: WebDAV 历史/书签封面 —— 打开章节时「顺便」生成首图封面。
 // 思路（用户定）：ChapterLoader 打开 WebDAV 章节时若封面缓存缺失，则用独立连接按
@@ -226,20 +225,14 @@ object WebDavCoverCache {
 
     private fun generate(context: Context, chapterUrl: String, target: File) {
         val credentials = WebDavConnectionStore.credentialsFor(chapterUrl)
-        // SY: PDF 章节封面 = 整本落本地临时文件，系统 PdfRenderer 渲第 0 页（与 LocalCoverFetcher 同口径）。
         val fullUrl = WebDavConnectionStore.extractFullUrl(chapterUrl)
         val insecureTls = WebDavConnectionStore.insecureTlsFor(chapterUrl)
-        if (fullUrl.endsWith(".pdf", ignoreCase = true)) {
-            generateFromPdf(context, fullUrl, credentials, target, insecureTls)
+        val pdf = fullUrl.endsWith(".pdf", ignoreCase = true)
+        if (pdf || fullUrl.substringBefore('?').substringAfterLast('.', "").lowercase() in Format.MOBI_EXTENSIONS) {
+            val bmp = readDocumentCover(context, fullUrl, credentials, insecureTls, pdf) ?: return
+            writeCover(bmp, target)
             return
         }
-        // SY --> Komiho: MOBI/AZW3/AZW 章节封面 = 整本落临时文件，libmobi 抽封面/首图
-        //（与 MobiPageLoader 同引擎）。DRM/纯文字书抽不出 → 放弃（无封面，失败退避兜住频率）。
-        if (fullUrl.substringBefore('?').substringAfterLast('.', "").lowercase() in Format.MOBI_EXTENSIONS) {
-            generateFromMobi(context, fullUrl, credentials, target, insecureTls)
-            return
-        }
-        // SY <--
         // 独立连接（不复用阅读器的 ArchivePageLoader 句柄，避免生命周期竞争）；
         // 与阅读器同一 fallback 目录，服务器不支持 Range 整本缓存时通常可命中已有文件。
         val source = WebDavRandomAccessSource(
@@ -294,90 +287,26 @@ object WebDavCoverCache {
         }
     }
 
-    /**
-     * SY: PDF 章节封面 —— 整本落本地临时文件，系统 PdfRenderer 渲第 0 页
-     * （与 LocalCoverFetcher / SmbCoverFetcher 同口径）。加密 PDF 渲不出来则放弃（阅读器会弹密码框）。
-     */
-    private fun generateFromPdf(
+    private fun readDocumentCover(
         context: Context,
         fullUrl: String,
         credentials: Pair<String, String>?,
-        target: File,
         insecureTls: Boolean,
-    ) {
-        val dir = File(context.cacheDir, "komiho_webdav_pdf_cover").apply { mkdirs() }
-        val tmp = File(dir, sha256(fullUrl) + ".pdf")
-        if (!tmp.exists() || tmp.length() == 0L) {
-            runCatching {
-                val src = WebDavRandomAccessSource(
-                    url = fullUrl,
-                    username = credentials?.first?.ifBlank { null },
-                    password = credentials?.second?.ifBlank { null },
-                    insecureTls = insecureTls,
-                    fallbackCacheDir = File(context.cacheDir, "webdav_fallback"),
-                    cacheMaxBytes = CacheLimits.maxBytes(context),
-                )
-                src.use { s ->
-                    val len = s.size
-                    FileOutputStream(tmp).use { out ->
-                        var offset = 0L
-                        while (offset < len) {
-                            val buf = s.read(offset, min(1 shl 20, (len - offset).toInt()))
-                            if (buf.isEmpty()) break
-                            out.write(buf)
-                            offset += buf.size
-                        }
-                    }
-                }
-            }.getOrNull() ?: return
-        }
-        val bmp = PdfRenderFallback.renderPageBitmap(tmp.absolutePath, 0, MAX_PX) ?: return
-        writeCover(bmp, target)
-    }
-
-    /**
-     * Komiho: MOBI/AZW3/AZW 章节封面 —— 整本落本地临时文件，libmobi 抽图后取封面/首图
-     * （与阅读器 MobiPageLoader 同引擎）。DRM（MobiDrmException）/纯文字书抽不出图 → 无封面。
-     */
-    private fun generateFromMobi(
-        context: Context,
-        fullUrl: String,
-        credentials: Pair<String, String>?,
-        target: File,
-        insecureTls: Boolean,
-    ) {
-        val dir = File(context.cacheDir, "komiho_webdav_mobi_cover").apply { mkdirs() }
-        val tmp = File(dir, sha256(fullUrl) + ".mobi")
-        if (!tmp.exists() || tmp.length() == 0L) {
-            runCatching {
-                val src = WebDavRandomAccessSource(
-                    url = fullUrl,
-                    username = credentials?.first?.ifBlank { null },
-                    password = credentials?.second?.ifBlank { null },
-                    insecureTls = insecureTls,
-                    fallbackCacheDir = File(context.cacheDir, "webdav_fallback"),
-                    cacheMaxBytes = CacheLimits.maxBytes(context),
-                )
-                src.use { s ->
-                    val len = s.size
-                    FileOutputStream(tmp).use { out ->
-                        var offset = 0L
-                        while (offset < len) {
-                            val buf = s.read(offset, min(1 shl 20, (len - offset).toInt()))
-                            if (buf.isEmpty()) break
-                            out.write(buf)
-                            offset += buf.size
-                        }
-                    }
-                }
-            }.getOrNull() ?: return
-        }
-        val book = runCatching {
-            MobiExtractor.extractImages(tmp, File(dir, "pages_" + sha256(fullUrl)))
-        }.getOrNull() ?: return
-        val img = book.coverFile ?: book.imageFiles.firstOrNull() ?: return
-        val bmp = decodeSampled({ ByteArrayInputStream(img.readBytes()) }, MAX_PX) ?: return
-        writeCover(bmp, target)
+        pdf: Boolean,
+    ): Bitmap? = CoverWork.decode(context.cacheDir, pdf) { work ->
+        WebDavRandomAccessSource(
+            url = fullUrl,
+            username = credentials?.first?.ifBlank { null },
+            password = credentials?.second?.ifBlank { null },
+            insecureTls = insecureTls,
+            // A non-Range server also creates a complete fallback copy for this request.
+            fallbackCacheDir = work.directory,
+            cacheMaxBytes = CacheLimits.maxBytes(context),
+        ).use { source -> work.copyFrom(source) }
+        if (pdf) return@decode PdfRenderFallback.renderPageBitmap(work.source.absolutePath, 0, MAX_PX)
+        val book = MobiExtractor.extractImages(work.source, work.pages)
+        val img = book.coverFile ?: book.imageFiles.firstOrNull() ?: return@decode null
+        decodeCoverBitmap("webdav cover", MAX_PX) { img.inputStream() }
     }
 
     /**

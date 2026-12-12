@@ -73,13 +73,22 @@ internal class CacheInventory private constructor(
         fun remoteRoots(cacheDir: File): List<File> =
             listOf("webdav_fallback", "cloud115_fallback", "remote_pages", "remote_pdf").map { File(cacheDir, it) }
 
-        fun coverRoots(filesDir: File): List<File> = listOf(
+        fun coverRoots(filesDir: File, cacheDir: File): List<File> = listOf(
             LocalCoverFetcher.DIR,
             SmbCoverCache.DIR,
             SmbCoverFetcher.BROWSE_DIR,
             WebDavCoverCache.DIR,
             Cloud115CoverCache.DIR,
-        ).map { File(filesDir, it) }
+        ).map { File(filesDir, it) } + legacyCoverRoots(cacheDir)
+
+        // Previous versions sometimes kept full temporary books and extracted
+        // pages after generating a thumbnail. These paths have no current writers.
+        // Never include the new cover workspace or the reader's own page cache.
+        private fun legacyCoverRoots(cacheDir: File) = listOf(
+            "komiho_webdav_pdf_cover", "komiho_smb_pdf_cover",
+            "komiho_webdav_mobi_cover", "komiho_smb_mobi_cover",
+            "komiho_smb_mobi_cover_browse", "komiho_local_mobi_cover",
+        ).map { File(cacheDir, it) }
 
         fun scan(roots: List<File>): CacheInventory {
             val files = mutableListOf<Entry>()

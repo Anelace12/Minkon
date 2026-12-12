@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import app.mihonsy.komga.data.remote.CacheLimits
 import app.mihonsy.komga.data.remote.CachingArchiveHandle
+import app.mihonsy.komga.data.remote.CoverWork
 import app.mihonsy.komga.data.remote.RemotePageCache
 import eu.kanade.tachiyomi.data.coil.decodeCoverBitmap
 import eu.kanade.tachiyomi.util.mobi.MobiExtractor
@@ -21,7 +22,6 @@ import eu.kanade.tachiyomi.util.pdf.PdfRenderFallback
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import kotlin.concurrent.thread
 
@@ -85,18 +85,12 @@ object SmbCoverCache {
     private fun generate(context: Context, chapterUrl: String, target: File) {
         val resolved = SmbConnectionStore.resolve(chapterUrl)
             ?: throw IllegalStateException("SMB 连接不存在: $chapterUrl")
-        // SY: PDF 章节封面 = 整本落本地临时文件，系统 PdfRenderer 渲第 0 页（与 LocalCoverFetcher 同口径）。
-        if (resolved.relPath.endsWith(".pdf", ignoreCase = true)) {
-            generateFromPdf(context, resolved.conn, resolved.password, resolved.relPath, target)
+        val pdf = resolved.relPath.endsWith(".pdf", ignoreCase = true)
+        if (pdf || resolved.relPath.substringAfterLast('.', "").lowercase() in Format.MOBI_EXTENSIONS) {
+            val bmp = readDocumentCover(context, resolved.conn, resolved.password, resolved.relPath, pdf) ?: return
+            writeCover(bmp, target)
             return
         }
-        // SY --> Komiho: MOBI/AZW3/AZW 章节封面 = 整本落临时文件，libmobi 抽封面/首图
-        //（与 MobiPageLoader 同引擎）。DRM/纯文字书抽不出 → 放弃（无封面，下次重试）。
-        if (resolved.relPath.substringAfterLast('.', "").lowercase() in Format.MOBI_EXTENSIONS) {
-            generateFromMobi(context, resolved.conn, resolved.password, resolved.relPath, target)
-            return
-        }
-        // SY <--
         // 独立 source（不复用阅读器的 ArchivePageLoader 句柄，避免生命周期竞争）。
         val source = SmbRandomAccessSource(resolved.conn, resolved.password, resolved.relPath)
         val delegate: ArchiveHandle = try {
@@ -139,60 +133,22 @@ object SmbCoverCache {
         }
     }
 
-    /**
-     * SY: PDF 章节封面 —— 整本落本地临时文件，系统 PdfRenderer 渲第 0 页
-     * （与 LocalCoverFetcher / SmbCoverFetcher 浏览封面同口径）。加密 PDF 渲不出来则放弃（阅读器会弹密码框）。
-     */
-    private fun generateFromPdf(
+    /** Browse and history have separate JPEG caches and never share a document in progress. */
+    internal fun readDocumentCover(
         context: Context,
         conn: SmbConnection,
         password: String,
         relPath: String,
-        target: File,
-    ) {
-        val dir = File(context.cacheDir, "komiho_smb_pdf_cover").apply { mkdirs() }
-        val tmp = File(dir, sha256("${conn.id};$relPath") + ".pdf")
-        if (!tmp.exists() || tmp.length() == 0L) {
-            runCatching {
-                SmbSessionManager.openFile(conn, password, relPath).use { f ->
-                    f.boundedStream().buffered().use { input ->
-                        FileOutputStream(tmp).use { input.copyTo(it) }
-                    }
-                }
-            }.getOrNull() ?: return
+        pdf: Boolean,
+    ): Bitmap? = CoverWork.decode(context.cacheDir, pdf) { work ->
+        SmbSessionManager.openFile(conn, password, relPath).use { file ->
+            val length = file.getFileInformation().standardInformation.endOfFile
+            file.boundedStream(length).use { input -> work.copyFrom(input, length) }
         }
-        val bmp = PdfRenderFallback.renderPageBitmap(tmp.absolutePath, 0, MAX_PX) ?: return
-        writeCover(bmp, target)
-    }
-
-    /**
-     * Komiho: MOBI/AZW3/AZW 章节封面 —— 整本落本地临时文件，libmobi 抽图后取封面/首图
-     * （与阅读器 MobiPageLoader 同引擎）。DRM（MobiDrmException）/纯文字书抽不出图 → 无封面。
-     */
-    private fun generateFromMobi(
-        context: Context,
-        conn: SmbConnection,
-        password: String,
-        relPath: String,
-        target: File,
-    ) {
-        val dir = File(context.cacheDir, "komiho_smb_mobi_cover").apply { mkdirs() }
-        val tmp = File(dir, sha256("${conn.id};$relPath") + ".mobi")
-        if (!tmp.exists() || tmp.length() == 0L) {
-            runCatching {
-                SmbSessionManager.openFile(conn, password, relPath).use { f ->
-                    f.boundedStream().buffered().use { input ->
-                        FileOutputStream(tmp).use { input.copyTo(it) }
-                    }
-                }
-            }.getOrNull() ?: return
-        }
-        val book = runCatching {
-            MobiExtractor.extractImages(tmp, File(dir, "pages_" + sha256("${conn.id};$relPath")))
-        }.getOrNull() ?: return
-        val img = book.coverFile ?: book.imageFiles.firstOrNull() ?: return
-        val bmp = decodeSampled({ ByteArrayInputStream(img.readBytes()) }, MAX_PX) ?: return
-        writeCover(bmp, target)
+        if (pdf) return@decode PdfRenderFallback.renderPageBitmap(work.source.absolutePath, 0, MAX_PX)
+        val book = MobiExtractor.extractImages(work.source, work.pages)
+        val img = book.coverFile ?: book.imageFiles.firstOrNull() ?: return@decode null
+        decodeCoverBitmap("smb cover", MAX_PX) { img.inputStream() }
     }
 
     /**

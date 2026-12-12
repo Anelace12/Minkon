@@ -96,7 +96,11 @@ internal fun StorageCachePreference(kind: StorageCache) {
         title = if (covers) R.string.storage_cover_cache else R.string.storage_webdav_cache,
         detail = if (covers) R.string.cover_clear_detail else R.string.remote_clear_detail,
     ) { clear ->
-        val roots = if (covers) CacheInventory.coverRoots(app.filesDir) else CacheInventory.remoteRoots(app.cacheDir)
+        val roots = if (covers) {
+            CacheInventory.coverRoots(app.filesDir, app.cacheDir)
+        } else {
+            CacheInventory.remoteRoots(app.cacheDir)
+        }
         val inventory = CacheInventory.scan(roots)
         if (!clear || !inventory.complete) {
             CacheUsage(inventory.bytes.takeIf { inventory.complete })
@@ -124,6 +128,7 @@ internal fun CacheMegabytesDialog(
     onSave: (Int) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     var input by rememberSaveable(initial, maximum) { mutableStateOf(initial.toString()) }
     val value = storageMegabytes(input, maximum)
     val compact = LocalWindowInfo.current.containerDpSize.height < 480.dp
@@ -154,7 +159,9 @@ internal fun CacheMegabytesDialog(
                     if (value == null) return@TextButton
                     onSave(value)
                     onDismiss()
-                    Toast.makeText(context, context.getString(R.string.storage_cache_limit_saved, value), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context, resources.getString(R.string.storage_cache_limit_saved, value), Toast.LENGTH_SHORT,
+                    ).show()
                 },
             ) { Text(stringResource(R.string.storage_confirm)) }
         },

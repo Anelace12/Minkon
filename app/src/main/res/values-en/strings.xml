@@ -401,7 +401,7 @@
     <string name="cache_clear_failed">Could not confirm that the cache was cleared. Try again.</string>
     <string name="cache_clear_remaining">Some cached files remain. Try again later.</string>
     <string name="remote_clear_detail">Remove cached pages and whole files? You may need a connection to read them again. Downloaded books and reading progress stay on this device.</string>
-    <string name="cover_clear_detail">Remove local, SMB, WebDAV and 115 covers? They will be rebuilt as you browse. Komga previews will stay on this device.</string>
+    <string name="cover_clear_detail">Remove local, SMB, WebDAV and 115 covers and old temporary copies used to make them. Covers are rebuilt as you browse. Original books, downloads and Komga previews are kept.</string>
     <string name="preview_clear_detail">Remove previews for all Komga sources? They will reload when online. Downloaded books and reading progress stay on this device.</string>
     <string name="storage_cache_usage">%1$s used</string>
     <string name="storage_remote_confirm_off">Do not ask before caching</string>
@@ -416,7 +416,6 @@
     <string name="storage_cache_limit_input">Size (MB)</string>
     <string name="storage_cache_limit_saved">Saved %1$d MB</string>
     <string name="storage_cover_cache">Clear cover cache</string>
-    <string name="storage_cover_cache_desc">Clear local, SMB, WebDAV and 115 covers. Manage Komga previews in Settings → Komga.</string>
     <string name="label_webdav">WebDAV</string>
     <string name="webdav_cover_concurrency">WebDAV cover fetch concurrency</string>
     <string name="webdav_cover_concurrency_summary">High concurrency may trigger server rate limiting — choose carefully</string>

@@ -12,5 +12,5 @@
     <string name="bench_capture_failed">Cannot read this view. Wait for the page to load or use the sample in Reading settings.</string>
     <string name="bench_memory_limit">Memory is limited. Lower the scale or try again later.</string>
     <string name="bench_no_engine">The CPU resampler could not be loaded.</string>
-    <string name="bench_sampled">The %1$d × %2$d input was sampled to fit the memory budget.</string>
+    <string name="bench_sampled">The input (%1$d × %2$d) was sampled to fit the memory budget.</string>
 </resources>

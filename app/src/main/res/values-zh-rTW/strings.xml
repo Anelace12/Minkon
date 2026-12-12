@@ -414,11 +414,10 @@
     <string name="cache_clear_failed">無法確認清除結果，請重試</string>
     <string name="cache_clear_remaining">仍有部分快取，請稍後重試</string>
     <string name="remote_clear_detail">清除已快取的頁面和整本檔案。下次閱讀時可能需要連線。已下載的書和閱讀進度會保留。</string>
-    <string name="cover_clear_detail">清除本機、SMB、WebDAV 和 115 的封面。下次瀏覽時會重新產生。Komga 預覽圖會保留。</string>
+    <string name="cover_clear_detail">清除本機、SMB、WebDAV 和 115 的封面，以及舊版產生封面時留下的暫存副本。再次瀏覽時會重新產生封面。保留原書、下載和 Komga 預覽圖。</string>
     <string name="preview_clear_detail">移除所有 Komga 來源的預覽圖，連線後會重新載入。已下載的書和閱讀進度會保留。</string>
     <string name="storage_cache_usage">已使用 %1$s</string>
     <string name="storage_cover_cache">清除封面快取</string>
-    <string name="storage_cover_cache_desc">清除本機、SMB、WebDAV 和 115 的封面。Komga 預覽圖可在「設定 → Komga」中清除。</string>
     <string name="label_webdav">WebDAV</string>
     <string name="webdav_cover_concurrency">WebDAV封面拉取併發數</string>
     <string name="webdav_cover_concurrency_summary">併發太高可能觸發風控，謹慎選擇</string>
