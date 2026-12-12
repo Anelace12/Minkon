@@ -1,6 +1,5 @@
 package eu.kanade.presentation.reader.settings
 
-import android.os.Build
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,6 +20,7 @@ import androidx.core.graphics.green
 import androidx.core.graphics.red
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.Companion.ColorFilterMode
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
+import eu.kanade.tachiyomi.util.image.ToneCurveLut
 import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.CheckboxItem
@@ -67,7 +67,7 @@ internal fun ColumnScope.ColorFilterPage(screenModel: ReaderSettingsScreenModel)
 
     // SY --> Komiho: 图像调节（亮度 / 对比度 / 伽马）—— 与上面「屏幕亮度」「色彩滤镜」并列的
     // 三条独立滤镜。亮度/对比度是线性变换，走显示层 ColorMatrix，所有版本可用且即时生效；
-    // 伽马是幂函数（ColorMatrix 表达不了），只能走 RuntimeShader，需要 Android 12+。
+    // Android 13 起使用 RuntimeShader，旧系统在解码时应用伽马。
     val brightnessOn by screenModel.preferences.brightnessFilter.collectAsState()
     CheckboxItem(
         label = stringResource(MR.strings.pref_image_brightness),
@@ -102,8 +102,8 @@ internal fun ColumnScope.ColorFilterPage(screenModel: ReaderSettingsScreenModel)
         )
     }
 
-    // 12+ 走显示层 shader（改即见）；12 以下走解码期 LUT，改完关掉设置页才重新出图。
-    val gammaImmediate = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // 13+ 走显示层 shader（改即见）；13 以下走解码期 LUT，改完关掉设置页才重新出图。
+    val gammaImmediate = !ToneCurveLut.appliesAtDecode()
     val gammaLabel = stringResource(MR.strings.pref_image_gamma)
     val gammaOn by screenModel.preferences.gammaFilter.collectAsState()
     CheckboxItem(

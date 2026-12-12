@@ -132,7 +132,10 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         val opts = android.graphics.BitmapFactory.Options().apply {
             inSampleSize = sampleSize.coerceAtLeast(1)
             inPreferredConfig = Bitmap.Config.ARGB_8888
-            inMutable = isReaderPage && Injekt.get<UiPreferences>().isEinkGrayscaleActive
+            inMutable = isReaderPage && (
+                Injekt.get<UiPreferences>().isEinkGrayscaleActive ||
+                    ToneCurveLut.appliesAtDecode() && Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
+                )
         }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }.getOrNull()
@@ -408,16 +411,20 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
             }
         }
 
-        // SY --> Komiho: 伽马（Android 12 以下）。12+ 由显示层 RuntimeShader 做（即改即见），
+        // SY --> Komiho: 伽马（Android 13 以下）。13+ 由显示层 RuntimeShader 做（即改即见），
         // 这里只负责无法用 ColorMatrix 表达幂函数的旧系统。
         // 位置：灰阶量化**之后**（否则会被量化吸掉）、硬件位图转换**之前**（硬件位图禁止读写像素）。
         // 只作用于阅读器的页面请求（customDecoder / enhanced）：封面、导出图片都不带这两个标记，
         // 否则 AVIF 封面会被阅读器的伽马设置污染。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && isReaderPage) {
+        if (ToneCurveLut.appliesAtDecode() && isReaderPage) {
             val gamma = preferences.gammaValueOrNull()
             if (gamma != null) {
                 try {
-                    ToneCurveLut.apply(bitmap, gamma)
+                    val adjusted = ToneCurveLut.apply(bitmap, gamma)
+                    if (adjusted !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = adjusted
+                    }
                 } catch (e: Throwable) {
                     // 滤镜失败就原样输出，绝不因此让整页读不出来。
                 }

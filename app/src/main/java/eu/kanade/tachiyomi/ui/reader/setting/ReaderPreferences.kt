@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import eu.kanade.tachiyomi.util.eink.EinkGray
+import eu.kanade.tachiyomi.util.image.ToneCurveLut
 import eu.kanade.tachiyomi.util.waifu2x.AiUpscaleModel
 import eu.kanade.tachiyomi.util.waifu2x.UpscaleModelRegistry
 import tachiyomi.core.common.preference.Preference
@@ -311,8 +312,7 @@ class ReaderPreferences(
     val invertedColors: Preference<Boolean> = preferenceStore.getBoolean("pref_inverted_colors", false)
 
     // SY --> Komiho: 图像调节（亮度 / 对比度 / 伽马）—— 与上面的「屏幕亮度」「色彩滤镜」并列的
-    // 三条独立滤镜。亮度/对比度走显示层 ColorMatrix（所有版本可用），伽马走 RuntimeShader
-    // （Android 12+），因此只有伽马在低版本置灰。
+    // 三条独立滤镜。亮度和对比度走显示层 ColorMatrix，伽马按系统版本选择实现。
     val brightnessFilter: Preference<Boolean> = preferenceStore.getBoolean("pref_brightness_filter", false)
 
     /** 图像亮度，−100…100（0 = 不调整）。 */
@@ -331,7 +331,7 @@ class ReaderPreferences(
     /**
      * Komiho: 当前生效的伽马（未启用或中性返回 null）。
      *
-     * 12+ 的显示层 shader 与 12 以下的解码期 LUT 都从这里取值 —— 「是否启用 / 是否中性」
+     * 13+ 的显示层 shader 与 13 以下的解码期 LUT 都从这里取值 —— 「是否启用 / 是否中性」
      * 只在这一处判断，避免两套路径各写一遍、日后改了这头忘了那头。
      */
     fun gammaValueOrNull(): Float? {
@@ -569,9 +569,9 @@ class ReaderPreferences(
             val curve = einkPrefs.einkGrayCurve.get()
             if (curve != EinkGray.Curve.SOFT) append('|').append(curve.name)
         }
-        // Komiho: 12 以下的伽马走解码期 LUT，会改变像素 → 必须进指纹；
-        // 12+ 由显示层 shader 做，像素不变，不进指纹（否则改伽马会白扔已解码的页）。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        // Komiho: 13 以下的伽马走解码期 LUT，会改变像素 → 必须进指纹；
+        // 13+ 由显示层 shader 做，像素不变，不进指纹（否则改伽马会白扔已解码的页）。
+        if (ToneCurveLut.appliesAtDecode()) {
             append('|').append(gammaValueOrNull() ?: 1f)
         }
     }

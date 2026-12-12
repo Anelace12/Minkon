@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.util
 
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.SystemClock
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -127,12 +126,16 @@ object PdfRenderPostProcess {
             }
         }
 
-        // ④ 伽马（Android 12 以下）：PDF 页直接用渲染位图、不走 Coil 解码链，
-        // 所以必须在补一次，否则低版本上 PDF 的伽马不生效（12+ 由显示层 shader 兜住）。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        // ④ 伽马（Android 13 以下）：PDF 页直接用渲染位图、不走 Coil 解码链，
+        // 在这里对渲染后的页面应用同一查找表。
+        if (ToneCurveLut.appliesAtDecode()) {
             val gamma = Injekt.get<ReaderPreferences>().gammaValueOrNull()
             if (gamma != null) {
-                runCatching { ToneCurveLut.apply(bmp, gamma) }
+                val adjusted = runCatching { ToneCurveLut.apply(bmp, gamma) }.getOrNull()
+                if (adjusted != null && adjusted !== bmp) {
+                    bmp.recycle()
+                    bmp = adjusted
+                }
             }
         }
 

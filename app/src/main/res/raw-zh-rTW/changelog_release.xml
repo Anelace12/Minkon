@@ -17,6 +17,7 @@
         <changelogtext>更換版本後若頁數有變，閱讀器會嘗試重新載入目錄和圖片，避免提早標記整冊已讀。</changelogtext>
         <changelogtext>長按可從收藏或閱讀列表移除單一項目。刪除整份列表前會顯示名稱與數量。若列表已變更，請重新整理後再操作。</changelogtext>
         <changelogtext>進度不同時可對照本機與伺服器頁碼。伺服器頁碼超出本機副本範圍時，會顯示本冊總頁數，方便核對版本。</changelogtext>
+        <changelogtext>修正 Android 12 和 12L 上調整 Gamma 後畫面不變的問題。Android 13 以下的裝置會在關閉設定後更新畫面。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>「最近」、首頁和書庫已有書目時，若暫時無法連上伺服器，標題列只會顯示小圖示和「重試」，書目留在原位。</changelogtext>

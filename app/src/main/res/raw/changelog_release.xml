@@ -12,6 +12,7 @@
         <changelogtext>更换版本后如果页数有变，阅读器会尝试刷新目录和图片，避免提前标记整卷已读。</changelogtext>
         <changelogtext>长按可从收藏或阅读列表移除单项。删除整个列表前会显示名称和数量。如果列表已变化，请刷新后再操作。</changelogtext>
         <changelogtext>进度不同时可对照本机和服务器页码。服务器页码超出本地副本范围时，会显示本册总页数，方便核对版本。</changelogtext>
+        <changelogtext>修复 Android 12 和 12L 上调节伽马后画面不变的问题。Android 13 以下的设备会在关闭设置后更新画面。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>「最近」、主页和库已有书目时，服务器暂时连不上只在标题行显示小图标和「重试」，书目留在原位。</changelogtext>

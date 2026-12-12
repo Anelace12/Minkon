@@ -31,6 +31,7 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 ## 构建和验证
 
 - [搜索与分页](app/src/main/java/app/mihonsy/komga/ui/EmbeddedSearch.kt)按账号、书库和筛选隔离。用 201 套合成库检查自动翻屏、失败重试和返回位置。系列页按实际阅读日期定位，目录预载不算本机阅读。改动进度时，至少跑一次「邻卷预载 → 另一设备读到第 6 页 → 本机首次开卷」和一次「本机已读 → 服务器变更 → 延迟目标页 → 中途退出」。
+- 「阅读设置 → 图像」的伽马调节在 API 26–32 经 `ToneCurveLut` 处理，关闭设置后更新。API 33 起使用 `RuntimeShader`。用合成页下方 16 档灰阶核对调整、翻页、回翻及关闭后的读数。同步检查预载、解码缓存和 PDF 路径。
 - [WebDAV 测试服务](tools/qa_webdav.py)只接隔离模拟器的合成账号。先验证空目录拉取、连续推送和缩小同步范围，再看目录内的临时文件及新旧副本数。文件历史清理先跑 `python3 tools/test_history_scope.py`。
 
 使用 JDK 17、Gradle Wrapper 和 Android SDK。按 [CI](.github/workflows/build.yml) 安装 platform-tools、Android 36、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1，设置 `JAVA_HOME`、`ANDROID_HOME` 和 adb 路径。本机如已准备工具链，可选用 `source dist/prepare050/tools/env.sh`。

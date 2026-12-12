@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
-import android.os.Build
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation
@@ -9,6 +8,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.navigation.EdgeNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.KindlishNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.LNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.RightAndLeftNavigation
+import eu.kanade.tachiyomi.util.image.ToneCurveLut
 import eu.kanade.tachiyomi.util.system.EinkMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -136,9 +136,9 @@ class WebtoonConfig(
             .register({ }, { imagePropertyChangedListener?.invoke() })
         readerPreferences.aiAreaDownscaleStrength
             .register({ }, { imagePropertyChangedListener?.invoke() })
-        // Komiho: 12 以下的伽马走解码期 LUT（改像素），改了必须重渲染当前页；12+ 由显示层
+        // Komiho: 13 以下的伽马走解码期 LUT（改像素），改了必须重渲染当前页；13+ 由显示层
         // shader 即时生效，不需要（也不该）触发整页重解码。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (ToneCurveLut.appliesAtDecode()) {
             readerPreferences.gammaFilter
                 .register({ }, { imagePropertyChangedListener?.invoke() })
             readerPreferences.gammaFilterValue

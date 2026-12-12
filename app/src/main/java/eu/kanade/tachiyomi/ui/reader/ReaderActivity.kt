@@ -119,6 +119,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.ReaderTheme
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import mihon.core.common.archive.ArchivePasswordException
+import eu.kanade.tachiyomi.util.image.ToneCurveLut
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
@@ -2214,7 +2215,7 @@ class ReaderActivity : BaseActivity() {
                 .onEach { setLayerPaint() }
                 .launchIn(lifecycleScope)
 
-            // Komiho: 伽马单独一条（Android 12 以下 applyGammaEffect 内部直接返回）。
+            // Komiho: 伽马单独一条（Android 13 以下 applyGammaEffect 内部直接返回）。
             combine(
                 readerPreferences.gammaFilter.changes(),
                 readerPreferences.gammaFilterValue.changes(),
@@ -2335,7 +2336,7 @@ class ReaderActivity : BaseActivity() {
             viewModel.setBrightnessOverlayValue(effectiveValue)
         }
 
-        /** Komiho: 伽马 shader / effect（只创建一次，之后只改 uniform；用 Any 存避免低版本加载 API 31 类）。 */
+        /** Komiho: 伽马 shader / effect（只创建一次，之后只改 uniform；用 Any 存避免低版本加载 API 33 类）。 */
         private var gammaShader: Any? = null
         private var gammaRenderEffect: Any? = null
 
@@ -2397,18 +2398,18 @@ class ReaderActivity : BaseActivity() {
         }
 
         /**
-         * Komiho: 伽马 —— 幂函数，`ColorMatrix`（仿射变换）表达不出来，只能走 RuntimeShader。
-         * Android 12 以下没有公开 API 能在显示层做，UI 侧直接置灰，这里也直接跳过。
+         * Komiho: 伽马是幂函数，Android 13 起通过 RuntimeShader 即时绘制。
+         * 旧系统在解码时应用查找表，避免重复处理。
          */
         private fun applyGammaEffect() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+            if (Build.VERSION.SDK_INT < ToneCurveLut.SHADER_API) return
             // 「是否启用 / 是否中性」统一由 gammaValueOrNull 判断（低版本的解码期 LUT 也用它）。
             val gamma = readerPreferences.gammaValueOrNull()
-            applyGammaEffectS(gamma != null, gamma ?: 1f)
+            applyGammaShader(gamma != null, gamma ?: 1f)
         }
 
-        @RequiresApi(Build.VERSION_CODES.S)
-        private fun applyGammaEffectS(enabled: Boolean, gamma: Float) {
+        @RequiresApi(ToneCurveLut.SHADER_API)
+        private fun applyGammaShader(enabled: Boolean, gamma: Float) {
             val view = binding.viewerContainer
             if (!enabled) {
                 if (gammaRenderEffect != null) {
@@ -2447,7 +2448,7 @@ class ReaderActivity : BaseActivity() {
 private const val BRIGHTNESS_MAX_OFFSET = 40f
 
 /**
- * Komiho: 伽马 AGSL（`RuntimeShader`，Android 12+）。
+ * Komiho: 伽马 AGSL（`RuntimeShader`，Android 13+）。
  *
  * 只做幂变换，端点 0/1 固定 —— 这样它和对比度/亮度（ColorMatrix 那一段）串联时
  * 语义不会互相污染：伽马挪中间调，对比度绕 128 拉伸，亮度平移。
