@@ -1,26 +1,26 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon 的猫与书图标"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">为墨水屏设计的 Android 漫画阅读器，也适用于手机和平板。</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-0.5.0.apk"><strong>下载阅读器 0.5.0</strong></a> · <a href="release-notes/v0.5.0.md">0.5.0 更新说明</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.5.1/Minkon-0.5.1.apk"><strong>下载阅读器 0.5.1</strong></a> · <a href="release-notes/v0.5.1.md">0.5.1 更新说明</a> · <a href="README.en.md">English</a></p>
 
 Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以整屏翻书架，从「最近」直接续读，也可以打开本地文件和 NAS 上的漫画。漫画由你提供，使用本地目录无需搭建服务器。
 
 <p align="center">
-  <img src=".github/readme-images/recent-050.png" width="29%" alt="最近页的继续阅读卡片与来源分组">
+  <img src="docs/ui-qa/v0.5.1/emulator/api35-c047e846-after.png" width="29%" alt="最近页的继续阅读、进度和来源分组">
   <img src="docs/ui-qa/v0.5.0-hud/emulator/api35-ff0d3b93-toolbar.png" width="29%" alt="阅读工具栏和页码导航">
   <img src="docs/ui-qa/v0.5.0-hud/emulator/api35-ff0d3b93-slot.png" width="29%" alt="页眉与页脚设置及 Wi-Fi 和电量预览">
 </p>
 
 ## 安装与升级
 
-日常阅读只需安装第一个 APK。查看 [v0.5.0 发行页](https://github.com/Anelace12/Minkon/releases/tag/v0.5.0)或下载 [SHA-256 校验文件](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/SHA256SUMS.txt)。
+日常阅读只需安装第一个 APK。查看 [v0.5.1 发行页](https://github.com/Anelace12/Minkon/releases/tag/v0.5.1)或下载 [SHA-256 校验文件](https://github.com/Anelace12/Minkon/releases/download/v0.5.1/SHA256SUMS.txt)。
 
 | 附件 | 用途 |
 | --- | --- |
-| [Minkon-0.5.0.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-0.5.0.apk) | 阅读器。Android 8.0 及以上，ARM64 和 ARMv7 共用一个安装包。 |
-| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-Settings-1.2.apk) | 可选的[掌阅系统设置入口](settings-entry/README.md)，可打开设备信息、开发者选项和系统设置，查看 USB 调试状态。 |
+| [Minkon-0.5.1.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.1/Minkon-0.5.1.apk) | 阅读器。Android 8.0 及以上，ARM64 和 ARMv7 共用一个安装包。 |
+| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.1/Minkon-Settings-1.2.apk) | 可选的[掌阅系统设置入口](settings-entry/README.md)，可打开设备信息、开发者选项和系统设置，查看 USB 调试状态。 |
 
-从 0.4.0 正式版升级时，先备份重要数据，再直接打开新版阅读器 APK 覆盖安装。若系统提示签名不兼容，请保留原安装，核对下载来源。正式版和 Debug 版各自保存数据。
+从 0.5.0 正式版升级时，先备份重要数据，再直接打开新版阅读器 APK 覆盖安装。若系统提示签名不兼容，请保留原安装，核对下载来源。正式版和 Debug 版各自保存数据。
 
 ## 第一次打开
 

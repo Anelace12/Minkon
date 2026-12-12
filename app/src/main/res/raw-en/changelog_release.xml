@@ -6,6 +6,10 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.5.1" changeDate="December 12,2026">
+        <changelogtext>Recent now uses the same section and list styling as Home and Library. Continue reading stays at the top. Tap a source name to browse it.</changelogtext>
+        <changelogtext>Page numbers, server progress, sync status and reading time now line up. Status labels wrap on narrow screens.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.0" changeDate="December 12,2026">
         <changelogtext>Choose a display mode on one screen. Open local files, connect to Komga or a NAS, or skip setup. Rotation retains the form and masks passwords and keys again.</changelogtext>
         <changelogtext>Continue reading from Recent. Retry a failed source without losing saved history. Tap Locate on a series page to find the current volume.</changelogtext>

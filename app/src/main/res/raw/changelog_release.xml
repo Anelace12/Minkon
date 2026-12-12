@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.5.1" changeDate="December 12,2026">
+        <changelogtext>「最近」与主页、书库采用一致的分区和列表样式。继续阅读仍在顶部，点来源名称可进入书库。</changelogtext>
+        <changelogtext>页码、服务器进度、同步状态和阅读时间按文字基线对齐。窄屏上放不下的状态会自动换行。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.0" changeDate="December 12,2026">
         <changelogtext>首次打开时可在同一页选择显示模式，再选本地、Komga 或 NAS，也可跳过。转屏保留表单并重新遮盖密码和密钥。</changelogtext>
         <changelogtext>「最近」顶部可直接续读。刷新失败时保留已有记录，可单独重试该来源。系列页点「定位」可找到当前卷。</changelogtext>

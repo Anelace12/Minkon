@@ -3,7 +3,7 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.5.0`（`versionCode 22`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.5.0 版本说明](release-notes/v0.5.0.md)
+当前构建版本为 Minkon `0.5.1`（`versionCode 23`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.5.1 版本说明](release-notes/v0.5.1.md)
 <!-- project-versions:end -->
 
 ## 接手与交付
@@ -16,7 +16,7 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 
 | 任务 | 从这里开始 |
 | --- | --- |
-| 首启、来源、最近、主页与库 | [Komga UI](app/src/main/java/app/mihonsy/komga/ui/) 中的 `KomgaLauncherActivity`、`OnboardingActivity`、`AddSourceFlow`、`KomgaMainActivity`、`RecentDashboard` 和 `LibraryShelfSnapshots`。系列和分区分别看 `KomgaSeriesActivity`、`KomgaSectionListActivity`。 |
+| 首启、来源、最近、主页与库 | [Komga UI](app/src/main/java/app/mihonsy/komga/ui/) 中的 `KomgaLauncherActivity`、`OnboardingActivity`、`AddSourceFlow`、`KomgaMainActivity`、`RecentDashboard` 和 `LibraryShelfSnapshots`。最近页的分区及文字基线在 `KomgaMainActivity` 的 `SourceDashboardPane` 和 `DashboardRecentRow`，改动时复验[中英文页码与窄屏换行](docs/ui-qa/v0.5.1/README.md)。系列和分区分别看 `KomgaSeriesActivity`、`KomgaSectionListActivity`。 |
 | 请求、开卷及进度 | [komga-data](komga-data/src/main/java/app/mihonsy/komga/data/) → [KomgaReaderLauncher](app/src/main/java/app/mihonsy/komga/ui/KomgaReaderLauncher.kt) → [阅读器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/) 的 `ReaderActivity`、`ReaderViewModel`、`RenderedPageProgress` 和 `KomgaResumePrompt`。本机日志及补传见 [BookProgress](app/src/main/java/app/mihonsy/komga/data/sync/BookProgress.kt)。 |
 | 断网、翻页与面板 | [加载器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/) 中的 `ChapterLoader`、`KomgaPageLoader` 和 `KomgaRecovery`，以及 [分页显示与预加载](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/)、[灰阶](app/src/main/java/eu/kanade/tachiyomi/util/eink/EinkGray.kt)、[掌阅刷新](app/src/main/java/eu/kanade/tachiyomi/util/system/IReaderPageRipple.kt)。 |
 | 阅读设置 | [ReaderSettingsDialog](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderSettingsDialog.kt) 的「阅读」管理本册、系列、全局与继承值。下方全局选项根据当前范围生效的阅读模式自动展开。手动选择与收起按范围保留，换模式时恢复自动展开。「显示」调整界面，「图像」切换滤镜和增强，「高级」提供其他选项。墨水屏模式另有「墨水屏」，与「设置 → 阅读 → E-Ink」共用 `ReaderEinkSettings`。[页眉与页脚](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderHudEditor.kt)可从阅读器顶栏或「显示」进入。核对电量与 Wi-Fi 组合项互换时保留字号、颜色和位置，墨水屏默认无常驻网络监听。 |

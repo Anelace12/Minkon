@@ -5,6 +5,10 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.5.1" changeDate="December 12,2026">
+        <changelogtext>「最近」與首頁、書庫採用一致的分區和清單樣式。繼續閱讀仍在頂部，點選來源名稱可進入書庫。</changelogtext>
+        <changelogtext>頁碼、伺服器進度、同步狀態與閱讀時間按文字基線對齊。窄螢幕上放不下的狀態會自動換行。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.0" changeDate="December 12,2026">
         <changelogtext>首次開啟時可在同一頁選擇顯示模式，再選本機、Komga 或 NAS，也可略過。旋轉螢幕會保留表單並重新遮蔽密碼和金鑰。</changelogtext>
         <changelogtext>「最近」頂部可直接續讀。重新整理失敗時保留既有記錄，可單獨重試該來源。在系列頁點「定位」可找到目前卷冊。</changelogtext>

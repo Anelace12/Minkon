@@ -91,7 +91,6 @@ import androidx.compose.material.icons.filled.Close
 // SY --> Komiho: 来源仪表盘
 import android.text.format.DateUtils
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material3.CardDefaults
 import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.source.KomgaSource
 import tachiyomi.i18n.MR
@@ -134,7 +133,6 @@ import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -11063,42 +11061,40 @@ private fun SourceDashboardPane(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(vertical = 8.dp),
     ) {
         if (sections.isEmpty()) {
-            Text(composeStringResource(R.string.dashboard_hidden_all), style = MaterialTheme.typography.bodyLarge)
-            OutlinedButton(onClick = onManageSources, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(composeStringResource(R.string.addsrc_title))
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(composeStringResource(R.string.dashboard_hidden_all), style = MaterialTheme.typography.bodyLarge)
+                OutlinedButton(onClick = onManageSources, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(composeStringResource(R.string.addsrc_title))
+                }
             }
         }
         layout.featured?.let { (sourceId, item) ->
             val section = sections.first { it.source.id == sourceId }
-            Card(
-                onClick = { openRecent(section.client, item, fromStart = false) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface),
+            Column(
+                modifier = Modifier.fillMaxWidth().clickable(
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClickLabel = composeStringResource(R.string.dashboard_resume),
+                ) { openRecent(section.client, item, fromStart = false) },
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         composeStringResource(R.string.dashboard_resume),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         section.source.name,
                         modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.End,
                     )
                 }
@@ -11108,7 +11104,7 @@ private fun SourceDashboardPane(
         if (localFailed && sections.isNotEmpty()) {
             DashboardRetry(R.string.dashboard_local_error, { localRetry++ })
         }
-        sections.forEach { section ->
+        sections.forEachIndexed { index, section ->
             val entry = section.source
             val rows = section.rows
             val remaining = layout.groups.getValue(entry.id)
@@ -11120,51 +11116,49 @@ private fun SourceDashboardPane(
                 SourceKind.Local -> null
             }
             androidx.compose.runtime.key(entry.id) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                if (layout.featured != null || index > 0 || localFailed) {
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable(
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = composeStringResource(R.string.dashboard_enter_source),
+                        ) { onOpenSource(entry) }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable(
-                                role = androidx.compose.ui.semantics.Role.Button,
-                                onClickLabel = composeStringResource(R.string.dashboard_enter_source),
-                            ) { onOpenSource(entry) }
-                            .heightIn(min = 52.dp)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = entry.name,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (typeLabel != null && !typeLabel.equals(entry.name, ignoreCase = true)) {
-                            Text(typeLabel, style = MaterialTheme.typography.labelMedium)
-                        }
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                    Text(
+                        text = entry.name,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (typeLabel != null && !typeLabel.equals(entry.name, ignoreCase = true)) {
+                        Text(typeLabel, style = MaterialTheme.typography.labelMedium)
                     }
-                    when {
-                        rows.retry != null -> DashboardRetry(
-                            rows.failure ?: R.string.dashboard_remote_error,
-                            if (rows.failure == R.string.dashboard_connection_invalid) onManageSources else rows.retry,
-                            if (rows.failure == R.string.dashboard_connection_invalid) R.string.addsrc_title else R.string.retry,
-                            cached = !rows.items.isNullOrEmpty(),
-                        )
-                        rows.items == null -> DashboardHint(R.string.dashboard_loading)
-                        rows.items.isEmpty() && !localFailed -> DashboardHint(
-                            if (entry.kind == SourceKind.Komga) R.string.dashboard_komga_hint else R.string.dashboard_no_history,
-                        )
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+                when {
+                    rows.retry != null -> DashboardRetry(
+                        rows.failure ?: R.string.dashboard_remote_error,
+                        if (rows.failure == R.string.dashboard_connection_invalid) onManageSources else rows.retry,
+                        if (rows.failure == R.string.dashboard_connection_invalid) R.string.addsrc_title else R.string.retry,
+                        cached = !rows.items.isNullOrEmpty(),
+                    )
+                    rows.items == null -> DashboardHint(R.string.dashboard_loading)
+                    rows.items.isEmpty() && !localFailed -> DashboardHint(
+                        if (entry.kind == SourceKind.Komga) R.string.dashboard_komga_hint else R.string.dashboard_no_history,
+                    )
+                }
+                remaining.forEachIndexed { rowIndex, item ->
+                    if (rowIndex > 0) {
+                        HorizontalDivider(Modifier.padding(start = 16.dp + 56.dp + 12.dp, end = 16.dp))
                     }
-                    remaining.forEach { item ->
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                        RecentRow(section, item, featured = false)
-                    }
+                    RecentRow(section, item, featured = false)
                 }
             }
         }
@@ -11175,7 +11169,7 @@ private fun SourceDashboardPane(
 private fun DashboardHint(message: Int) {
     Text(
         composeStringResource(message),
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -11189,7 +11183,7 @@ private fun DashboardRetry(
     cached: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -11204,11 +11198,6 @@ private fun DashboardRetry(
     }
 }
 
-/**
- * 聚合页卡片里的「最近阅读」行：封面 + 名称 + 进度条（页码/总页数 · 百分比）+ 最后阅读时间。
- * 点行 = 续读；右侧 ⋯ = 从头阅读 / 删除记录 / 打开文件位置
- *（服务器条目无本地历史、也没有本地目录，只给「从头阅读」）。
- */
 /** Only a file-source row needs to recheck the thumbnail that was generated in the background. */
 @Composable
 private fun dashboardCoverModel(context: Context, item: DashboardRecent): Any? {
@@ -11228,6 +11217,11 @@ private fun dashboardCoverModel(context: Context, item: DashboardRecent): Any? {
     return cover
 }
 
+/**
+ * 聚合页的「最近阅读」行：封面 + 名称 + 进度条（页码/总页数 · 百分比）+ 最后阅读时间。
+ * 点行 = 续读；右侧 ⋯ = 从头阅读 / 删除记录 / 打开文件位置
+ *（服务器条目无本地历史、也没有本地目录，只给「从头阅读」）。
+ */
 @Composable
 private fun DashboardRecentRow(
     context: Context,
@@ -11267,13 +11261,13 @@ private fun DashboardRecentRow(
                     onClick = onClick,
                 ),
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
             shape = RoundedCornerShape(6.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = if (featured) Modifier.size(76.dp, 104.dp) else Modifier.size(44.dp, 60.dp),
+            modifier = if (featured) Modifier.size(72.dp, 96.dp) else Modifier.size(56.dp, 74.dp),
         ) {
             if (cover != null) {
                 SubcomposeAsyncImage(
@@ -11302,12 +11296,12 @@ private fun DashboardRecentRow(
                 }
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = item.title,
-                    style = if (featured) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
+                    style = if (featured) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
                     maxLines = if (featured) 3 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -11358,47 +11352,55 @@ private fun DashboardRecentRow(
             LinearProgressIndicator(
                 drawStopIndicator = {},
                 progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(if (featured) 6.dp else 4.dp),
+                modifier = Modifier.fillMaxWidth().height(if (featured) 4.dp else 3.dp),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
             )
-            Spacer(Modifier.height(3.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(6.dp))
+            // Keep the badge text on the same baseline as the page and status, even after wrapping.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val label = MaterialTheme.typography.bodySmall.copy(
+                    lineHeight = MaterialTheme.typography.bodyMedium.lineHeight,
+                )
+                val baseline = Modifier.alignByBaseline()
                 Text(
                     text = progressText,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = baseline,
+                    style = label,
+                    fontWeight = FontWeight.Medium,
                 )
-                if (offlineLabel != null) Text(
-                    text = composeStringResource(offlineLabel),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                if (item.serverPage != null) Text(
-                    text = composeStringResource(R.string.dashboard_server_page, item.serverPage),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                if (item.serverPage != null) {
+                    Text(
+                        text = composeStringResource(R.string.dashboard_server_page, item.serverPage),
+                        modifier = baseline,
+                        style = label,
+                    )
+                }
                 if (syncStatus != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    ) {
-                        Text(
-                            text = composeStringResource(
-                                when (syncStatus) {
-                                    KomgaProgressSyncStatus.Pending -> R.string.dashboard_recent_not_synced
-                                    KomgaProgressSyncStatus.Conflict -> R.string.dashboard_recent_sync_conflict
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
+                    Text(
+                        text = composeStringResource(
+                            when (syncStatus) {
+                                KomgaProgressSyncStatus.Pending -> R.string.dashboard_recent_not_synced
+                                KomgaProgressSyncStatus.Conflict -> R.string.dashboard_recent_sync_conflict
+                            },
+                        ),
+                        modifier = baseline
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp),
+                        style = label,
+                    )
+                }
+                if (offlineLabel != null) {
+                    Text(composeStringResource(offlineLabel), modifier = baseline, style = label)
                 }
                 if (ago != null) {
                     Text(
                         text = ago,
-                        style = MaterialTheme.typography.bodySmall,
+                        modifier = baseline,
+                        style = label,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
