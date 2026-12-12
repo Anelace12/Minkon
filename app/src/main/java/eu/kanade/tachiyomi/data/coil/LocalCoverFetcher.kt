@@ -273,7 +273,7 @@ data class LocalCoverData(
  */
 class LocalCoverKeyer : Keyer<LocalCoverData> {
     override fun key(data: LocalCoverData, options: Options): String {
-        return "${data.file.uri};${data.lastModified}"
+        return "local-cover:${data.file.uri};${data.lastModified}"
     }
 }
 // SY <--

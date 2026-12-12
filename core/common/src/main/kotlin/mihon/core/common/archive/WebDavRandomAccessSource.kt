@@ -14,6 +14,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import java.io.FileNotFoundException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -127,7 +128,12 @@ class WebDavRandomAccessSource(
     /** 最近缓存的块（start inclusive / end exclusive），字节总量上限 [MAX_CACHE_BYTES]。 */
     private val chunks = ArrayDeque<Chunk>()
     private var cachedBytes = 0L
+    @Volatile
     private var currentCall: Call? = null
+        set(value) {
+            field = value
+            if (closed) value?.cancel()
+        }
 
     private class Chunk(val start: Long, val bytes: ByteArray) {
         val end: Long = start + bytes.size
@@ -174,11 +180,10 @@ class WebDavRandomAccessSource(
     }
 
     override fun close() {
+        // The reader holds lock while copying. Signal cancellation before waiting for it.
+        closed = true
+        currentCall?.cancel()
         synchronized(lock) {
-            if (closed) return
-            closed = true
-            // 打断阻塞中的网络读（翻页跳页时旧请求立即失效，不占连接）
-            currentCall?.cancel()
             chunks.clear()
             cachedBytes = 0
             fallback?.close()
@@ -228,9 +233,7 @@ class WebDavRandomAccessSource(
             if (closed) throw IOException("WebDAV source closed")
             if (forceFallback) {
                 val file = ensureFallbackFile()
-                fallback = LocalRandomAccessSource(file)
-                total = file.length()
-                remoteFingerprint = "${file.length()}:${file.lastModified()}"
+                openFallback(file)
                 probed = true
                 return
             }
@@ -253,30 +256,39 @@ class WebDavRandomAccessSource(
                             ?: throw IOException("WebDAV 服务器不支持 Range，且未提供回退缓存目录")
                         dir.mkdirs()
                         val file = fallbackFile(dir)
-                        val tmp = File(dir, file.name + ".part")
                         val totalLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
                         // 不支持 Range ⇒ 只能整本下载，同样要过大文件确认。
                         if (!RemoteFallbackGate.requestApproval(displayName, totalLen)) {
                             fallbackDeclined = true
                             throw RemoteFallbackDeclined(displayName)
                         }
-                        resp.body?.byteStream()?.use { input ->
-                            tmp.outputStream().use { output ->
-                                // SY --> Komiho: 整本下载带进度（Content-Length 可得时上报百分比）。
-                                copyWithProgress(input, output, totalLen) { p -> onProgress?.invoke(p) }
-                            }
-                        } ?: throw IOException("WebDAV 空响应体: $requestUrl")
-                        if (file.exists()) file.delete()
-                        tmp.renameTo(file)
-                        fallback = LocalRandomAccessSource(file)
-                        total = file.length()
-                        remoteFingerprint = "${file.length()}:${file.lastModified()}"
+                        writeFallback(file, resp.body, totalLen)
+                        openFallback(file)
                     }
                 }
             } finally {
                 currentCall = null
             }
             probed = true
+        }
+    }
+
+    private fun openFallback(file: File) {
+        if (closed) throw IOException("WebDAV source closed")
+        val source = LocalRandomAccessSource(file)
+        fallback = source
+        total = source.size
+        remoteFingerprint = "$total:${file.lastModified()}"
+    }
+
+    internal fun writeFallback(file: File, body: ResponseBody?, progressLength: Long) {
+        if (body == null) throw IOException("WebDAV 空响应体: $requestUrl")
+        // A prior HEAD can be stale or refer to a different encoding. Check the GET itself.
+        writeArchiveCacheFile(file, body.contentLength()) { output ->
+            body.byteStream().use { input ->
+                copyWithProgress(input, output, progressLength) { p -> onProgress?.invoke(p) }
+            }
+            if (closed) throw IOException("WebDAV source closed")
         }
     }
 
@@ -298,7 +310,6 @@ class WebDavRandomAccessSource(
             return file
         }
         enforceCacheBudget(dir, keepName = file.name)
-        val tmp = File(dir, file.name + ".part")
         // SY --> Komiho: 先用 HEAD 取总大小，整本下载过程上报进度百分比（取不到则不报进度，保持转圈）。
         val totalLen = runCatching { headLength() }.getOrNull() ?: -1L
         val call = client.newCall(newRequestBuilder().build())
@@ -308,19 +319,10 @@ class WebDavRandomAccessSource(
                 if (!resp.isSuccessful) {
                     throw IOException("WebDAV 下载失败 HTTP ${resp.code}: $requestUrl")
                 }
-                resp.body?.byteStream()?.use { input ->
-                    tmp.outputStream().use { output ->
-                        copyWithProgress(input, output, totalLen) { p -> onProgress?.invoke(p) }
-                    }
-                } ?: throw IOException("WebDAV 空响应体: $requestUrl")
+                writeFallback(file, resp.body, totalLen)
             }
         } finally {
             currentCall = null
-        }
-        if (file.exists()) file.delete()
-        if (!tmp.renameTo(file)) {
-            tmp.delete()
-            throw IOException("整本缓存落盘失败: ${file.name}")
         }
         // 新文件计入后若仍超预算，先淘汰别的（不含本次文件，下次打开再自然轮转）
         enforceCacheBudget(dir, keepName = file.name)

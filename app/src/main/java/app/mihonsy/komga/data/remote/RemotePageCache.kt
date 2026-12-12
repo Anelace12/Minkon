@@ -4,8 +4,9 @@ import eu.kanade.tachiyomi.util.lang.readAllBytesCompact
 import logcat.LogPriority
 import logcat.logcat
 import mihon.core.common.archive.ArchiveHandle
-import java.io.ByteArrayInputStream
+import mihon.core.common.archive.writeArchiveCacheFile
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -36,7 +37,7 @@ import java.util.concurrent.atomic.AtomicLong
  * ```
  * root/
  *   <sha1(metaKey)>/          ← 每本书一个目录（metaKey = normalizedUrl|fingerprint）
- *     .meta                   ← 记录 metaKey，内容不符 = 远程文件已变 → 整目录作废
+ *     .meta                   ← 记录 metaKey，内容不符时不读写此目录
  *     <sha1(entryName)>       ← 该页的原始图片字节
  * ```
  * 线程安全：所有方法可在任意线程调用；跨实例写入同一目录由 .meta 幂等化兜底。
@@ -50,17 +51,20 @@ class RemotePageCache(private val root: File, private val maxBytes: Long) {
         if (metaKey.isNullOrBlank()) return null
         val dir = File(root, sha1(metaKey).take(24))
         val meta = File(dir, META_NAME)
-        val existing = runCatching { meta.readText() }.getOrNull()
-        if (existing != metaKey) {
-            // 远程文件被替换（大小/Last-Modified 变了）→ 旧页全部作废
-            dir.deleteRecursively()
+        return try {
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return null
+            // A new fingerprint already selects a new directory. Never delete another
+            // handle's pages on a metadata read failure or claim unidentified pages.
+            if (!meta.exists() && dir.list()?.all { it.endsWith(".part") } == true) {
+                val bytes = metaKey.toByteArray()
+                writeArchiveCacheFile(meta, bytes.size.toLong()) { it.write(bytes) }
+            }
+            dir.takeIf { meta.readText() == metaKey }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
         }
-        dir.mkdirs()
-        if (!meta.exists()) {
-            runCatching { meta.writeText(metaKey) }
-                .onFailure { logcat(LogPriority.WARN) { "[RemotePageCache] meta 写入失败: ${it.message}" } }
-        }
-        return if (dir.isDirectory) dir else null
     }
 
     /** 读一页缓存；命中时顺带刷新 lastModified 作 LRU 依据。 */
@@ -79,13 +83,16 @@ class RemotePageCache(private val root: File, private val maxBytes: Long) {
 
     /** 写一页缓存（.part 临时文件 + 原子改名，避免中断留下半包）；周期性执行预算淘汰。 */
     fun put(dir: File, entryName: String, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
         val file = pageFile(dir, entryName) ?: return
-        runCatching {
-            val tmp = File(dir, file.name + ".part")
-            tmp.writeBytes(bytes)
-            if (file.exists()) file.delete()
-            tmp.renameTo(file)
-        }.onFailure { logcat(LogPriority.WARN) { "[RemotePageCache] 缓存写入失败: ${it.message}" } }
+        try {
+            writeArchiveCacheFile(file, bytes.size.toLong()) { it.write(bytes) }
+        } catch (error: IOException) {
+            logcat(LogPriority.WARN) { "[RemotePageCache] 缓存写入失败: ${error.message}" }
+            return
+        } catch (_: SecurityException) {
+            return
+        }
         // 每 32 页淘汰一次（列目录有成本），首次打开书时也会兜底执行
         if (putCounter.incrementAndGet() % EVICT_INTERVAL == 0L) evict()
     }
@@ -93,31 +100,12 @@ class RemotePageCache(private val root: File, private val maxBytes: Long) {
     /** 超预算时按 lastModified 删最旧页文件（.meta 不参与）。 */
     fun evict() {
         if (maxBytes <= 0) return
-        runCatching {
-            val files = root.listFiles()
-                ?.flatMap { book -> book.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") } ?: emptyList() }
-                ?.filter { it.name != META_NAME }
-                ?: return
-            var total = files.sumOf { it.length() }
-            if (total <= maxBytes) return
-            files.sortedBy { it.lastModified() }.forEach { file ->
-                if (total <= maxBytes) return
-                val size = file.length()
-                if (file.delete()) total -= size
-            }
-        }.onFailure { logcat(LogPriority.WARN) { "[RemotePageCache] 淘汰失败: ${it.message}" } }
+        CacheInventory.trim(listOf(root), maxBytes)
     }
 
-    /** 清空全部页缓存，返回释放的字节数（设置-存储「清除缓存」调用）。 */
-    fun clearAll(): Long {
-        val freed = root.listFiles()?.sumOf { it.length() } ?: 0L
-        root.deleteRecursively()
-        root.mkdirs()
-        return freed
-    }
+    fun clearAll(): Long = CacheInventory.scan(listOf(root)).remove()
 
-    fun usageBytes(): Long =
-        root.listFiles()?.flatMap { it.listFiles()?.toList() ?: emptyList() }?.sumOf { it.length() } ?: 0L
+    fun usageBytes(): Long = CacheInventory.scan(listOf(root)).bytes
 
     private fun pageFile(dir: File, entryName: String): File? {
         val name = sha1(entryName)

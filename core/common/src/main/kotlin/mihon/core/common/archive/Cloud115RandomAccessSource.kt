@@ -11,6 +11,7 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import tachiyomi.core.common.util.system.logcat
 
 /**
@@ -267,28 +268,13 @@ class Cloud115RandomAccessSource(
                             ?: throw IOException("115 直链不支持 Range，且未提供回退缓存目录")
                         dir.mkdirs()
                         val file = fallbackFile(dir, ext)
-                        val tmp = File(dir, file.name + ".part")
                         val totalLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
                         // 不支持 Range ⇒ 只能整本下载，同样要过大文件确认。
                         if (!RemoteFallbackGate.requestApproval(displayName, totalLen)) {
                             fallbackDeclined = true
                             throw RemoteFallbackDeclined(displayName)
                         }
-                        try {
-                            resp.body?.byteStream()?.use { input ->
-                                tmp.outputStream().use { output ->
-                                    copyWithProgress(input, output, totalLen) { p -> onProgress?.invoke(p) }
-                                }
-                            } ?: throw IOException("115 空响应体（$pickCode）")
-                        } catch (e: Throwable) {
-                            tmp.delete()
-                            throw e
-                        }
-                        if (file.exists()) file.delete()
-                        if (!tmp.renameTo(file)) {
-                            tmp.delete()
-                            throw IOException("115 整本缓存落盘失败: ${file.name}")
-                        }
+                        writeFallback(file, resp.body, totalLen)
                         fallback = LocalRandomAccessSource(file)
                         total = file.length()
                         remoteFingerprint = fingerprintHint ?: "${file.length()}:"
@@ -298,6 +284,19 @@ class Cloud115RandomAccessSource(
                 currentCall = null
             }
             probed = true
+        }
+    }
+
+    /** A cover request and the reader may both be downloading the same pickCode. */
+    internal fun writeFallback(file: File, body: ResponseBody?, progressLength: Long) {
+        if (body == null) throw IOException("115 空响应体（$pickCode）")
+        if (closed) throw IOException("115 source closed")
+        writeArchiveCacheFile(file, body.contentLength()) { output ->
+            body.byteStream().use { input ->
+                copyWithProgress(input, output, progressLength) { p -> onProgress?.invoke(p) }
+            }
+            // close() can arrive during the final progress callback, after the last chunk.
+            if (closed) throw IOException("115 source closed")
         }
     }
 
@@ -317,7 +316,6 @@ class Cloud115RandomAccessSource(
             return file
         }
         enforceCacheBudget(dir, keepName = file.name)
-        val tmp = File(dir, file.name + ".part")
         val call = client.newCall(newRequestBuilder().build())
         currentCall = call
         try {
@@ -326,24 +324,10 @@ class Cloud115RandomAccessSource(
                     throw IOException("115 下载失败 HTTP ${resp.code}（$pickCode）")
                 }
                 val totalLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-                resp.body?.byteStream()?.use { input ->
-                    tmp.outputStream().use { output ->
-                        copyWithProgress(input, output, totalLen) { p -> onProgress?.invoke(p) }
-                    }
-                } ?: throw IOException("115 空响应体（$pickCode）")
+                writeFallback(file, resp.body, totalLen)
             }
-        } catch (e: Throwable) {
-            // 取消/失败都要删半包：文件名命中的判据是「存在且长度 > 0」，
-            // 留一个截断的 .part 不会命中，但会一直占着磁盘。
-            tmp.delete()
-            throw e
         } finally {
             currentCall = null
-        }
-        if (file.exists()) file.delete()
-        if (!tmp.renameTo(file)) {
-            tmp.delete()
-            throw IOException("115 整本缓存落盘失败: ${file.name}")
         }
         enforceCacheBudget(dir, keepName = file.name)
         logcat(LogPriority.DEBUG) { "[Cloud115] 整本缓存完成: ${file.name} (${file.length()} B)" }

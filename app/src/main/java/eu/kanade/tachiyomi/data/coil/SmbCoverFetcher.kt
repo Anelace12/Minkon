@@ -73,7 +73,7 @@ class SmbCoverFetcher(
     private val cacheKey: String get() = "v2;${data.conn.id};${data.relPath};${data.lastModified}"
 
     private fun cacheFile(): File {
-        val dir = File(context.filesDir, "komiho_smb_browse_covers").apply { mkdirs() }
+        val dir = File(context.filesDir, BROWSE_DIR).apply { mkdirs() }
         return File(dir, sha256(cacheKey) + ".jpg")
     }
 
@@ -242,6 +242,7 @@ class SmbCoverFetcher(
     }
 
     companion object {
+        internal const val BROWSE_DIR = "komiho_smb_browse_covers"
         private const val MAX_PX = 450
         private const val JPEG_QUALITY = 80
 
@@ -266,7 +267,7 @@ data class SmbCoverData(
 
 class SmbCoverKeyer : Keyer<SmbCoverData> {
     override fun key(data: SmbCoverData, options: Options): String {
-        return "v2;${data.conn.id};${data.relPath};${data.lastModified}"
+        return "smb-cover:v2;${data.conn.id};${data.relPath};${data.lastModified}"
     }
 }
 // SY <--
