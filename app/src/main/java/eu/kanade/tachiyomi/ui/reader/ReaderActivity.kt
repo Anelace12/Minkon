@@ -51,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,9 +150,9 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import app.mihonsy.komga.data.KomgaNameCache
-import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.backup.KomihoSync
 import app.mihonsy.komga.data.download.KomgaBookDownloader
@@ -220,6 +221,7 @@ class ReaderActivity : BaseActivity() {
     lateinit var binding: ReaderActivityBinding
 
     val viewModel by viewModels<ReaderViewModel>()
+    internal val hudEditorVisible = MutableStateFlow(false)
     private var assistUrl: String? = null
 
     // SY -->
@@ -346,6 +348,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         config = ReaderConfig()
+        observeKomgaResume(::moveToPageIndex)
         viewModel.komgaOpeningRecovery
             .onEach(::showKomgaOpeningRecovery)
             .launchIn(lifecycleScope)
@@ -509,6 +512,7 @@ class ReaderActivity : BaseActivity() {
         val colorDisplay by ui.einkColorDisplay.collectAsState()
         val hudLayout by remember(einkMode, colorDisplay) { readerPreferences.hud(einkMode, !colorDisplay) }.collectAsState()
         var hudEditorOpen by rememberSaveable { mutableStateOf(false) }
+        SideEffect { hudEditorVisible.value = hudEditorOpen }
         val fullscreen by readerPreferences.fullscreen.collectAsState()
         val drawUnderCutout by readerPreferences.drawUnderCutout.collectAsState()
         val settingsScreenModel = remember {
@@ -801,11 +805,14 @@ class ReaderActivity : BaseActivity() {
                         val bookId = chapter.url.removePrefix(KomgaSource.BOOK_URL_PREFIX).substringAfterLast('/')
                         val seriesId = manga.url.removePrefix(KomgaSource.SERIES_URL_PREFIX).substringAfterLast('/')
                         val seriesName = manga.title
-                        val client = KomgaApiClient(KomgaPreferences(this@ReaderActivity).connection())
+                        val client = KomgaSource(applicationContext).forUrlOrNull(chapter.url)?.apiClient()
+                        if (client == null) {
+                            toast(stringResource(MR.strings.source_not_installed, "Komga"))
+                            return@label
+                        }
                         val downloader = KomgaBookDownloader(
-                            this@ReaderActivity,
                             client,
-                            KomgaDownloadStore(this@ReaderActivity),
+                            KomgaDownloadStore(this@ReaderActivity, client.readerScope),
                         )
                         lifecycleScope.launch {
                             android.widget.Toast.makeText(
@@ -1178,8 +1185,26 @@ class ReaderActivity : BaseActivity() {
             false
         }
 
+        val resume = viewModel.komgaResume
+        val conflictKey by resume.conflictKey.collectAsState()
+        val failedCheck by resume.failedCheck.collectAsState()
+        val resumeAction: (() -> Unit)? = when {
+            bookUrl == null -> null
+            bookUrl == conflictKey -> ({
+                viewModel.cancelServerPage()
+                resume.reopen(bookUrl)
+                hideMenu()
+            })
+            bookUrl == failedCheck -> ({
+                resume.retry.value++
+                hideMenu()
+            })
+            else -> null
+        }
         ReaderAppBars(
             visible = state.menuVisible,
+            onReviewProgress = resumeAction,
+            progressConflict = conflictKey != null && conflictKey == bookUrl,
 
             mangaTitle = names.series,
             chapterTitle = names.book,
@@ -1287,7 +1312,9 @@ class ReaderActivity : BaseActivity() {
                 var smoothTurn: android.animation.Animator? = null
                 runReaderAutoScroll(
                     readerPreferences.autoscrollInterval.changes().map { it.toDouble().seconds },
-                    viewModel.state.map { it.autoScroll && !it.menuVisible }.distinctUntilChanged(),
+                    combine(viewModel.state, viewModel.komgaResume.showing) { state, choosing ->
+                        state.autoScroll && !state.menuVisible && !choosing
+                    }.distinctUntilChanged(),
                     onPaused = { smoothTurn?.cancel(); smoothTurn = null },
                 ) { interval ->
                     when (val viewer = viewModel.state.value.viewer) {
@@ -1839,7 +1866,7 @@ class ReaderActivity : BaseActivity() {
         } else {
             "${page.number}"
         }
-        viewModel.onPageSelected(page, currentPageText, hasExtraPage, extraPage)
+        viewModel.onPageSelected(page, currentPageText, extraPage)
         // SY <--
     }
 
@@ -1849,8 +1876,8 @@ class ReaderActivity : BaseActivity() {
      * (page is Ready). Forwards to the auto-webtoon check so it runs immediately
      * when a strip is ready, instead of waiting for the user to scroll to it.
      */
-    fun onPageLoaded(page: ReaderPage) {
-        viewModel.onPageRendered(page)
+    fun onPageLoaded(page: ReaderPage, displayedSecond: ReaderPage? = null) {
+        viewModel.onPageRendered(page, displayedSecond)
         viewModel.maybeAutoWebtoonByAspectRatio(page)
         // Komiho: 触发「正在打开」窗口的章节首图绘制完成 → 收起提示。用 openingChapterId 而非
         // currentChapter 守卫，避免条漫自动追加 / 跨章切换时 currentChapter 切换滞后导致提示残留。

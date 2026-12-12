@@ -29,3 +29,17 @@ internal suspend fun fetchSeriesBookDirectory(
     }
     return books.values.toList()
 }
+
+/** A sort or a grid/list switch must not send the reader to the first visible cover. */
+internal fun seriesResumeBook(books: List<BookDto>): BookDto? {
+    val unfinished = books.filter { !it.deleted && it.readProgress?.completed != true }
+    val inProgress = unfinished.filter { (it.readProgress?.page ?: 0) > 0 }
+    if (inProgress.isNotEmpty()) {
+        return inProgress.maxByOrNull { parseKomgaReadDate(it.readProgress?.readDate) }
+    }
+    val ordered = unfinished.sortedBy { it.number ?: Int.MAX_VALUE }
+    val last = books.filter { it.readProgress?.completed == true }
+        .maxByOrNull { parseKomgaReadDate(it.readProgress?.readDate) }?.number
+    return last?.let { number -> ordered.firstOrNull { (it.number ?: Int.MIN_VALUE) > number } }
+        ?: ordered.firstOrNull()
+}

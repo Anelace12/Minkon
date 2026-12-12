@@ -9,6 +9,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -34,18 +38,55 @@ class LibraryShelfSnapshotsTest {
             if (failSecond) throw IOException("offline")
             PageableDto(listOf(SeriesDto("201", "Final")), totalElements = 201, totalPages = 2)
         }
-        assertTrue(runCatching { query.load(cache, disk, client, 0) }.isFailure)
+        var preview: List<SeriesDto>? = null
+        assertTrue(runCatching { query.load(cache, disk, client, 0) { preview = it } }.isFailure)
+        assertEquals(first.map { it.id }, preview?.map { it.id })
         assertNull(query.restore(cache, disk))
         failSecond = false
         val fresh = query.load(cache, disk, client, 0)
         assertEquals(201, fresh.size)
+        failSecond = true
+        preview = null
+        assertTrue(runCatching { query.load(cache, disk, client, 1) { preview = it } }.isFailure)
+        assertNull(preview)
+        assertEquals(fresh, cache.peek(query.key()))
         val cold = TabDataCache<String, List<SeriesDto>>(this, 2)
         assertEquals(fresh, query.restore(cold, disk))
         assertEquals("201", cold.peek(query.key())?.last()?.id)
         assertNull(query.copy(scope = "bob").restore(cold, disk))
         assertNull(query.copy(readFilter = ReadFilter.Unread).restore(cold, disk))
         assertTrue(folder.listFiles().orEmpty().none { "/private/collection" in it.readText() })
-        coVerify(exactly = 2) { client.getSeries(libraryId = "A", page = 0, size = 200, sort = "name,asc") }
+        coVerify(exactly = 3) { client.getSeries(libraryId = "A", page = 0, size = 200, sort = "name,asc") }
+    }
+
+    @Test
+    fun leavingPausesPaginationAndReturningReusesTheFirstBatch() = runTest {
+        val disk = TabSnapshotDisk(folder)
+        val cache = TabDataCache<String, List<SeriesDto>>(this, 2)
+        val client = mockk<KomgaApiClient>()
+        val query = LibraryShelfQuery("alice", "A", null, null, "name,asc", "name,asc", ReadFilter.All)
+        val progress = cache.progress(query.key(), 0)
+        val firstRequested = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = listOf(SeriesDto("1", "First"))
+        coEvery { client.getSeries(libraryId = "A", page = 0, size = 200, sort = "name,asc") } coAnswers {
+            firstRequested.complete(Unit)
+            release.await()
+            PageableDto(first, totalElements = 2, totalPages = 2)
+        }
+        coEvery { client.getSeries(libraryId = "A", page = 1, size = 200, sort = "name,asc") } returns
+            PageableDto(listOf(SeriesDto("2", "Second")), totalElements = 2, totalPages = 2)
+        val visit = async { query.load(cache, disk, client, 0, progress) }
+        firstRequested.await()
+        visit.cancelAndJoin()
+        release.complete(Unit)
+        assertEquals(first, progress.preview.first { it != null })
+        coVerify(exactly = 0) { client.getSeries(libraryId = "A", page = 1, size = 200, sort = "name,asc") }
+        assertNull(cache.peek(query.key()))
+        assertSame(progress, cache.progress(query.key(), 0))
+        assertEquals(2, query.load(cache, disk, client, 0, progress).size)
+        coVerify(exactly = 1) { client.getSeries(libraryId = "A", page = 0, size = 200, sort = "name,asc") }
+        assertNull(cache.progress(query.key(), 1).preview.value)
     }
 
     @Test

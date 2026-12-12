@@ -540,6 +540,7 @@ object KomihoBackup {
         entries: List<PrefEntry>,
         fileEncrypted: Boolean,
         omitted: Boolean,
+        ids: MutableMap<String, String>,
     ): List<PrefEntry> {
         // Migrate any flat, device-local legacy profile before comparing incoming source identities.
         KomgaPreferences(context).connections()
@@ -566,7 +567,6 @@ object KomihoBackup {
         }
         val merged: LinkedHashMap<String, KomgaConnection> =
             if (omitted) stored.associateByTo(linkedMapOf()) { it.id } else linkedMapOf()
-        val ids = mutableMapOf<String, String>()
         for (c in incoming) {
             val restored = if (omitted) {
                 val target = redactedTargetId(c.id, listOf(c.baseUrl, c.authType.name)) { candidate ->
@@ -631,7 +631,10 @@ object KomihoBackup {
         // Redacted snapshots can update settings without erasing a matching local sign-in.
         val prefStore = Injekt.get<PreferenceStore>()
         val komgaPrefs = payload.komgaPrefs.filter { includesInKomgaPrefs(it.k, prefStore) }
-        restoreRawPrefs(context, "komga_connection", restoreKomgaConnections(context, komgaPrefs, fileEncrypted, payload.credentialsOmitted))
+        val komgaIdRemap = mutableMapOf<String, String>()
+        restoreRawPrefs(context, "komga_connection", restoreKomgaConnections(
+            context, komgaPrefs, fileEncrypted, payload.credentialsOmitted, komgaIdRemap,
+        ))
         if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
             payload.readerTitleUseMetadata?.let { prefStore.getBoolean(ReaderPreferences.READER_TITLE_USE_METADATA, true).set(it) }
             for (key in ReaderPreferences.hudProfileKeys) {
@@ -651,10 +654,21 @@ object KomihoBackup {
         Cloud115ConnectionStore.mergeFromSync(payload.cloud115Connections)
 
         // 3) 来源显隐 / 排序
-        restoreSourceVisibility(payload.sourceVisibility)
+        val ids = SourceRemap(smbIdRemap, webdavIdRemap, komgaIdRemap)
+        val imported = buildSet {
+            payload.cloud115Connections.forEach { add("115:${it.id}") }
+            komgaPrefs.firstOrNull { it.k == KOMGA_CONNECTIONS_KEY }?.let { saved ->
+                json.decodeFromString<List<KomgaConnection>>(saved.v).forEach { add(ids.source("komga:${it.id}")) }
+            }
+            payload.smbConnections.forEach { add(ids.source("smb:${it.id}")) }
+            payload.webDavConnections.forEach { add(ids.source("webdav:${it.id}")) }
+        }
+        restoreSourceVisibility(payload.sourceVisibility?.let {
+            ids.visibility(it, SourceVisibilityStore.hiddenIds(), imported)
+        })
 
         // 4) 聚合页每来源条数
-        restoreDashboard(payload.dashboard)
+        restoreDashboard(payload.dashboard?.let(ids::dashboard))
 
         // 5) 非 Komga 本地数据
         return restoreLocalData(payload, smbIdRemap, webdavIdRemap)
@@ -718,14 +732,15 @@ object KomihoBackup {
         val idRemap = redactedIds
         backupList.forEach { saved ->
             val sameId = merged[saved.id]
-            val sameSource = if (!omitted && sameId == null && backupByIdentity[identity(saved)]?.size == 1) {
+            val sameSource = if (!omitted && backupByIdentity[identity(saved)]?.size == 1) {
                 merged.values.singleOrNull { identity(it) == identity(saved) }
             } else {
                 null
             }
             val restoredId = when {
-                sameId != null && identity(sameId) != identity(saved) -> java.util.UUID.randomUUID().toString()
                 sameSource != null -> sameSource.id
+                sameId != null && identity(sameId) != identity(saved) ->
+                    redactedTargetId(saved.id, identity(saved)) { id -> merged[id]?.let { identity(it) == identity(saved) } ?: true }
                 else -> saved.id
             }
             if (restoredId != saved.id) idRemap[saved.id] = restoredId
@@ -738,7 +753,7 @@ object KomihoBackup {
     }
 
     /**
-     * 恢复 WebDAV 连接：合并策略同 [restoreSmbConnections]（按 baseUrl 去重、保留本机 id），
+     * 恢复 WebDAV 连接：按地址和账号匹配、保留本机 id，
      * 并保留各连接的「忽略 HTTPS 证书校验」开关。
      */
     private suspend fun restoreWebDavConnections(
@@ -760,29 +775,69 @@ object KomihoBackup {
                 insecureTls = original?.insecureTls ?: c.insecureTls,
             )
         }
-        fun keyOf(w: WebDavStored): String = if (omitted) w.id else
-            mihon.core.common.archive.WebDavRandomAccessSource
-                .stripRootDot(w.baseUrl.trim().trimEnd('/'))
-                .lowercase()
-
-        val merged = LinkedHashMap<String, WebDavStored>()
-        existing.forEach { merged[keyOf(it)] = it }
-        backupList.forEach { b ->
-            val key = keyOf(b)
-            val localId = merged[key]?.id
-            val target = if (localId != null) {
-                if (localId != b.id) idRemap[b.id] = localId
-                b.copy(id = localId)
-            } else {
-                b
-            }
-            merged.entries.removeAll { it.value.id == target.id && it.key != key }
-            merged[key] = target
-        }
+        val merged = mergeWebDavConnections(existing, backupList, omitted, idRemap)
         val prefStore = Injekt.get<PreferenceStore>()
         prefStore.getString(Preference.appStateKey("webdav_connections_v1"), "[]")
-            .set(json.encodeToString(merged.values.toList()))
+            .set(json.encodeToString(merged))
         return idRemap
+    }
+
+    internal fun mergeWebDavConnections(
+        existing: List<WebDavStored>,
+        incoming: List<WebDavStored>,
+        omitted: Boolean,
+        idRemap: MutableMap<String, String>,
+    ): List<WebDavStored> {
+        // The host is case-insensitive, but DAV paths and user names need not be.
+        fun identity(c: WebDavStored): List<String> {
+            val url = c.baseUrl.trim().trimEnd('/')
+            val normalized = runCatching { WebDavRandomAccessSource.normalizeUrl(url) }.getOrDefault(url)
+            return listOf(normalized, c.user)
+        }
+
+        val merged = existing.associateByTo(linkedMapOf()) { it.id }
+        val counts = incoming.groupingBy(::identity).eachCount()
+        for (saved in incoming) {
+            // A redacted backup has already been matched by id and endpoint above.
+            if (omitted) {
+                merged[saved.id] = saved
+                continue
+            }
+            val key = identity(saved)
+            val sameAccount = if (counts[key] == 1) merged.values.singleOrNull { identity(it) == key } else null
+            val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key) { id ->
+                merged[id]?.let { identity(it) == key } ?: true
+            }
+            if (targetId != saved.id) idRemap[saved.id] = targetId
+            merged[targetId] = saved.copy(id = targetId)
+        }
+        return merged.values.toList()
+    }
+
+    /** Remap incoming IDs exactly once. A destination can itself be another incoming key. */
+    internal class SourceRemap(
+        private val smb: Map<String, String>,
+        private val dav: Map<String, String>,
+        private val komga: Map<String, String> = emptyMap(),
+    ) {
+        fun source(id: String): String = when {
+            id.startsWith("komga:") -> komga[id.substringAfter(':')]?.let { "komga:$it" } ?: id
+            id.startsWith("smb:") -> smb[id.substringAfter(':')]?.let { "smb:$it" } ?: id
+            id.startsWith("webdav:") -> dav[id.substringAfter(':')]?.let { "webdav:$it" } ?: id
+            else -> id
+        }
+
+        fun visibility(saved: SourceVisibilityBackup, localHidden: Set<String>, imported: Set<String>): SourceVisibilityBackup {
+            val localOnly = localHidden.filter {
+                ':' in it && it !in imported
+            }
+            return SourceVisibilityBackup(
+                (saved.hidden.map(::source) + localOnly).distinct(),
+                saved.order.map(::source).distinct(),
+            )
+        }
+
+        fun dashboard(saved: DashboardBackup) = saved.copy(perSource = saved.perSource.mapKeys { source(it.key) })
     }
 
     private fun restoreSourceVisibility(vis: SourceVisibilityBackup?) {
@@ -1091,7 +1146,7 @@ object KomihoBackup {
     )
 
     @Serializable
-    private data class WebDavStored(
+    internal data class WebDavStored(
         val id: String, val name: String, val baseUrl: String, val user: String, val passEnc: String,
         val insecureTls: Boolean = false,
     )

@@ -38,31 +38,44 @@ internal data class LibraryShelfQuery(
         disk: TabSnapshotDisk,
         client: KomgaApiClient,
         revision: Int,
+        progress: TabLoadProgress<List<SeriesDto>> = cache.progress(key(), revision),
+        onFirstPage: suspend (List<SeriesDto>) -> Unit = {},
     ): List<SeriesDto> {
         val key = key()
-        return cache.load(key, revision) {
-            withContext(Dispatchers.IO) {
-                val all = mutableListOf<SeriesDto>()
-                var page = 0
-                do {
-                    val response = client.getSeries(
-                        libraryId = libraryId,
-                        readStatus = readFilter.komgaValue,
-                        tag = filterValue?.takeIf { filterType == "tag" }?.let(::listOf),
-                        genre = filterValue?.takeIf { filterType == "genre" }?.let(::listOf),
-                        author = filterValue?.takeIf { filterType == "author" }?.let(::listOf),
-                        sort = apiSort,
-                        page = page,
-                        size = 200,
-                    )
-                    page++
-                    response.content.mapTo(all) { it.forShelfSnapshot() }
-                } while (response.content.isNotEmpty() && (page < response.totalPages || all.size < response.totalElements))
-                // Compare on the worker thread, and retain the previous list identity on a no-op check.
-                val previous = cache.peek(key)
-                if (previous != null && previous == all) return@withContext previous
-                disk.write(scope, "series-v1/$key", seriesSerializer, all)
-                all
+        return progress.watching {
+            cache.load(key, revision) {
+                withContext(Dispatchers.IO) {
+                    val all = mutableListOf<SeriesDto>()
+                    var page = 0
+                    var more: Boolean
+                    do {
+                        progress.awaitViewer()
+                        val response = client.getSeries(
+                            libraryId = libraryId,
+                            readStatus = readFilter.komgaValue,
+                            tag = filterValue?.takeIf { filterType == "tag" }?.let(::listOf),
+                            genre = filterValue?.takeIf { filterType == "genre" }?.let(::listOf),
+                            author = filterValue?.takeIf { filterType == "author" }?.let(::listOf),
+                            sort = apiSort,
+                            page = page,
+                            size = 200,
+                        )
+                        page++
+                        response.content.mapTo(all) { it.forShelfSnapshot() }
+                        more = page < response.totalPages || all.size < response.totalElements
+                        if (more && response.content.isEmpty()) throw java.io.IOException("Incomplete library")
+                        if (page == 1 && more && cache.peek(key) == null) {
+                            val first = all.toList()
+                            progress.preview.value = first
+                            onFirstPage(first)
+                        }
+                    } while (more)
+                    // Compare on the worker thread, and retain the previous list identity on a no-op check.
+                    val previous = cache.peek(key)
+                    if (previous != null && previous == all) return@withContext previous
+                    disk.write(scope, "series-v1/$key", seriesSerializer, all)
+                    all
+                }
             }
         }
     }

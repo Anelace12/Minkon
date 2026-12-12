@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_source_intro">选择漫画来源。也可以稍后到设置中添加。</string>
+    <string name="ui_source_local">直接阅读本地漫画</string>
+    <string name="ui_source_komga">使用账号密码或 API Key 登录</string>
+    <string name="ui_source_nas">NAS 与网盘</string>
+    <string name="ui_source_skip">跳过，先进入书架</string>
+    <string name="ui_testing">正在测试连接…</string>
+    <string name="ui_source_visible">%1$s 已显示，调整最近记录条数</string>
+    <string name="ui_source_hidden">%1$s 已隐藏，调整最近记录条数</string>
+    <string name="ui_source_edit">编辑 %1$s</string>
+    <string name="ui_source_delete">删除 %1$s</string>
+    <string name="ui_hardware_refresh">全刷使用掌阅硬件刷新。</string>
+    <string name="ui_software_refresh">硬件全刷不可用，已改用软件闪屏。</string>
+    <string name="ui_ripple_unavailable">此设备的水波纹不可用，已使用普通翻页。</string>
+    <string name="ui_scope_effective">当前设置　%1$s · %2$s</string>
+    <string name="ui_tab_read">阅读</string>
+    <string name="ui_tab_display">显示</string>
+    <string name="ui_tab_image">图像</string>
+    <string name="ui_tab_panel">墨水屏</string>
+    <string name="ui_tab_more">高级</string>
+    <string name="ui_next_volume">下一卷</string>
+    <string name="ui_start_series">开始阅读</string>
+    <string name="ui_locate_volume">定位</string>
+    <string name="ui_download_busy">下载中</string>
+    <string name="ui_download_retry">重试下载</string>
+    <string name="ui_book_progress">%1$d/%2$d 页</string>
+    <string name="ui_series_empty">当前筛选下没有单册</string>
+    <string name="ui_series_loading">正在加载系列…</string>
+    <string name="ui_port_default">默认 %1$s</string>
+    <string name="ui_port_error">请输入 1 到 65535 之间的端口，或留空使用默认值。</string>
+    <string name="ui_optional_access">如需浏览设备上所有文件夹，可授予所有文件访问权限。</string>
+</resources>

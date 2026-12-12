@@ -34,6 +34,7 @@ class KomgaProgressJournalTest {
     @Test
     fun shouldDropKomgaProgressRetryDropsAuthAndClientErrorsButCapsTransientErrors() {
         assertTrue(shouldDropKomgaProgressRetry(KomgaAuthException("401"), runAttemptCount = 0))
+        assertTrue(shouldDropKomgaProgressRetry(javax.net.ssl.SSLException("TLS"), runAttemptCount = 0))
         assertTrue(shouldDropKomgaProgressRetry(KomgaException("400", 400), runAttemptCount = 0))
         assertTrue(shouldDropKomgaProgressRetry(KomgaException("404", 404), runAttemptCount = 1))
 

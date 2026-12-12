@@ -1,0 +1,6 @@
+<resources>
+    <string name="library_loading_more">Showing %1$d series. Loading the rest…</string>
+    <string name="library_partial_page">Page %1$d</string>
+    <string name="library_series_count">%1$d series</string>
+    <string name="library_partial_error">Showing the first %1$d series.</string>
+</resources>

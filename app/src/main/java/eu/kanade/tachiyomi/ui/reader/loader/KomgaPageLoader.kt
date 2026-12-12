@@ -1,8 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
 import app.mihonsy.komga.source.KomgaSource
+import app.mihonsy.komga.data.KomgaDbBridge
+import kotlinx.serialization.json.JsonPrimitive
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -41,6 +44,7 @@ internal class KomgaPageLoader(
     private var direction = 1
     private var prefetchPaused = false
     private val chapterKey = "${source.readerPartition}/${chapter.chapter.url}"
+    private var legacyImageKey: String? = null
 
     override suspend fun getPages(): List<ReaderPage> {
         val dbChapter = requireNotNull(chapter.chapter.toDomainChapter())
@@ -48,11 +52,30 @@ internal class KomgaPageLoader(
             cache.getPageListFromCache(dbChapter.copy(url = chapterKey))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            val oldUrl = (dbChapter.memo[KomgaDbBridge.LEGACY_CHAPTER] as? JsonPrimitive)?.content
+            if (oldUrl != null) {
+                val oldKey = legacyChapterCacheKey(
+                    dbChapter.url, oldUrl, source.readerPartition, source.forUrlOrNull(oldUrl)?.readerPartition,
+                )
+                if (oldKey != null) {
+                    val oldPages = try {
+                        cache.getPageListFromCache(dbChapter.copy(url = oldKey))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (oldPages.isNotEmpty()) {
+                        legacyImageKey = oldKey
+                        return oldPages.mapIndexed { i, page -> ReaderPage(i, page.url, page.imageUrl) }
+                    }
+                }
+            }
             val generation = networkGeneration()
             val remotePages = try {
                 source.getPageList(chapter.chapter)
-            } catch (error: IOException) {
-                throw error.asKomgaTransportFailure(generation)
+            } catch (error: Exception) {
+                throw error.asKomgaReadFailure(generation)
             }
             currentCoroutineContext().ensureActive()
             remotePages.also {
@@ -201,10 +224,13 @@ internal class KomgaPageLoader(
         val opening = index == openingIndex
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                transferPage(page, key)
+                // Old images are read-only. New transfers always use the scoped key.
+                val existing = legacyImageKey?.let { "$it/$index" }
+                    ?.takeIf { !cache.isImageInCache(key) && cache.isImageInCache(it) }
+                if (existing == null) transferPage(page, key)
                 synchronized(this@KomgaPageLoader) {
                     ensureActive()
-                    page.stream = { readCachedPage(page, key) }
+                    page.stream = { readCachedPage(page, existing ?: key) }
                     page.status = Page.State.Ready
                 }
             } catch (e: CancellationException) {
@@ -249,9 +275,17 @@ internal class KomgaPageLoader(
                 page.progress = 0
                 page.status = Page.State.DownloadImage
             }
-            val networkFailure = { e: IOException -> e.asKomgaTransportFailure(generation) }
-            source.transferReaderImage(page, networkFailure) { response, checkActive ->
-                cache.putReaderImageToCache(key, response.body, networkFailure, checkActive)
+            val networkFailure = { e: IOException ->
+                if (e.canRetryKomgaRead()) KomgaTransportException(e, generation) else e
+            }
+            try {
+                source.transferReaderImage(page, networkFailure) { response, checkActive ->
+                    cache.putReaderImageToCache(key, response.body, networkFailure, checkActive)
+                }
+            } catch (error: HttpException) {
+                // Only transport and HTTP failures enter the existing foreground retry loop.
+                // In particular, writing the local cache can throw an unrelated IOException.
+                throw error.asKomgaReadFailure(generation)
             }
         }
     }
@@ -266,6 +300,15 @@ internal class KomgaPageLoader(
 
     private data class Request(val page: ReaderPage, val previousError: Page.State.Error? = null)
     private data class RunningRequest(val request: Request, val job: Job)
+}
+
+internal fun legacyChapterCacheKey(url: String, previous: String, scope: String, singleAccount: String?): String? {
+    val id = url.substringAfterLast('/')
+    val prefix = KomgaSource.BOOK_URL_PREFIX
+    if (scope.isBlank() || scope != singleAccount || id.isBlank() ||
+        url != "$prefix$scope/$id" || previous != "$prefix$id"
+    ) return null
+    return "$scope/$previous"
 }
 
 internal fun komgaRequestToYield(pending: Set<Int>, running: Set<Int>, visible: Set<Int>): Int? {

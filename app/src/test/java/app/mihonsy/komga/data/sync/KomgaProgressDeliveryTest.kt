@@ -18,6 +18,9 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 
@@ -47,6 +50,7 @@ class KomgaProgressDeliveryTest {
         var serverPage = 1
         val patches = mutableListOf<Int>()
         var gets = 0
+        var editOnGet = false
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK")
@@ -54,6 +58,7 @@ class KomgaProgressDeliveryTest {
                 "GET" -> {
                     assertEquals("/api/v1/books/book", request.url.encodedPath)
                     gets++
+                    if (editOnGet) journal.record(key, Position(gets + 10), scheduleNow = false)
                     val book = """{"id":"book","name":"fixture","readProgress":{"page":$serverPage}}"""
                     response.code(200).body(book.toResponseBody()).build()
                 }
@@ -100,6 +105,33 @@ class KomgaProgressDeliveryTest {
         assertEquals(listOf(2, 3), patches)
         assertEquals(8, serverPage)
         assertEquals(Position(8), recovered.read(key).conflict)
+
+        // The user defers the prompt, reads another page, and an older GET and dialog return.
+        val shown = recovered.read(key)
+        recovered.record(key, Position(5), scheduleNow = false)
+        assertNull(recovered.review(key, shown, Position(1)))
+        assertFalse(recovered.resolve(key, shown, useLocal = false))
+        syncKomgaProgress(key, recovered, client)
+        assertEquals(3, gets)
+        assertEquals(listOf(2, 3), patches)
+        val updated = ProgressJournal(context).read(key)
+        assertEquals(Position(5), updated.pending)
+        assertEquals(Position(8), updated.conflict)
+        assertTrue(recovered.resolve(key, updated, useLocal = false))
+        assertEquals(BookProgress(baseline = Position(8)), recovered.read(key))
+        assertNull(recovered.review(key, updated, Position(5)))
+        assertEquals(8, serverPage)
+
+        // A page turn during every GET must release the worker, leaving just the latest edit.
+        recovered.record(key, Position(9), scheduleNow = false)
+        editOnGet = true
+        assertFalse(syncKomgaProgress(key, recovered, client))
+        assertEquals(5, gets)
+        assertEquals(Position(15), recovered.read(key).pending)
+        editOnGet = false
+        assertTrue(syncKomgaProgress(key, recovered, client))
+        assertEquals(listOf(2, 3, 15), patches)
+        assertEquals(BookProgress(Position(15)), recovered.read(key))
     }
 }
 

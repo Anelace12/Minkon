@@ -13,6 +13,32 @@ class BookProgressTest {
     private val remote = Position(19)
 
     @Test
+    fun readerReviewRequiresChoiceForRemoteOnlyChangesInEitherDirection() {
+        val saved = BookProgress(baseline)
+        for (other in listOf(local, remote, Position(), Position(35, completed = true))) {
+            assertEquals(BookProgress(baseline, baseline, other), saved.review(other))
+        }
+        assertEquals(saved, saved.review(baseline))
+    }
+
+    @Test
+    fun readerReviewKeepsDeferredLocalChangesUntilResolved() {
+        val shown = BookProgress(baseline, local, remote)
+        assertEquals(shown, shown.review(remote))
+        assertEquals(shown.copy(conflict = Position(30)), shown.review(Position(30)))
+        assertEquals(BookProgress(local), shown.review(local))
+        assertEquals(BookProgress(baseline, baseline, remote), BookProgress(baseline, baseline).review(remote))
+    }
+
+    @Test
+    fun readerReviewDoesNotTreatAnOrdinaryOfflineEditAsRemoteChange() {
+        val edit = BookProgress(baseline, local)
+        assertEquals(edit, edit.review(baseline))
+        assertEquals(BookProgress(local), edit.review(local))
+        assertEquals(BookProgress(remote), BookProgress().review(remote))
+    }
+
+    @Test
     fun remoteOnlyChangeCanMoveBackward() {
         assertEquals(BookProgress(local), BookProgress(baseline).observe(local))
     }

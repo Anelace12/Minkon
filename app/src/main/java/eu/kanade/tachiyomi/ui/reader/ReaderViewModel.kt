@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.annotation.ColorInt
 import androidx.annotation.IntRange
 import androidx.compose.runtime.Immutable
+import androidx.core.view.OneShotPreDrawListener
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -121,6 +123,7 @@ import java.util.HashSet
 import app.mihonsy.komga.data.KomgaDbBridge
 import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.sync.ProgressJournal
+import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaRecovery
@@ -177,6 +180,10 @@ class ReaderViewModel @JvmOverloads constructor(
     private val openingRetry = MutableStateFlow(0L)
     private val _komgaOpeningRecovery = MutableStateFlow<KomgaOpeningRecovery?>(null)
     internal val komgaOpeningRecovery = _komgaOpeningRecovery.asStateFlow()
+    internal val komgaConnectionState = komgaRecovery.state.asStateFlow()
+    private val committedKomgaBook = MutableStateFlow<String?>(null)
+    internal val komgaResumeBook = committedKomgaBook.asStateFlow()
+    internal val komgaResume = KomgaResumeSession()
     internal val isKomgaNetworkConnected get() = komgaRecovery.state.value.network != null
     private var komgaFlushTimer: Job? = null
     private var komgaPagesSinceSync = 0
@@ -192,6 +199,12 @@ class ReaderViewModel @JvmOverloads constructor(
             komgaRecovery.updateNetwork(Injekt.get<Application>().komgaReaderRoute())
         }
         komgaRecovery.setForeground(foreground)
+        if (foreground) {
+            scheduleProgressDraw()
+        } else {
+            progressDraw?.removeListener()
+            progressDraw = null
+        }
         if (!foreground) visibleKomgaLoader?.cancelAutomaticRetries(retainVisibility = true)
     }
 
@@ -205,6 +218,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     internal fun clearVisibleKomgaPages() {
+        renderedProgress.deselect()
         visibleKomgaLoader?.cancelAutomaticRetries()
         visibleKomgaLoader = null
         visibleKomgaPages.values.forEach { it.cancel() }
@@ -217,6 +231,8 @@ class ReaderViewModel @JvmOverloads constructor(
             clearVisibleKomgaPages()
             visibleKomgaLoader = pageLoader
         }
+        // A layout change can re-pair pages without moving the first page.
+        renderedProgress.select(page, extra)?.let { commitRendered(page, it) }
         if (pageLoader == null) return
         val other = extra?.takeIf { it !is InsertPage && it.chapter === page.chapter }
         pageLoader.select(page.index, other?.index)
@@ -283,16 +299,14 @@ class ReaderViewModel @JvmOverloads constructor(
     /**
      * The chapter id of the currently loaded chapter. Used to restore from process kill.
      */
-    private var chapterId = savedState.get<Long>("chapter_id") ?: -1L
-        set(value) {
-            savedState["chapter_id"] = value
-            field = value
-        }
+    private val restoredFrame = savedState.get<LongArray>("rendered_chapter_page")
+    private var chapterId = -1L
+    @Volatile private var displayedChapterId: Long? = null
 
     /**
      * The visible page index of the currently loaded chapter. Used to restore from process kill.
      */
-    private var chapterPageIndex = savedState.get<Int>("page_index") ?: -1
+    private var chapterPageIndex = -1
 
     /**
      * Komiho: 本次进入章节后「第一次上报的页」。
@@ -301,10 +315,6 @@ class ReaderViewModel @JvmOverloads constructor(
      * 已经翻过页就绝不跳（读到一半被拽走会很突兀）。-1 = 还没上报过。
      */
     private var sessionStartPage = -1
-        set(value) {
-            savedState["page_index"] = value
-            field = value
-        }
 
     /**
      * The chapter loader for the loaded manga. It'll be null until [manga] is set.
@@ -439,12 +449,7 @@ class ReaderViewModel @JvmOverloads constructor(
             .drop(1) // allow the loader to set the first page and chapter id
             // SY <-
             .onEach { currentChapter ->
-                if (chapterPageIndex >= 0) {
-                    // Restore from SavedState
-                    currentChapter.requestedPage = chapterPageIndex
-                } else if (!currentChapter.chapter.read) {
-                    currentChapter.requestedPage = currentChapter.chapter.last_page_read
-                }
+                // ChapterLoader already chose this chapter's own page. Never copy the previous index.
                 chapterId = currentChapter.chapter.id!!
             }
             .launchIn(viewModelScope)
@@ -553,6 +558,10 @@ class ReaderViewModel @JvmOverloads constructor(
      * trigger deletion of the downloaded chapters.
      */
     fun onActivityFinish() {
+        closingReader = true
+        progressDraw?.removeListener()
+        progressDraw = null
+        renderedProgress.deselect()
         deletePendingChapters()
     }
 
@@ -597,7 +606,9 @@ class ReaderViewModel @JvmOverloads constructor(
                             /* SY <-- */
                         )
                     }
-                    if (chapterId == -1L) chapterId = initialChapterId
+                    if (chapterId == -1L) {
+                        chapterId = restoredFrame?.firstOrNull()?.takeUnless { incognitoMode } ?: initialChapterId
+                    }
 
                     val context = Injekt.get<Application>()
                     if (source is KomgaSource && komgaNetworkMonitor == null) {
@@ -634,10 +645,12 @@ class ReaderViewModel @JvmOverloads constructor(
                         chapterId = initialChapter.chapter.id!!
                     }
                     val initialLoader = requireNotNull(loader)
+                    val requested = restoredPageIndex(restoredFrame, initialChapter.chapter.id, incognitoMode)
+                        ?: page.takeIf { initialChapter.chapter.id == initialChapterId }
                     try {
-                        loadChapter(initialLoader, initialChapter, page)
+                        loadChapter(initialLoader, initialChapter, requested)
                     } catch (failure: KomgaTransportException) {
-                        startKomgaOpeningRecovery(initialLoader, initialChapter, page, failure)
+                        startKomgaOpeningRecovery(initialLoader, initialChapter, requested, failure)
                     }
                     Result.success(true)
                 } else {
@@ -687,15 +700,21 @@ class ReaderViewModel @JvmOverloads constructor(
                     val transport = failure as? KomgaTransportException
                     connection.foreground && (
                         manual != handledRequest ||
-                            (transport != null && connection.canRetryAfter(maxOf(lastEpisode, transport.networkGeneration)))
+                            (transport != null && connection.canRetry(transport.networkGeneration, lastEpisode))
                     )
                 }
                 val manual = request != handledRequest
                 handledRequest = request
                 lastEpisode = episode.generation
-                for (attempt in 0 until (if (manual) 1 else 2)) {
-                    if (attempt == 1) delay(KomgaRecovery.RETRY_DELAY_MILLIS)
-                    if (!manual && komgaRecovery.state.value != episode) break
+                val waits = if (manual) listOf(0L) else episode.retryDelays((failure as KomgaTransportException).networkGeneration)
+                for (wait in waits) {
+                    if (wait > 0 && kotlinx.coroutines.withTimeoutOrNull(wait) {
+                            combine(komgaRecovery.state, openingRetry, ::Pair).first { (network, retry) ->
+                                network != episode || retry != request
+                            }
+                        } != null
+                    ) break
+                    if (komgaRecovery.state.value != episode || openingRetry.value != request) break
                     _komgaOpeningRecovery.value = KomgaOpeningRecovery(page, busy = true, failure = null)
                     try {
                         loadChapter(loader, chapter, requestedPage)
@@ -985,6 +1004,12 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     fun clearViewerReference(viewer: Viewer?) {
+        if (viewer == null || state.value.viewer === viewer) {
+            progressDraw?.removeListener()
+            progressDraw = null
+            waitingForDraw = null
+            renderedProgress.deselect()
+        }
         mutableState.update { state ->
             if (viewer == null || state.viewer === viewer) state.copy(viewer = null) else state
         }
@@ -998,7 +1023,6 @@ class ReaderViewModel @JvmOverloads constructor(
     fun onPageSelected(
         page: ReaderPage,
         currentPageText: String,
-        hasExtraPage: Boolean,
         extraPage: ReaderPage? = null,
     ) {
         // InsertPage doesn't change page progress
@@ -1007,7 +1031,7 @@ class ReaderViewModel @JvmOverloads constructor(
         }
 
         // SY -->
-        mutableState.update { it.copy(currentPageText = currentPageText) }
+        selectedPageText = currentPageText
         // Komiho: 记录本次会话的起始页（只在第一次上报时写），供「远端进度跟随」判断用户是否已开始阅读。
         if (sessionStartPage < 0) sessionStartPage = page.index
         // SY <--
@@ -1020,11 +1044,6 @@ class ReaderViewModel @JvmOverloads constructor(
 
         // Save last page read and mark as read if needed
         refreshVisibleKomgaPages(page, extraPage)
-        selectedPage = page
-        selectedHasExtra = hasExtraPage
-        if (page in renderedPages) commitRendered(page)
-
-        mutableState.update { it.copy(bookmarkPage = selectedChapter.chapter.id?.let { id -> BookmarkPage(id, page.index) }) }
 
         if (selectedChapter != getCurrentChapter()) {
             logcat { "Setting ${selectedChapter.chapter.url} as active" }
@@ -1484,49 +1503,48 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private suspend fun updateChapterProgress(
         readerChapter: ReaderChapter,
-        page: Page/* SY --> */,
-        hasExtraPage: Boolean, /* SY <-- */
+        page: Page,
+        rendered: Position,
+        secondIndex: Int?,
+        serverChoice: BookProgress?,
     ) {
-        val pageIndex = page.index
-
-        mutableState.update {
-            it.copy(currentPage = pageIndex + 1)
-        }
-        readerChapter.requestedPage = pageIndex
-        chapterPageIndex = pageIndex
+        val bookUrl = readerChapter.chapter.url
+        val journal = if (!incognitoMode && bookUrl.startsWith(KomgaSource.BOOK_URL_PREFIX) &&
+            '/' in bookUrl.removePrefix(KomgaSource.BOOK_URL_PREFIX)
+        ) ProgressJournal(Injekt.get<Application>()) else null
+        if (serverChoice != null && (page.status is Page.State.Error ||
+                journal?.resolve(bookUrl, serverChoice, useLocal = false) != true)
+        ) return
+        // Keep a server anchor on the second half of a non-final spread, including after rotation.
+        val anchor = if (secondIndex != null && !rendered.completed) {
+            journal?.read(bookUrl)?.let { it.pending ?: it.baseline }
+        } else null
+        val position = anchor?.takeIf { !it.completed && it.page == secondIndex?.plus(1) } ?: rendered
 
         if (!incognitoMode && page.status !is Page.State.Error) {
-            readerChapter.chapter.last_page_read = pageIndex
+            readerChapter.chapter.last_page_read = position.page - 1
 
             // SY --> Komiho: 进程内回填章节总页数（WebDAV 等远程章节的历史/书签进度展示用）
             readerChapter.pages?.let { ChapterPageCountMemo.put(readerChapter.chapter.url, it.size) }
             // SY <--
 
-            // SY -->
-            if (
-                readerChapter.pages?.lastIndex == pageIndex ||
-                (hasExtraPage && readerChapter.pages?.lastIndex?.minus(1) == page.index)
-            ) {
-                // SY <--
+            if (position.completed) {
                 updateChapterProgressOnComplete(readerChapter)
-
             }
 
-            val bookUrl = readerChapter.chapter.url
-            if (bookUrl.startsWith(KomgaSource.BOOK_URL_PREFIX) && '/' in bookUrl.removePrefix(KomgaSource.BOOK_URL_PREFIX)) {
+            if (journal != null) {
                 // Komga tracks the page being read now, including when a finished book is reopened.
-                val lastPageIndex = readerChapter.pages?.lastIndex
-                val completed = lastPageIndex != null && pageIndex >= lastPageIndex
+                readerChapter.chapter.read = position.completed
                 if (lastPendingKomgaBookKey != null && lastPendingKomgaBookKey != bookUrl) flushKomgaProgress()
                 val now = SystemClock.elapsedRealtime()
                 val nextCount = komgaPagesSinceSync + 1
-                val shouldSyncNow = completed ||
-                    nextCount >= KOMGA_SYNC_PAGE_INTERVAL ||
-                    lastKomgaSyncElapsedMs == 0L ||
-                    (now - lastKomgaSyncElapsedMs) >= KOMGA_SYNC_TIME_INTERVAL_MS
-                ProgressJournal(Injekt.get<Application>()).record(
+                val elapsed = now - lastKomgaSyncElapsedMs
+                val shouldSyncNow = position.completed || lastKomgaSyncElapsedMs == 0L ||
+                    (nextCount >= KOMGA_SYNC_PAGE_INTERVAL && elapsed >= 10_000L) ||
+                    elapsed >= KOMGA_SYNC_TIME_INTERVAL_MS
+                journal.record(
                     bookUrl,
-                    Position(pageIndex + 1, completed),
+                    position,
                     scheduleNow = shouldSyncNow,
                 )
                 if (shouldSyncNow) {
@@ -1538,10 +1556,9 @@ class ReaderViewModel @JvmOverloads constructor(
                 } else {
                     komgaPagesSinceSync = nextCount
                     lastPendingKomgaBookKey = bookUrl
-                    if (komgaFlushTimer == null) {
-                        val remaining = KOMGA_SYNC_TIME_INTERVAL_MS - (now - lastKomgaSyncElapsedMs)
-                        komgaFlushTimer = progressWrites.after(remaining) { flushKomgaProgress() }
-                    }
+                    komgaFlushTimer?.cancel()
+                    val remaining = minOf(KOMGA_IDLE_SYNC_MS, KOMGA_SYNC_TIME_INTERVAL_MS - elapsed)
+                    komgaFlushTimer = progressWrites.after(remaining) { flushKomgaProgress() }
                 }
             }
 
@@ -1555,6 +1572,8 @@ class ReaderViewModel @JvmOverloads constructor(
                     lastPageRead = readerChapter.chapter.last_page_read.toLong(),
                 ),
             )
+            // The conflict UI must observe the rendered position, never a speculative selection.
+            if (journal != null) committedKomgaBook.value = bookUrl
 
         }
     }
@@ -1598,7 +1617,7 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     suspend fun updateHistory() {
         getCurrentChapter()?.let { readerChapter ->
-            if (incognitoMode) return@let
+            if (incognitoMode || readerChapter.chapter.id != displayedChapterId) return@let
 
             val chapterId = readerChapter.chapter.id!!
             val endTime = Date()
@@ -2294,28 +2313,78 @@ class ReaderViewModel @JvmOverloads constructor(
         class Error(val error: Throwable) : SaveImageResult
     }
 
-    private var selectedPage: ReaderPage? = null
-    private var selectedHasExtra = false
-    private val renderedPages = java.util.Collections.newSetFromMap(java.util.WeakHashMap<ReaderPage, Boolean>())
+    private val renderedProgress = RenderedPageProgress()
     private val progressWrites = ReaderProgressWrites(viewModelScope)
-    private var lastCommitted: ReaderPage? = null
+    private var progressDraw: OneShotPreDrawListener? = null
+    private var selectedPageText = ""
+    private var waitingForDraw: Pair<ReaderPage, Position>? = null
+    private var closingReader = false
     @Volatile private var directoryRequested = false
 
     fun onPageInvalidated(page: ReaderPage) {
-        renderedPages.remove(page)
+        renderedProgress.invalidate(page)
     }
 
-    fun onPageRendered(page: ReaderPage) {
-        renderedPages.add(page)
-        if (selectedPage === page) commitRendered(page)
+    fun onPageRendered(page: ReaderPage, displayedSecond: ReaderPage?) {
+        renderedProgress.render(page, displayedSecond)?.let { commitRendered(page, it) }
     }
 
-    private fun commitRendered(page: ReaderPage) {
-        if (lastCommitted === page) return
-        lastCommitted = page
-        val extra = selectedHasExtra
+    internal fun requestServerPage(key: String, expected: BookProgress, index: Int, jump: (Int) -> Unit) {
+        val chapter = state.value.currentChapter?.takeIf { it.chapter.url == key } ?: return
+        val target = chapter.pages?.getOrNull(index) ?: return
+        val shown = renderedProgress.requestServer(target, expected)
+        if (shown == null) {
+            jump(index)
+        } else {
+            renderedProgress.visiblePosition(shown)?.let { commitRendered(shown, it) }
+        }
+    }
+
+    internal fun cancelServerPage() = renderedProgress.cancelServer()
+
+    private fun commitRendered(page: ReaderPage, position: Position) {
+        waitingForDraw = page to position
+        scheduleProgressDraw()
+    }
+
+    /** Coalesce selections made before drawing. Recheck the active view and spread at the frame boundary. */
+    private fun scheduleProgressDraw() {
+        if (closingReader || !komgaRecovery.state.value.foreground) return
+        val candidate = waitingForDraw ?: return
+        val viewer = state.value.viewer ?: return
+        val view = viewer.getView()
+        progressDraw?.removeListener()
+        progressDraw = view.doOnPreDraw {
+            progressDraw = null
+            if (closingReader || waitingForDraw !== candidate || state.value.viewer !== viewer ||
+                !komgaRecovery.state.value.foreground || !view.isShown
+            ) return@doOnPreDraw
+            waitingForDraw = null
+            val (page, position) = candidate
+            if (renderedProgress.visiblePosition(page) != position || page.status is Page.State.Error) return@doOnPreDraw
+            persistDrawnPage(page, position)
+        }
+        view.invalidate()
+    }
+
+    private fun persistDrawnPage(page: ReaderPage, position: Position) {
         // Take the lock in selection order before dispatching disk IO.
-        progressWrites.submit { updateChapterProgress(page.chapter, page, extra) }
+        val choice = renderedProgress.confirmServer(page)
+        val second = renderedProgress.displayedSecond(page)?.index
+        displayedChapterId = page.chapter.chapter.id
+        page.chapter.requestedPage = page.index
+        chapterPageIndex = page.index
+        mutableState.update { current ->
+            current.copy(
+                currentPage = page.number,
+                currentPageText = if (second != null) selectedPageText else page.number.toString(),
+                bookmarkPage = page.chapter.chapter.id?.let { id -> BookmarkPage(id, page.index) },
+            )
+        }
+        if (!incognitoMode) displayedChapterId?.let { id ->
+            savedState["rendered_chapter_page"] = longArrayOf(id, (position.page - 1).toLong())
+        }
+        progressWrites.submit { updateChapterProgress(page.chapter, page, position, second, choice) }
         val m = manga ?: return
         if (directoryRequested || page.chapter.pageLoader !is KomgaPageLoader) return
         directoryRequested = true

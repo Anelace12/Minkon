@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal const val KOMGA_SYNC_TIME_INTERVAL_MS = 120_000L
+internal const val KOMGA_IDLE_SYNC_MS = 2_000L
 
 internal class ReaderProgressWrites(
     private val scope: CoroutineScope,

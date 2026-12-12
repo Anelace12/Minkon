@@ -52,13 +52,16 @@ class KomgaSource(private val context: Context, private val pinned: KomgaConnect
 
     private val scopedSources = ConcurrentHashMap<KomgaConnection, KomgaSource>()
 
-    fun forUrl(url: String): KomgaSource {
+    fun forUrl(url: String): KomgaSource = requireNotNull(forUrlOrNull(url)) { "Komga connection unavailable" }
+
+    internal fun forUrlOrNull(url: String): KomgaSource? {
         val connections = prefs.connections()
         val partition = url.substringAfter("://").substringAfter('/').substringBefore('/', "")
-        val connection = requireNotNull(
-            if (partition.isEmpty()) connections.singleOrNull()
-            else connections.firstOrNull { it.readerScope() == partition },
-        ) { "Komga connection unavailable" }
+        val connection = if (partition.isEmpty()) {
+            connections.singleOrNull()
+        } else {
+            connections.firstOrNull { it.readerScope() == partition }
+        } ?: return null
         if (pinned == connection) return this
         if (scopedSources.size > 16) scopedSources.clear()
         return scopedSources.getOrPut(connection) { KomgaSource(context.applicationContext, connection) }

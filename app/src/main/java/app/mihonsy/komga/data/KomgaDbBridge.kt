@@ -30,6 +30,7 @@ import uy.kohesive.injekt.api.get
  */
 object KomgaDbBridge {
 
+    internal const val LEGACY_CHAPTER = "komgaLegacyChapter"
     private val mangaLock = Mutex()
     private val chapterLock = Mutex()
 
@@ -136,6 +137,24 @@ object KomgaDbBridge {
         } while (page < response.totalPages)
         return chapterRepository.getChapterByMangaId(mangaId)
     }
+
+    /** Keep the identity referenced by history and bookmarks. If a scoped row already
+     * exists, leave both rows untouched rather than merging unrelated history. */
+    internal suspend fun scopeLegacyChapter(client: KomgaApiClient, bookId: String, legacy: Chapter): Chapter =
+        chapterLock.withLock {
+            val key = client.bookUrl(bookId)
+            val chapter = requireNotNull(chapterRepository.getChapterById(legacy.id))
+            if (chapter.url == key) return@withLock chapter
+            check(chapter.url == KomgaSource.BOOK_URL_PREFIX + bookId && bookId.isNotBlank() && '/' !in bookId)
+            val owner = KomgaPreferences(Injekt.get<Application>()).connections().singleOrNull()
+            check(owner?.readerScope() == client.readerScope)
+            if (chapterRepository.getChapterByUrl(key).isNotEmpty() ||
+                chapterRepository.getChapterByUrl(chapter.url).singleOrNull()?.id != legacy.id
+            ) return@withLock chapter
+            val memo = JsonObject(chapter.memo + (LEGACY_CHAPTER to kotlinx.serialization.json.JsonPrimitive(chapter.url)))
+            chapterRepository.update(ChapterUpdate(chapter.id, url = key, memo = memo))
+            requireNotNull(chapterRepository.getChapterById(chapter.id))
+        }
 
     suspend fun ensureBook(client: KomgaApiClient, mangaId: Long, book: BookDto, catalogAvailable: Boolean = true): Chapter = chapterLock.withLock {
         val url = client.bookUrl(book.id)

@@ -1,7 +1,5 @@
 package app.mihonsy.komga.data.download
 
-import app.mihonsy.komga.data.KomgaPreferences
-import app.mihonsy.komga.data.readerScope
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
@@ -41,8 +39,8 @@ data class KomgaSeriesMeta(
  * MVP 用 SharedPreferences（与 Mihon DownloadStore 一致）。
  */
 class KomgaDownloadStore(
-    private val appContext: Context,
-    val partition: String = KomgaPreferences(appContext).connection().readerScope(),
+    internal val appContext: Context,
+    val partition: String,
 ) {
     val root = File(appContext.getExternalFilesDir(null), "komga/$partition")
     fun coverFile(seriesId: String) = File(root, "_covers/$seriesId.jpg")
@@ -182,6 +180,13 @@ class KomgaDownloadStore(
     }.getOrDefault(false)
 
     private fun put(bookId: String, entry: KomgaDownloadEntry) {
-        check(prefs.edit().putString(bookId, json.encodeToString(entry)).commit()) { "无法保存下载索引" }
+        synchronized(prefs) {
+            val previous = prefs.getString(bookId, null)
+            if (!prefs.edit().putString(bookId, json.encodeToString(entry)).commit()) {
+                // Android publishes the in-memory change even when persisting it fails.
+                prefs.edit().putString(bookId, previous).commit()
+                throw java.io.IOException("无法保存下载索引")
+            }
+        }
     }
 }

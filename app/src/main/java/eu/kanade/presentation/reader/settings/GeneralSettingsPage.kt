@@ -47,17 +47,6 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     val einkMode by uiPreferences.einkMode.collectAsState()
 
-    val flashPageState by screenModel.preferences.flashOnPageChange.collectAsState()
-
-    val flashMillisPref = screenModel.preferences.flashDurationMillis
-    val flashMillis by flashMillisPref.collectAsState()
-
-    val flashIntervalPref = screenModel.preferences.flashPageInterval
-    val flashInterval by flashIntervalPref.collectAsState()
-
-    val flashColorPref = screenModel.preferences.flashColor
-    val flashColor by flashColorPref.collectAsState()
-
     val monochrome = monochromeEinkActive()
     if (monochrome || !einkMode) {
         val themePref = if (monochrome) screenModel.preferences.monochromeBackground else screenModel.preferences.readerTheme
@@ -74,8 +63,6 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     }
 
     ReaderHudEditorButton(screenModel.preferences, einkMode)
-    val viewer by screenModel.viewerFlow.collectAsState()
-    ReaderEinkSettings(inReader = true, showRipple = viewer is L2RPagerViewer || viewer is R2LPagerViewer)
     val titlePref = screenModel.preferences.readerTitleUseMetadata
     val showMetadata by titlePref.collectAsState()
     SettingsChipRow(SYMR.strings.reader_title_source) {
@@ -88,6 +75,28 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
         }
     }
 
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_fullscreen),
+        pref = screenModel.preferences.fullscreen,
+    )
+
+    val isFullscreen by screenModel.preferences.fullscreen.collectAsState()
+    if (LocalActivity.current?.hasDisplayCutout() == true && isFullscreen) {
+        CheckboxItem(
+            label = stringResource(MR.strings.pref_cutout_short),
+            pref = screenModel.preferences.drawUnderCutout,
+        )
+    }
+
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_keep_screen_on),
+        pref = screenModel.preferences.keepScreenOn,
+    )
+    if (!einkMode) FlashSettings(screenModel)
+}
+
+@Composable
+internal fun ColumnScope.AdvancedReaderSettings(screenModel: ReaderSettingsScreenModel) {
     val verticalNavigatorModes by screenModel.preferences.verticalNavigator.collectAsState()
 
     SettingsChipRow(MR.strings.pref_vertical_navigator) {
@@ -126,24 +135,6 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     }
 
     CheckboxItem(
-        label = stringResource(MR.strings.pref_fullscreen),
-        pref = screenModel.preferences.fullscreen,
-    )
-
-    val isFullscreen by screenModel.preferences.fullscreen.collectAsState()
-    if (LocalActivity.current?.hasDisplayCutout() == true && isFullscreen) {
-        CheckboxItem(
-            label = stringResource(MR.strings.pref_cutout_short),
-            pref = screenModel.preferences.drawUnderCutout,
-        )
-    }
-
-    CheckboxItem(
-        label = stringResource(MR.strings.pref_keep_screen_on),
-        pref = screenModel.preferences.keepScreenOn,
-    )
-
-    CheckboxItem(
         label = stringResource(MR.strings.pref_read_with_long_tap),
         pref = screenModel.preferences.readWithLongTap,
     )
@@ -154,10 +145,32 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     )
 
     // SY -->
-    /*CheckboxItem(
-        label = stringResource(MR.strings.pref_page_transitions),
-        pref = screenModel.preferences.pageTransitions,
-    ) SY <-- */
+    CheckboxItem(
+        label = stringResource(SYMR.strings.auto_webtoon_mode),
+        pref = screenModel.preferences.useAutoWebtoon,
+    )
+    // SY <--
+}
+
+@Composable
+internal fun ColumnScope.PanelSettings(screenModel: ReaderSettingsScreenModel) {
+    val viewer by screenModel.viewerFlow.collectAsState()
+    ReaderEinkSettings(inReader = true, showRipple = viewer is L2RPagerViewer || viewer is R2LPagerViewer)
+    FlashSettings(screenModel)
+}
+
+@Composable
+private fun ColumnScope.FlashSettings(screenModel: ReaderSettingsScreenModel) {
+    val flashPageState by screenModel.preferences.flashOnPageChange.collectAsState()
+
+    val flashMillisPref = screenModel.preferences.flashDurationMillis
+    val flashMillis by flashMillisPref.collectAsState()
+
+    val flashIntervalPref = screenModel.preferences.flashPageInterval
+    val flashInterval by flashIntervalPref.collectAsState()
+
+    val flashColorPref = screenModel.preferences.flashColor
+    val flashColor by flashColorPref.collectAsState()
 
     CheckboxItem(
         label = stringResource(MR.strings.pref_flash_page),
@@ -192,11 +205,4 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
             }
         }
     }
-
-    // SY -->
-    CheckboxItem(
-        label = stringResource(SYMR.strings.auto_webtoon_mode),
-        pref = screenModel.preferences.useAutoWebtoon,
-    )
-    // SY <--
 }

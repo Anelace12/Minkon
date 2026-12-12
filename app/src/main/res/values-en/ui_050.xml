@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_source_intro">Choose where to read from. You can add more sources later in Settings.</string>
+    <string name="ui_source_local">Read local comics</string>
+    <string name="ui_source_komga">Sign in with a password or API key</string>
+    <string name="ui_source_nas">NAS and cloud storage</string>
+    <string name="ui_source_skip">Skip to bookshelf</string>
+    <string name="ui_testing">Testing connection…</string>
+    <string name="ui_source_visible">%1$s shown. Set how many recent books to show</string>
+    <string name="ui_source_hidden">%1$s hidden. Set how many recent books to show</string>
+    <string name="ui_source_edit">Edit %1$s</string>
+    <string name="ui_source_delete">Delete %1$s</string>
+    <string name="ui_hardware_refresh">Full refresh uses iReader hardware.</string>
+    <string name="ui_software_refresh">Hardware refresh unavailable. Using a software flash.</string>
+    <string name="ui_ripple_unavailable">Ripple unavailable. Using standard page turns.</string>
+    <string name="ui_scope_effective">Effective settings  %1$s · %2$s</string>
+    <string name="ui_tab_read">Read</string>
+    <string name="ui_tab_display">View</string>
+    <string name="ui_tab_image">Image</string>
+    <string name="ui_tab_panel">E Ink</string>
+    <string name="ui_tab_more">More</string>
+    <string name="ui_next_volume">Next</string>
+    <string name="ui_start_series">Start</string>
+    <string name="ui_locate_volume">Locate</string>
+    <string name="ui_download_busy">Downloading</string>
+    <string name="ui_download_retry">Retry download</string>
+    <string name="ui_book_progress">Page %1$d/%2$d</string>
+    <string name="ui_series_empty">No books match this filter</string>
+    <string name="ui_series_loading">Loading series…</string>
+    <string name="ui_port_default">Default %1$s</string>
+    <string name="ui_port_error">Enter a port from 1 to 65535, or leave blank for the default.</string>
+    <string name="ui_optional_access">You can allow access to all files to browse every folder on this device.</string>
+</resources>

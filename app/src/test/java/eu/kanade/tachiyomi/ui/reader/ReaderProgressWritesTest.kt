@@ -12,6 +12,23 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderProgressWritesTest {
     @Test
+    fun pageBurstsResetTheIdleDeadlineAndKeepOnlyTheNewestPage() = runTest {
+        val queue = ReaderProgressWrites(this, StandardTestDispatcher(testScheduler))
+        val flushed = mutableListOf<Int>()
+        var timer: kotlinx.coroutines.Job? = null
+        repeat(80) { index ->
+            queue.submit {
+                timer?.cancel()
+                timer = queue.after(KOMGA_IDLE_SYNC_MS) { flushed += index }
+            }
+            advanceTimeBy(40)
+        }
+        assertEquals(emptyList<Int>(), flushed)
+        advanceTimeBy(KOMGA_IDLE_SYNC_MS)
+        assertEquals(listOf(79), flushed)
+    }
+
+    @Test
     fun immediateLifecycleFlushFollowsQueuedPageEdits() = runTest {
         val queue = ReaderProgressWrites(this, StandardTestDispatcher(testScheduler))
         val gate = CompletableDeferred<Unit>()

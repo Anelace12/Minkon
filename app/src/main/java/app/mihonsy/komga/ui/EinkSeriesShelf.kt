@@ -29,11 +29,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.background
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaApiClient
@@ -51,7 +54,7 @@ internal fun EinkSeriesShelf(
     columns: Int,
     selectedIds: Set<String>,
     onOpen: (String) -> Unit,
-    onLongClick: (String) -> Unit,
+    onLongClick: ((String) -> Unit)?,
 ) {
     val context = LocalContext.current
     val positions = remember(context) { context.getSharedPreferences("eink_shelf_position", Context.MODE_PRIVATE) }
@@ -101,17 +104,19 @@ internal fun EinkSeriesShelf(
                                 val selected = item.id in selectedIds
                                 Box(
                                     Modifier.weight(1f).fillMaxHeight().padding(2.dp)
-                                        .then(if (selected) Modifier.border(3.dp, Color.Black) else Modifier)
+                                        .semantics { this.selected = selected }
+                                        .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant) else Modifier)
                                         .combinedClickable(
                                             onClick = { save(i); onOpen(item.id) },
-                                            onLongClick = { onLongClick(item.id) },
+                                            onLongClick = onLongClick?.let { select -> { select(item.id) } },
                                         ).padding(4.dp),
                                 ) {
                                     if (list) {
                                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                             KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.width(46.dp).fillMaxHeight())
                                             Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                                Text(KomgaTitles.series(item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(KomgaTitles.series(item), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(
                                                     stringResource(R.string.series_books_summary, item.booksCount, item.booksReadCount, item.booksUnreadCount),
                                                     style = MaterialTheme.typography.bodySmall,
@@ -128,7 +133,7 @@ internal fun EinkSeriesShelf(
                                             Text(
                                                 KomgaTitles.series(item), maxLines = if (compact) 1 else 2,
                                                 overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.labelLarge,
                                             )
                                         }
                                     }
@@ -146,7 +151,12 @@ internal fun EinkSeriesShelf(
                 TextButton(enabled = page.number > 0, onClick = { save(page.startAfter(-1)) }) {
                     Text(stringResource(R.string.eink_shelf_previous))
                 }
-                Text("${page.number + 1} / ${page.pages}")
+                Text(
+                    if (onLongClick == null) stringResource(R.string.library_partial_page, page.number + 1)
+                    else "${page.number + 1} / ${page.pages}",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
                 TextButton(enabled = page.number + 1 < page.pages, onClick = { save(page.startAfter(1)) }) {
                     Text(stringResource(R.string.eink_shelf_next))
                 }

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 @Serializable
 data class Position(val page: Int = 0, val completed: Boolean = false) {
@@ -68,6 +69,18 @@ data class BookProgress(
         else -> copy(conflict = remote)
     }
 
+    // A read gives us evidence for a choice. It cannot replace a rendered local position,
+    // even when it happens to equal the last acknowledged server position.
+    internal fun review(remote: Position): BookProgress {
+        val local = pending ?: baseline ?: return BookProgress(baseline = remote)
+        if (sending == null && !local.matchesProgress(remote) &&
+            (conflict != null || pending == null || pending.matchesProgress(baseline))
+        ) {
+            return copy(pending = local, conflict = remote)
+        }
+        return observe(remote)
+    }
+
     internal fun clearCompletedConflict(): BookProgress {
         val remote = conflict ?: return this
         return if (remote.completed && pending?.completed == true) BookProgress(baseline = remote) else this
@@ -93,16 +106,23 @@ class ProgressJournal(private val context: Context) {
         entry.copy(sending = sending).clearCompletedConflict()
     }
 
-    internal fun observeSyncStatus(keys: Set<String>): Flow<Map<String, KomgaProgressSyncStatus>> {
-        if (keys.isEmpty()) return flowOf(emptyMap())
-        return callbackFlow {
+    private fun changes(keys: Set<String>): Flow<Unit> =
+        callbackFlow {
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key in keys) trySend(Unit)
             }
             prefs.registerOnSharedPreferenceChangeListener(listener)
             trySend(Unit)
             awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }.conflate().map {
+        }.conflate()
+
+    internal fun conflicts(key: String): Flow<BookProgress?> = changes(setOf(key)).map {
+        read(key).takeIf { it.syncStatus == KomgaProgressSyncStatus.Conflict }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    internal fun observeSyncStatus(keys: Set<String>): Flow<Map<String, KomgaProgressSyncStatus>> {
+        if (keys.isEmpty()) return flowOf(emptyMap())
+        return changes(keys).map {
             keys.mapNotNull { key -> read(key).syncStatus?.let { key to it } }.toMap()
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
     }
@@ -137,8 +157,10 @@ class ProgressJournal(private val context: Context) {
         editor?.apply()
     }
 
-    fun observed(key: String, remote: Position): BookProgress = synchronized(lock) {
-        read(key).observe(remote).also { put(key, it) }
+    /** Compare with the snapshot taken before the GET. Never merge a response into a newer edit. */
+    internal fun review(key: String, expected: BookProgress, remote: Position): BookProgress? = synchronized(lock) {
+        if (read(key) != expected) return@synchronized null
+        expected.review(remote).also { if (it != expected) put(key, it) }
     }
 
     fun record(key: String, position: Position, scheduleNow: Boolean = true) = synchronized(lock) {
@@ -163,20 +185,21 @@ class ProgressJournal(private val context: Context) {
         }
     }
 
-    fun resolve(key: String, remote: Position, useLocal: Boolean) = synchronized(lock) {
-        val before = read(key)
-        if (before.conflict != remote) return@synchronized
+    internal fun resolve(key: String, expected: BookProgress, useLocal: Boolean): Boolean = synchronized(lock) {
+        val remote = expected.conflict ?: return@synchronized false
+        if (read(key) != expected || expected.pending == null) return@synchronized false
         if (useLocal) {
-            put(key, before.copy(baseline = remote, conflict = null))
+            put(key, expected.copy(baseline = remote, conflict = null, sending = null))
             schedule(key)
         } else {
             put(key, BookProgress(baseline = remote))
         }
+        true
     }
 
-    fun beginSend(key: String, position: Position): Boolean = synchronized(lock) {
-        val entry = read(key)
-        if (entry.pending != position || entry.conflict != null) return@synchronized false
+    internal fun beginSend(key: String, entry: BookProgress): Boolean = synchronized(lock) {
+        val position = entry.pending ?: return@synchronized false
+        if (read(key) != entry || entry.conflict != null) return@synchronized false
         put(key, entry.copy(sending = position))
         true
     }
@@ -226,6 +249,7 @@ internal const val MAX_PROGRESS_SYNC_ATTEMPTS = 4
 
 internal fun shouldDropKomgaProgressRetry(error: Throwable, runAttemptCount: Int): Boolean = when {
     error is KomgaAuthException -> true
+    error is SSLException || error.cause is SSLException -> true
     error is KomgaException && error.statusCode in 400..499 && error.statusCode != 408 && error.statusCode != 429 -> true
     else -> runAttemptCount >= MAX_PROGRESS_SYNC_ATTEMPTS
 }
@@ -239,7 +263,8 @@ class KomgaProgressWorker(context: Context, params: WorkerParameters) : Coroutin
         val client = KomgaApiClient(connection)
         val journal = ProgressJournal(applicationContext)
         return try {
-            syncKomgaProgress(key, journal, client)
+            // A busy reader may invalidate both GET snapshots. Yield and coalesce the next burst.
+            if (!syncKomgaProgress(key, journal, client)) journal.flushPending(key)
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -249,15 +274,19 @@ class KomgaProgressWorker(context: Context, params: WorkerParameters) : Coroutin
     }
 }
 
-internal suspend fun syncKomgaProgress(key: String, journal: ProgressJournal, client: KomgaApiClient) {
+internal suspend fun syncKomgaProgress(key: String, journal: ProgressJournal, client: KomgaApiClient): Boolean {
     val id = key.substringAfterLast('/')
-    while (journal.read(key).pending != null) {
-        val remote = Position.from(client.getBook(id))
-        val merged = journal.observed(key, remote)
-        val page = merged.pending ?: break
-        if (merged.conflict != null) break
-        if (!journal.beginSend(key, page)) continue
+    for (attempt in 1..2) {
+        val before = journal.read(key)
+        if (before.pending == null || before.conflict != null) return true
+        val book = client.getBook(id, cancelThroughBody = true)
+        check(book.id == id)
+        val merged = journal.review(key, before, Position.from(book)) ?: continue
+        val page = merged.pending ?: return true
+        if (merged.conflict != null) return true
+        if (!journal.beginSend(key, merged)) continue
         client.updateReadProgress(id, page.page, page.completed)
         journal.sent(key, page)
     }
+    return journal.read(key).syncStatus != KomgaProgressSyncStatus.Pending
 }

@@ -6,6 +6,15 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.5.0" changeDate="December 12,2026">
+        <changelogtext>Choose a display mode on one screen. Open local files, connect to Komga or a NAS, or skip setup. Rotation retains the form and masks passwords and keys again.</changelogtext>
+        <changelogtext>Continue reading from Recent. Retry a failed source without losing saved history. Tap Locate on a series page to find the current volume.</changelogtext>
+        <changelogtext>Komga opens at your local page first. Keep local, use the server position or decide later from the toolbar. A spread counts as finished when the last page is displayed.</changelogtext>
+        <changelogtext>The reader retries briefly after wake. Browse the first batch of series in large libraries while the rest load. Bulk selection becomes available when loading finishes.</changelogtext>
+        <changelogtext>Reader settings are grouped by task and show the effective reading mode and orientation. iReader ripple and hardware refresh are detected separately. Color E Ink hides inactive grayscale controls.</changelogtext>
+        <changelogtext>Whole-book downloads use the open book’s Komga source and check the file before marking it complete. Look for Downloaded before going offline.</changelogtext>
+        <changelogtext>Komga edits preserve the base path. Leave default ports blank. WebDAV restores with credentials distinguish accounts and case-sensitive paths. Use an encrypted backup to move login details.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.4.0" changeDate="December 2,2026">
         <changelogtext>Komga progress updates are batched while reading and flushed when leaving the reader.</changelogtext>
         <changelogtext>Refresh the E Ink screen from the reader toolbar. The header and footer update on page turns by default, with a setting for live updates.</changelogtext>

@@ -22,5 +22,6 @@ data class LocalHistoryItem(
     val mangaMemo: JsonObject = JsonObject(emptyMap()),
     val chapterMemo: JsonObject = JsonObject(emptyMap()),
     val totalPages: Int = 0,
+    val completed: Boolean = false,
 )
 // SY <--

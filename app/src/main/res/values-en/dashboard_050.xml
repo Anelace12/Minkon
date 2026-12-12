@@ -1,0 +1,23 @@
+<resources>
+    <string name="dashboard_resume">Continue reading</string>
+    <string name="dashboard_actions">More actions for %1$s</string>
+    <string name="dashboard_hidden_all">All sources are hidden. Choose which reading histories to show in source management.</string>
+    <string name="dashboard_cached">Refresh failed. Showing saved history.</string>
+    <string name="dashboard_remote_error">Could not load history for this source.</string>
+    <string name="dashboard_local_error">Could not load reading history on this device.</string>
+    <string name="dashboard_loading">Loading reading history…</string>
+    <string name="dashboard_configured">Configured</string>
+    <string name="komga_base_path">Base path (optional)</string>
+    <string name="komga_key_show">Show API key</string>
+    <string name="komga_key_hide">Hide API key</string>
+    <string name="dashboard_server_page">Server page %1$d</string>
+    <string name="dashboard_downloaded">Downloaded</string>
+    <string name="dashboard_not_downloaded">Not downloaded</string>
+    <string name="dashboard_file_unavailable">Download unavailable</string>
+    <string name="dashboard_local_file">Local file</string>
+    <string name="dashboard_access_lost">Grant access to the storage folder again.</string>
+    <string name="dashboard_server_unavailable">Server temporarily unavailable.</string>
+    <string name="dashboard_connection_invalid">Check your sign-in details for this source.</string>
+    <string name="dashboard_saved_visible">Showing saved history.</string>
+    <string name="dashboard_open_error">Refresh and try opening the book again.</string>
+</resources>

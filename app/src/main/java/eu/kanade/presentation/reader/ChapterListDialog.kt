@@ -84,11 +84,12 @@ fun ChapterListDialog(
                 }
                 // Komga 源的下载状态走本地 KomgaDownloadStore（与 Mihon DownloadManager 无关）。
                 val isKomga = chapterItem.manga.source == KomgaSource.ID
+                val partition = if (isKomga) komgaSource.forUrlOrNull(chapterItem.chapter.url)?.readerPartition else null
                 val downloaded = if (chapterItem.manga.isLocal()) {
                     true
                 } else if (isKomga) {
                     val bookId = chapterItem.chapter.url.substringAfterLast('/')
-                    KomgaDownloadStore(context, komgaSource.forUrl(chapterItem.chapter.url).readerPartition).isDownloaded(bookId)
+                    partition != null && KomgaDownloadStore(context, partition).isDownloaded(bookId)
                 } else {
                     downloadManager?.isChapterDownloaded(
                         chapterItem.chapter.name,
@@ -127,7 +128,7 @@ fun ChapterListDialog(
                     read = chapterItem.chapter.read,
                     bookmark = chapterItem.chapter.bookmark,
                     selected = chapterItem.isCurrent,
-                    downloadIndicatorEnabled = isKomga,
+                    downloadIndicatorEnabled = partition != null,
                     downloadStateProvider = { downloadState },
                     downloadProgressProvider = { progress },
                     chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.ToggleBookmark,

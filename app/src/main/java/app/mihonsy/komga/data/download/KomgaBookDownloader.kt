@@ -1,17 +1,19 @@
 package app.mihonsy.komga.data.download
 
-import android.content.Context
 import android.util.Log
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaDbBridge
-import app.mihonsy.komga.data.sync.Position
-import app.mihonsy.komga.data.sync.ProgressJournal
 import com.hippo.unifile.UniFile
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
+import mihon.core.common.archive.indexedArchiveHandle
+import tachiyomi.core.common.util.system.ImageUtil
+import eu.kanade.tachiyomi.R
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -29,10 +31,13 @@ import java.util.UUID
  * callbackFlow 的 send 跨上下文安全，由 channel 负责上下文切换。
  */
 class KomgaBookDownloader(
-    private val context: Context,
     private val client: KomgaApiClient,
     private val store: KomgaDownloadStore,
 ) {
+    init {
+        require(store.partition == client.readerScope) { "Download source does not match the client" }
+    }
+
     fun downloadBook(
         bookId: String,
         seriesName: String,
@@ -41,11 +46,11 @@ class KomgaBookDownloader(
         number: Int = 0,
         coverUrl: String? = null,
     ): Flow<KomgaDownloadEvent> = callbackFlow {
-        store.markQueued(bookId)
-        send(KomgaDownloadEvent.Queued(bookId))
         var partial: UniFile? = null
         var committedTarget: UniFile? = null
         try {
+            store.markQueued(bookId)
+            send(KomgaDownloadEvent.Queued(bookId))
             val root = store.downloadRoot()
             val dir = root.findFile(sanitize(seriesName)) ?: root.createDirectory(sanitize(seriesName))
                 ?: throw IOException("无法创建下载目录")
@@ -90,30 +95,52 @@ class KomgaBookDownloader(
             }
             // A completed download must be immediately openable with the network disabled.
             val book = client.getBook(bookId)
+            check(book.id == bookId)
             val sid = requireNotNull(book.seriesId ?: seriesId.takeIf { it.isNotBlank() })
             val series = client.getSeriesDetail(sid)
-            val manga = KomgaDbBridge.ensureManga(client, series)
-            KomgaDbBridge.ensureBook(client, manga.id, book)
-            ProgressJournal(context).observed(client.bookUrl(bookId), Position.from(book))
+            check(series.id == sid)
             val previous = store.getFile(bookId)
             val target = finalizeDownload(partial!!, dir, fileName)
             partial = null
             committedTarget = target
+            // Open the final URI, including the SAF copy fallback, with the actual offline reader.
+            // Do not replace a known-good index or seed progress until validation succeeds.
+            val job = currentCoroutineContext()
+            val valid = target.indexedArchiveHandle(store.appContext).use { archive ->
+                if (archive.encrypted) return@use false
+                val images = archive.useEntries { entries ->
+                    entries.filter { it.isFile && ImageUtil.isImage(it.name) {
+                        (archive.peek(it.name, 64) ?: byteArrayOf()).inputStream()
+                    } }.map { it.name }.toList()
+                }
+                readableDownload(images, book.media.pagesCount) { name ->
+                    job.ensureActive()
+                    val preview = ImageUtil.decodeSampled({ archive.getInputStream(name) }, 64)
+                    preview?.recycle()
+                    preview != null
+                }
+            }
+            if (!valid) throw IOException(store.appContext.getString(R.string.komga_invalid_download))
+            job.ensureActive()
+            val manga = KomgaDbBridge.ensureManga(client, series)
+            KomgaDbBridge.ensureBook(client, manga.id, book)
+            job.ensureActive()
             store.markCompleted(bookId, target.uri.toString(), seriesName, sid, bookName, number)
             committedTarget = null
             if (previous?.uri != target.uri) runCatching { previous?.delete() }
             send(KomgaDownloadEvent.Completed(bookId, target.uri.toString()))
         } catch (e: CancellationException) {
+            runCatching { if (store.getStatus(bookId)?.status == "queued") store.remove(bookId) }
             throw e
         } catch (e: Exception) {
-            committedTarget?.delete()
-            store.markError(bookId, e.message.orEmpty())
+            runCatching { store.markError(bookId, e.message.orEmpty()) }
             send(KomgaDownloadEvent.Error(bookId, e.message ?: e.toString()))
         } finally {
+            committedTarget?.delete()
             partial?.delete()
         }
         close()
-    }
+    }.flowOn(Dispatchers.IO)
 
     private fun sanitize(name: String): String =
         name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "series"
@@ -138,6 +165,10 @@ class KomgaBookDownloader(
 
 
 }
+
+internal fun readableDownload(names: List<String>, expected: Int, canDecode: (String) -> Boolean): Boolean =
+    names.isNotEmpty() && (expected <= 0 || names.size == expected) &&
+        names.distinct().size == names.size && names.all(canDecode)
 
 sealed interface KomgaDownloadEvent {
     val bookId: String

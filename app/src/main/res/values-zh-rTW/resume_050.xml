@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="resume_title">閱讀進度不同</string>
+    <string name="resume_difference">本機為 %1$s，伺服器為 %2$s。保留本機會同步本機進度，使用伺服器會跳至對應頁。</string>
+    <string name="resume_invalid_page">伺服器頁碼超出本冊範圍，暫時無法跳轉。</string>
+    <string name="resume_completed">已讀完</string>
+    <string name="resume_unread">未讀</string>
+    <string name="resume_page">第 %1$d 頁</string>
+    <string name="resume_keep_local">保留本機</string>
+    <string name="resume_use_server">使用伺服器</string>
+    <string name="resume_later">稍後</string>
+    <string name="resume_review">處理進度</string>
+    <string name="resume_retry">重試同步</string>
+</resources>

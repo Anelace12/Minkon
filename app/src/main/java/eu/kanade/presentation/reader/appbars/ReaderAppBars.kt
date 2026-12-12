@@ -83,6 +83,8 @@ fun ReaderAppBars(
     onClickSettings: () -> Unit,
     onEditHud: () -> Unit,
     onFullRefresh: (() -> Unit)? = null,
+    onReviewProgress: (() -> Unit)? = null,
+    progressConflict: Boolean = false,
     // SY -->
     isExhToolsVisible: Boolean,
     onSetExhUtilsVisibility: (Boolean) -> Unit,
@@ -135,6 +137,8 @@ fun ReaderAppBars(
                     onEditHud = onEditHud,
                     onOpenBookmarks = onOpenBookmarks,
                     onFullRefresh = onFullRefresh,
+                    onReviewProgress = onReviewProgress,
+                    progressConflict = progressConflict,
                 )
                 ExhUtils(
                     isVisible = isExhToolsVisible,

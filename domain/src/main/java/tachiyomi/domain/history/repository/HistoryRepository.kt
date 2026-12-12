@@ -6,7 +6,20 @@ import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.history.model.LocalHistoryItem
 
+data class ResumeChapter(
+    val mangaId: Long,
+    val chapterId: Long,
+    val chapterUrl: String,
+    val chapterName: String,
+    val mangaTitle: String,
+    val lastPageRead: Long,
+    val read: Boolean,
+    val totalPages: Long,
+)
+
 interface HistoryRepository {
+
+    suspend fun latestResumeChapter(sourceA: Long, sourceB: Long): ResumeChapter?
 
     fun getHistory(query: String): Flow<List<HistoryWithRelations>>
 

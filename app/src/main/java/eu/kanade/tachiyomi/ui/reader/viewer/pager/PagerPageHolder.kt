@@ -106,6 +106,7 @@ class PagerPageHolder(
 
     /** 已经渲染完成的 (page, extraPage)；null = 还没渲染过。 */
     private var renderedKey: Pair<ReaderPage, ReaderPage?>? = null
+    private var displayedSecond: ReaderPage? = null
 
     /** 渲染 [renderedKey] 时的增强档位 —— 档位变了要允许重跑（否则改设置后这一页不刷新）。 */
     private var renderedEnhancementMode = -1
@@ -445,6 +446,9 @@ class PagerPageHolder(
             val displayed = withUIContext {
                 if (result.enhancementKey != preferences.enhancementCacheKey()) return@withUIContext false
                 val bitmap = result.decodedBitmap
+                // setImage may synchronously call onImageLoaded. A provisional single page
+                // or an isolated wide page must never count as the second page of a spread.
+                displayedSecond = availableSecond.takeIf { result.mergedSecond }
                 val visible = viewer.isCurrentItem(item)
                 // Komiho 诊断：预载到底有没有省下等待。
                 // usedPreDecoded=true 表示直接命中预解码位图（零等待）；false 表示要走现场解码+增强。
@@ -557,19 +561,16 @@ class PagerPageHolder(
         val preferences = Injekt.get<ReaderPreferences>()
         val enhancementKey = preferences.enhancementCacheKey()
         val enhancementMode = preferences.enhancementMode.get()
-        val (source, isAnimated, background) = withIOContext {
+        val (layout, isAnimated, background) = withIOContext {
             val firstSource = readPhysicalPage(page)
-            val itemSource = if (viewer.config.dualPageSplitActive) {
-                process(item.first, firstSource)
-            } else {
-                mergePages(firstSource, second?.let(::readPhysicalPage))
-            }
-            val animated = ImageUtil.isAnimatedAndSupported(itemSource)
-            val background = if (animated) null else ImageUtil.pageBackground(context, itemSource, viewer.config.automaticBackground)
-            Triple(itemSource, animated, background)
+            val result = layoutPage(firstSource) { second?.let(::readPhysicalPage) }
+            val animated = ImageUtil.isAnimatedAndSupported(result.source)
+            val background = if (animated) null else ImageUtil.pageBackground(context, result.source, viewer.config.automaticBackground)
+            Triple(result, animated, background)
         }
         return PagerPreparedPage(
-            source = source,
+            source = layout.source,
+            mergedSecond = layout.mergedSecond,
             source2 = null,
             isAnimated = isAnimated,
             background = background,
@@ -599,13 +600,8 @@ class PagerPageHolder(
      */
     private suspend fun applyLegacyLayout(raw: PagerPreparedPage): PagerPreparedPage? {
         return try {
-            val itemSource = withIOContext {
-                if (viewer.config.dualPageSplitActive) {
-                    process(page, raw.source)
-                } else {
-                    mergePages(raw.source, raw.source2)
-                }
-            }
+            val layout = withIOContext { layoutPage(raw.source) { raw.source2 } }
+            val itemSource = layout.source
             val isAnimated = ImageUtil.isAnimatedAndSupported(itemSource)
             val background = if (!isAnimated) {
                 ImageUtil.pageBackground(context, itemSource, viewer.config.automaticBackground)
@@ -614,6 +610,7 @@ class PagerPageHolder(
             }
             PagerPreparedPage(
                 source = itemSource,
+                mergedSecond = layout.mergedSecond,
                 source2 = null,
                 isAnimated = isAnimated,
                 background = background,
@@ -666,22 +663,26 @@ class PagerPageHolder(
         }
     }
 
-    private fun mergePages(imageSource: BufferedSource, imageSource2: BufferedSource?): BufferedSource {
+    private data class PageLayout(val source: BufferedSource, val mergedSecond: Boolean = false)
+
+    private inline fun layoutPage(imageSource: BufferedSource, second: () -> BufferedSource?): PageLayout {
+        if (viewer.config.dualPageSplitActive) return PageLayout(process(page, imageSource))
+        val imageSource2 = second()
         // Handle adding a center margin to wide images if requested
         if (imageSource2 == null) {
-            return handleWideImage(imageSource)
+            return PageLayout(handleWideImage(imageSource))
         }
 
-        if (page.fullPage) return imageSource
+        if (page.fullPage) return PageLayout(imageSource)
         if (ImageUtil.isAnimatedAndSupported(imageSource)) {
             page.fullPage = true
             splitDoublePages()
-            return imageSource
+            return PageLayout(imageSource)
         } else if (ImageUtil.isAnimatedAndSupported(imageSource2)) {
             page.isolatedPage = true
             extraPage?.fullPage = true
             splitDoublePages()
-            return imageSource
+            return PageLayout(imageSource)
         }
 
         val imageBitmap = decodeImage(imageSource)
@@ -690,7 +691,7 @@ class PagerPageHolder(
             page.fullPage = true
             splitDoublePages()
             logcat(LogPriority.ERROR) { "Cannot combine pages" }
-            return imageSource
+            return PageLayout(imageSource)
         }
 
         scope.launch { progressIndicator?.setProgress(96) }
@@ -698,7 +699,7 @@ class PagerPageHolder(
             imageSource2.close()
             page.fullPage = true
             splitDoublePages()
-            return imageSource
+            return PageLayout(imageSource)
         }
 
         val imageBitmap2 = decodeImage(imageSource2)
@@ -708,7 +709,7 @@ class PagerPageHolder(
             page.isolatedPage = true
             splitDoublePages()
             logcat(LogPriority.ERROR) { "Cannot combine pages" }
-            return imageSource
+            return PageLayout(imageSource)
         }
 
         scope.launch { progressIndicator?.setProgress(97) }
@@ -717,7 +718,7 @@ class PagerPageHolder(
             extraPage?.fullPage = true
             page.isolatedPage = true
             splitDoublePages()
-            return imageSource
+            return PageLayout(imageSource)
         }
 
         val isLTR = (viewer !is R2LPagerViewer) xor viewer.config.invertDoublePages
@@ -726,9 +727,10 @@ class PagerPageHolder(
         imageSource.close()
         imageSource2.close()
 
-        return ImageUtil.mergeBitmaps(imageBitmap, imageBitmap2, isLTR, centerMargin, viewer.config.pageCanvasColor) {
+        val merged = ImageUtil.mergeBitmaps(imageBitmap, imageBitmap2, isLTR, centerMargin, viewer.config.pageCanvasColor) {
             updateProgress(it)
         }
+        return PageLayout(merged, mergedSecond = true)
     }
 
     private fun handleWideImage(imageSource: BufferedSource): BufferedSource {
@@ -885,7 +887,7 @@ class PagerPageHolder(
         progressIndicator?.hide()
         // MihonSY: page image is Ready — let the auto-webtoon check run immediately
         // (its own guards make it a cheap no-op once done/decided).
-        viewer.activity.onPageLoaded(page)
+        viewer.activity.onPageLoaded(page, displayedSecond)
     }
 
     /**

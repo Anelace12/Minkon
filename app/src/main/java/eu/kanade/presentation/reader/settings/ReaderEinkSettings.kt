@@ -1,6 +1,17 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
@@ -34,8 +45,16 @@ internal fun ReaderEinkSettings(inReader: Boolean = false, showRipple: Boolean =
 
     val colorEink by preferences.einkColorDisplay.collectAsState()
     Column {
-        if (showRipple && IReaderPageRipple.isIReader) {
-            EinkRipplePreferences(preferences, inReader)
+        if (IReaderPageRipple.isIReader) {
+            val panel by IReaderPageRipple.capabilities.collectAsState()
+            LaunchedEffect(Unit) { withContext(Dispatchers.IO) { IReaderPageRipple.detect() } }
+            panel?.let { available ->
+                PanelStatus(if (available.fullRefresh) R.string.ui_hardware_refresh else R.string.ui_software_refresh)
+                if (showRipple) {
+                    if (available.ripple) EinkRipplePreferences(preferences, inReader)
+                    else PanelStatus(R.string.ui_ripple_unavailable)
+                }
+            }
         }
         if (colorEink) {
             EinkToggle(
@@ -44,6 +63,8 @@ internal fun ReaderEinkSettings(inReader: Boolean = false, showRipple: Boolean =
                 preference = preferences.einkRenderGrayscale,
                 inReader = inReader,
             )
+            val grayscale by preferences.einkRenderGrayscale.collectAsState()
+            if (!grayscale) return@Column
             EinkToggle(
                 title = stringResource(R.string.settings_eink_keep_color_pages),
                 subtitle = stringResource(R.string.settings_eink_keep_color_pages_summary),
@@ -61,6 +82,16 @@ internal fun ReaderEinkSettings(inReader: Boolean = false, showRipple: Boolean =
             EinkGrayCurvePreference(preferences, inReader)
         }
     }
+}
+
+@Composable
+private fun PanelStatus(label: Int) {
+    Text(
+        text = stringResource(label),
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 @Composable
@@ -165,6 +196,7 @@ private fun <T> EinkChoice(
         SettingsChipRow(modifier = Modifier.selectableGroup()) {
             for ((option, label) in entries) {
                 FilterChip(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     selected = value == option,
                     onClick = { onValueChange(option) },
                     label = { Text(label) },

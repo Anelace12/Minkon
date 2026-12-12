@@ -102,7 +102,8 @@ SELECT
     history.time_read AS readDuration,
     mangas.memo AS mangaMemo,
     chapters.memo AS chapterMemo,
-    chapters.total_pages AS totalPages
+    chapters.total_pages AS totalPages,
+    chapters.read AS completed
 FROM history
 JOIN chapters ON chapters._id = history.chapter_id
 JOIN mangas ON mangas._id = chapters.manga_id
@@ -110,3 +111,14 @@ WHERE history.last_read > 0
 AND mangas.source = :sourceId
 ORDER BY history.last_read DESC;
 -- SY <--
+
+-- Startup needs one chapter, without the metadata and thumbnails of the complete history.
+latestResumeChapter:
+SELECT chapters.manga_id, chapters._id, chapters.url, chapters.name, mangas.title, chapters.last_page_read,
+       chapters.read, chapters.total_pages
+FROM history
+JOIN chapters ON chapters._id = history.chapter_id
+JOIN mangas ON mangas._id = chapters.manga_id
+WHERE history.last_read > 0 AND mangas.source IN (:sourceA, :sourceB)
+ORDER BY history.last_read DESC, history._id DESC
+LIMIT 1;

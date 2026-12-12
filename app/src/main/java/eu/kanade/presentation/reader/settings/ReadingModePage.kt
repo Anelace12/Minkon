@@ -1,6 +1,10 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -59,9 +63,22 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     val inheritedOrientation = remember(scope, revision, chapter, manga, defaultOrientation) {
         screenModel.inheritedOrientationAt(scope)
     }
-    SettingsChipRow(MR.strings.pref_category_reading_mode) {
+    // The global tab shows the defaults; inherited values include automatic Webtoon detection.
+    val effectiveMode = if (readingMode == ReadingMode.DEFAULT) inheritedMode else readingMode
+    val effectiveOrientation = if (orientation == ReaderOrientation.DEFAULT) inheritedOrientation else orientation
+    Text(
+        androidStringResource(
+            R.string.ui_scope_effective,
+            stringResource(effectiveMode.stringRes),
+            stringResource(effectiveOrientation.stringRes),
+        ),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    )
+    SettingsChipRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
         ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.forEach { mode ->
             FilterChip(
+                modifier = Modifier.heightIn(min = 48.dp),
                 selected = mode == readingMode,
                 onClick = { screenModel.setModeAt(scope, mode) },
                 label = {
@@ -75,9 +92,10 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
         }
     }
 
-    SettingsChipRow(MR.strings.rotation_type) {
+    SettingsChipRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
         ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.forEach { option ->
             FilterChip(
+                modifier = Modifier.heightIn(min = 48.dp),
                 selected = option == orientation,
                 onClick = { screenModel.setOrientationAt(scope, option) },
                 label = {

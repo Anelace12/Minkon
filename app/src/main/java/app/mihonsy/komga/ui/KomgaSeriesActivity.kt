@@ -8,9 +8,20 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.core.common.i18n.stringResource as ctxStringRes
 import eu.kanade.tachiyomi.util.system.toast
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import app.mihonsy.komga.data.sync.ProgressJournal
+import app.mihonsy.komga.data.model.ReadProgressDto
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -36,14 +46,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallExtendedFloatingActionButton
-import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -64,12 +71,6 @@ import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.download.DownloadUiState
 import app.mihonsy.komga.data.download.KomgaDownloadEvent
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -146,6 +147,12 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
     val isTablet = isTabletUi()
 
     val loadScope = rememberCoroutineScope()
+    val journal = remember(context) { ProgressJournal(context.applicationContext) }
+    val downloadStore = remember(client) { KomgaDownloadStore(context.applicationContext, client.readerScope) }
+    var stored by remember(client, seriesId) { mutableStateOf(emptySet<String>()) }
+    val downloadStates = remember(client) { mutableStateOf<Map<String, DownloadUiState>>(emptyMap()) }
+    fun downloadState(id: String) = downloadStates.value[id]
+        ?: if (id in stored) DownloadUiState.DOWNLOADED else DownloadUiState.NONE
 
     var refreshRevision by remember(client, seriesId) { androidx.compose.runtime.mutableIntStateOf(0) }
     var directory by remember(client, seriesId, bookSort, readFilter) {
@@ -159,7 +166,17 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
         try {
             val detail = client.getSeriesDetail(seriesId)
             val entries = fetchSeriesBookDirectory(client, seriesId, bookSort.komgaSort, readFilter.komgaValue)
-            directory = detail to entries
+            // Match the reader's local-first position without writing the projection back to Komga.
+            directory = detail to withContext(Dispatchers.IO) {
+                entries.map { book ->
+                    val saved = journal.read(client.bookUrl(book.id))
+                    val local = saved.pending ?: saved.baseline ?: return@map book
+                    val server = book.readProgress
+                    if (local.page <= 0 && !local.completed) book else book.copy(
+                        readProgress = (server ?: ReadProgressDto()).copy(page = local.page, completed = local.completed),
+                    )
+                }
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (ex: Exception) {
@@ -186,26 +203,36 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
 
     val series = directory?.first
     val books = directory?.second.orEmpty()
-    // 下一本未读完的书（FAB「继续阅读」的目标）；全部读完时为 null → 不显示 FAB。
-    val nextBook = books.firstOrNull { it.readProgress?.completed != true }
-    // 已读过任意一本 → FAB 文案为「继续阅读」，否则「开始阅读」。
-    val isReading = books.any { it.readProgress != null }
+    val nextBook = remember(books) { seriesResumeBook(books) }
+    LaunchedEffect(books, refreshRevision, client) {
+        val downloaded = withContext(Dispatchers.IO) {
+            books.mapNotNullTo(mutableSetOf()) { book ->
+                book.id.takeIf { downloadStore.isDownloaded(it) }
+            }
+        }
+        stored = downloaded
+    }
 
-    // issue #1：书籍列表进入多选时隐藏 FAB —— 底部选择栏最右侧是「下载所选」，用
-    // SpaceEvenly 分布后正好落在右下角，与 FAB 完全重叠（用户反馈「下载键被遮挡」）。
-    // 由 BookShelf 通过 onSelectionModeChange 上报。
     var shelfInSelection by remember { mutableStateOf(false) }
 
     // Keep the shelf position while a refresh runs in the background.
     val bookListState = rememberLazyListState()
     val bookGridState = rememberLazyGridState()
 
+    var opening by remember { mutableStateOf(false) }
     fun openBook(bookId: String) {
+        if (opening) return
+        opening = true
         loadScope.launch {
-            runCatching { KomgaReaderLauncher.open(context, client, bookId, books.firstOrNull { it.id == bookId }, series) }
-                .onFailure {
-                    context.toast(context.ctxStringRes(MR.strings.open_reader_failed, it.message ?: ""))
-                }
+            try {
+                KomgaReaderLauncher.open(context, client, bookId, books.firstOrNull { it.id == bookId }, series)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                context.toast(context.ctxStringRes(MR.strings.open_reader_failed, error.message.orEmpty()))
+            } finally {
+                opening = false
+            }
         }
     }
 
@@ -215,7 +242,13 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
             TopAppBar(
                 navigationIcon = { SecondaryBackButton() },
                 // Komiho: 顶栏标题同样尊重「显示系列标题」开关（关闭时显示原始文件夹名）。
-                title = { Text(series?.let { KomgaTitles.series(it) } ?: stringResource(MR.strings.label_series)) },
+                title = {
+                    Text(
+                        series?.let { KomgaTitles.series(it) } ?: stringResource(MR.strings.label_series),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 actions = {
                     if (error != null && directory != null) {
                         androidx.compose.material3.TextButton(onClick = ::refresh) {
@@ -234,38 +267,66 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                 },
             )
         },
-        // SY: MihonSY 口径的「继续阅读」浮动按钮——原先是 header 里的整宽 OutlinedButton，
-        // 在手机端与简介区叠在一起（还抢走了「收回」的点击）。改成右下角 FAB 后两者都消失。
-        floatingActionButton = {
-            // issue #1（下载键被遮挡）：多选时让 FAB 整体退出组合 —— AnimatedVisibility 在退出
-            // 动画结束后会移除内容，既不遮挡底部选择栏的「下载所选」，也不会拦截它的点击。
-            // 注意：只把 animateFloatingActionButton 的 visible 置 false 不够，缩放为 0 的
-            // FAB 仍然参与命中测试，点击仍会落在它身上。
-            AnimatedVisibility(
-                visible = !shelfInSelection,
-                enter = scaleIn(transformOrigin = TransformOrigin(1f, 1f)) + fadeIn(),
-                exit = scaleOut(transformOrigin = TransformOrigin(1f, 1f)) + fadeOut(),
-            ) {
-                SmallExtendedFloatingActionButton(
-                    text = {
-                        Text(
-                            text = stringResource(if (isReading) MR.strings.action_continue_reading else MR.strings.action_start_reading),
-                        )
-                    },
-                    icon = { Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null) },
-                    onClick = { nextBook?.let { openBook(it.id) } },
-                    expanded = true,
-                    modifier = Modifier.animateFloatingActionButton(
-                        visible = nextBook != null,
-                        alignment = Alignment.BottomEnd,
-                    ),
-                )
+        bottomBar = {
+            if (!shelfInSelection && nextBook != null) {
+                val progress = nextBook.readProgress
+                val action = when {
+                    opening -> R.string.loading_opening
+                    (progress?.page ?: 0) > 0 -> R.string.dashboard_resume
+                    books.any { it.readProgress?.completed == true } -> R.string.ui_next_volume
+                    else -> R.string.ui_start_series
+                }
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.navigationBarsPadding()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    nextBook.titledWithNumber(series?.let { KomgaTitles.series(it) }),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val label = bookProgressLabel(nextBook)
+                                val downloaded = downloadState(nextBook.id) == DownloadUiState.DOWNLOADED
+                                Text(
+                                    if (downloaded) "$label · ${stringResource(MR.strings.desc_downloaded)}" else label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            TextButton(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = {
+                                    // Both layouts have one full-width header preceding the books.
+                                    val index = books.indexOfFirst { it.id == nextBook.id } + 1
+                                    loadScope.launch {
+                                        if (mode == LibraryDisplayMode.List) bookListState.scrollToItem(index)
+                                        else bookGridState.scrollToItem(index)
+                                    }
+                                },
+                            ) { Text(composeStringResource(R.string.ui_locate_volume)) }
+                            Button(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                enabled = !opening,
+                                onClick = { openBook(nextBook.id) },
+                            ) { Text(composeStringResource(action)) }
+                        }
+                    }
+                }
             }
         },
     ) { padding ->
         when {
             directory == null && error == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
+                if (EinkMotion.isAnimationOff) {
+                    Text(composeStringResource(R.string.ui_series_loading))
+                } else {
+                    CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = false)
+                }
             }
             directory == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -275,11 +336,11 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
             }
             series != null -> {
                 val s = series
-                val downloadStore = remember(client) { KomgaDownloadStore(context, client.readerScope) }
-                val downloader = remember { KomgaBookDownloader(context, client, downloadStore) }
-                val downloadStates = remember { mutableStateOf<Map<String, DownloadUiState>>(emptyMap()) }
+                val downloader = remember(client) { KomgaBookDownloader(client, downloadStore) }
                 fun startDownload(bookId: String) {
                     val book = books.firstOrNull { it.id == bookId }
+                    if (downloadState(bookId) !in setOf(DownloadUiState.NONE, DownloadUiState.ERROR)) return
+                    downloadStates.value = downloadStates.value + (bookId to DownloadUiState.QUEUED)
                     loadScope.launch {
                         downloader.downloadBook(
                             bookId,
@@ -354,7 +415,7 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                             header = {
                                 Column {
                                     Text(
-                                        text = stringResource(MR.strings.books_header, books.size),
+                                        text = if (books.isEmpty()) composeStringResource(R.string.ui_series_empty) else stringResource(MR.strings.books_header, books.size),
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                     Spacer(Modifier.height(4.dp))
@@ -362,13 +423,9 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                             },
                                 onBookClick = { openBook(it) },
                                 onDataChanged = ::refresh,
-                                showDownload = false,
-                                downloadState = { bookId ->
-                                    downloadStates.value[bookId]
-                                        ?: if (downloadStore.isDownloaded(bookId)) DownloadUiState.DOWNLOADED else DownloadUiState.NONE
-                                },
+                                showDownload = true,
+                                downloadState = ::downloadState,
                                 onDownloadClick = { startDownload(it) },
-                                // issue #1：多选时通知宿主隐藏右下角 FAB，避免它压住「下载所选」
                                 onSelectionModeChange = { shelfInSelection = it },
                             )
                         }
@@ -393,20 +450,16 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = stringResource(MR.strings.books_header, books.size),
+                                        text = if (books.isEmpty()) composeStringResource(R.string.ui_series_empty) else stringResource(MR.strings.books_header, books.size),
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                 }
                             },
                             onBookClick = { openBook(it) },
                             onDataChanged = ::refresh,
-                            showDownload = false,
-                            downloadState = { bookId ->
-                                downloadStates.value[bookId]
-                                    ?: if (downloadStore.isDownloaded(bookId)) DownloadUiState.DOWNLOADED else DownloadUiState.NONE
-                            },
+                            showDownload = true,
+                            downloadState = ::downloadState,
                             onDownloadClick = { startDownload(it) },
-                            // issue #1：多选时通知宿主隐藏右下角 FAB，避免它压住「下载所选」
                             onSelectionModeChange = { shelfInSelection = it },
                         )
                     }
@@ -451,7 +504,6 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
 /**
  * 系列详情头部（封面/作者/状态/标签/简介 + 书籍标题）。
  * 手机端作为书架列表首个 item 一起滚动；平板端放在固定左栏（自身可滚）。
- * 「继续阅读」不再放在这里——MihonSY 口径改为右下角浮动按钮（见 Scaffold.floatingActionButton）。
  */
 @Composable
 private fun SeriesDetailHeader(
@@ -497,7 +549,12 @@ private fun SeriesHeader(
                 modifier = Modifier.width(90.dp).height(120.dp),
             )
             Spacer(Modifier.width(14.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    composeStringResource(R.string.series_books_summary, series.booksCount, series.booksReadCount, series.booksUnreadCount),
+                    modifier = Modifier.semantics { heading() }.padding(bottom = 6.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 if (authors.isNotEmpty()) {
                     AuthorChips(authors) { name, role ->
                         // Komga author filter expects "name,role" format.
@@ -536,20 +593,12 @@ private fun SeriesHeader(
     }
 }
 
-/**
- * MihonSY-style expandable summary: 默认全展开，点击简介或底部按钮切换 展开/收回。
- *
- * 关键点：是否显示切换按钮由 [overflow] 决定，而它**只会被置 true、从不重置**——
- * 早期版本用 `onTextLayout { canCollapse = lineCount > maxLines }`，收回后文本被裁剪到
- * collapsedMaxLines，lineCount 刚好等于阈值 → canCollapse 变 false → 按钮直接消失，
- * 于是「收回后无法再展开」（平板长简介必现）。
- */
 @Composable
 private fun ExpandableSummary(
     text: String,
-    collapsedMaxLines: Int = 6,
+    collapsedMaxLines: Int = 3,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -559,20 +608,17 @@ private fun ExpandableSummary(
             maxLines = if (expanded) Int.MAX_VALUE else collapsedMaxLines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { result: TextLayoutResult ->
-                // 默认展开态 maxLines=MAX，文本不会「溢出」，不能用 hasVisualOverflow
-                // 判定（否则按钮永不出现）。改为看真实行数是否超过 collapsedMaxLines——
-                // 超过即说明收起后会被裁剪，应常驻切换按钮（与展开态无关）。
                 val exceedsCollapsed = result.lineCount > collapsedMaxLines
                 overflow = exceedsCollapsed || result.hasVisualOverflow
             },
-            modifier = Modifier.clickable { expanded = !expanded },
+            modifier = Modifier.clickable(enabled = overflow) { expanded = !expanded },
         )
         if (overflow) {
             Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .heightIn(min = 48.dp).clickable(role = Role.Button) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -608,12 +654,12 @@ private fun AuthorChips(
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.clickable { onAuthorClick(author.name, author.role) },
+                modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onAuthorClick(author.name, author.role) },
             ) {
                 Text(
                     text = "$role${author.name}",
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
                 )
             }
         }
@@ -636,12 +682,12 @@ private fun FilterChipRow(
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable { onChipClick(item) },
+                modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onChipClick(item) },
             ) {
                 Text(
                     text = item,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
                 )
             }
         }

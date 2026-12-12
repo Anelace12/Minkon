@@ -4,6 +4,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.ViewDay
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,8 @@ fun ReaderTopBar(
     onOpenBookmarks: () -> Unit,
     // SY <--
     onFullRefresh: (() -> Unit)? = null,
+    onReviewProgress: (() -> Unit)? = null,
+    progressConflict: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     AppBar(
@@ -47,6 +51,22 @@ fun ReaderTopBar(
         subtitle = chapterTitle,
         navigateUp = navigateUp,
         actions = {
+            val compact = LocalConfiguration.current.screenWidthDp < 480
+            if (onReviewProgress != null) {
+                val label = androidStringResource(if (progressConflict) R.string.resume_review else R.string.resume_retry)
+                if (compact) {
+                    IconButton(onClick = onReviewProgress, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = if (progressConflict) Icons.Outlined.SyncProblem else Icons.Outlined.Sync,
+                            contentDescription = label,
+                        )
+                    }
+                } else {
+                    TextButton(onClick = onReviewProgress, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(label, maxLines = 1)
+                    }
+                }
+            }
             if (onFullRefresh != null) {
                 IconButton(onClick = onFullRefresh) {
                     Icon(
@@ -56,7 +76,7 @@ fun ReaderTopBar(
                 }
             }
             val hudLabel = androidStringResource(R.string.reader_hud_title)
-            if (LocalConfiguration.current.screenWidthDp < 480) {
+            if (compact) {
                 IconButton(onClick = onEditHud) {
                     Icon(Icons.Outlined.ViewDay, contentDescription = hudLabel)
                 }

@@ -16,7 +16,24 @@ package app.mihonsy.komga.ui
 
 import android.os.Build
 import android.os.Environment
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,15 +94,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource as composeStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaApiClient
 // Komiho: 115 原生来源（OpenAPI）表单。
@@ -122,9 +136,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 协议默认端口：HTTP=80 / HTTPS=443；切换协议时空端口或仍是另一协议默认值时自动填新默认。 */
-internal const val DEFAULT_PORT_HTTP = "80"
-internal const val DEFAULT_PORT_HTTPS = "443"
+@Composable
+private fun SourcePortField(value: String, default: String, onChange: (String) -> Unit) {
+    val invalid = !validSourcePort(value)
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(composeStringResource(R.string.addsrc_port)) },
+        placeholder = { Text(composeStringResource(R.string.ui_port_default, default)) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        isError = invalid,
+        supportingText = if (invalid) {
+            { Text(composeStringResource(R.string.ui_port_error)) }
+        } else null,
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+    )
+}
 
 // SY --> Komiho Phase7: SMB 报错识别——smbj 的 TransportException（含 Broken pipe）对用户
 // 无意义。成因几乎总是「服务器在协商/认证阶段主动断开」：方言不匹配（SMB1-only）/ guest
@@ -194,6 +222,33 @@ internal sealed interface AddSourceScreen {
     data object Local : AddSourceScreen
 }
 
+/** Session only. Never put passwords, tokens or connection drafts in saved instance state. */
+internal class SourceDraft : ViewModel() {
+    var screen by mutableStateOf<AddSourceScreen>(AddSourceScreen.TypeSelect)
+        private set
+    private val text = mutableMapOf<String, MutableState<String>>()
+    private val flags = mutableMapOf<String, MutableState<Boolean>>()
+    private var auth: MutableState<KomgaAuthType>? = null
+
+    fun field(key: String, initial: String) = text.getOrPut(key) { mutableStateOf(initial) }
+    fun flag(key: String, initial: Boolean) = flags.getOrPut(key) { mutableStateOf(initial) }
+    fun authType(initial: KomgaAuthType) = auth ?: mutableStateOf(initial).also { auth = it }
+
+    fun open(target: AddSourceScreen) {
+        if (target == screen) return
+        text.clear()
+        flags.clear()
+        auth = null
+        screen = target
+    }
+}
+
+@Composable
+internal fun rememberSourceDraft(): SourceDraft {
+    val owner = LocalActivity.current as ComponentActivity
+    return remember(owner) { ViewModelProvider(owner)[SourceDraft::class.java] }
+}
+
 /** 来源类型小图标（来源切换按钮 / 菜单 / 类型卡片共用）。 */
 internal fun sourceIcon(kind: SourceKind): ImageVector = when (kind) {
     SourceKind.Komga -> Icons.Filled.Dns
@@ -220,14 +275,21 @@ internal fun AddSourceFlow(
     onPickLocalFolder: () -> Unit,
     onManageAccess: () -> Unit,
     onDismiss: () -> Unit,
-    // SY --> Komiho Onboarding: 首启欢迎页复用本流程——点来源卡直达对应表单页，
-    // 表单返回仍回类型选择页、再返回才 onDismiss（= 回欢迎页）。
-    initialScreen: AddSourceScreen = AddSourceScreen.TypeSelect,
-    // SY <--
+    onSaved: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    // SY: Onboarding 传入 initialScreen 时从这里起步（默认仍是类型选择页）。
-    var screen by remember { mutableStateOf<AddSourceScreen>(initialScreen) }
+    val draft = rememberSourceDraft()
+    val screen = draft.screen
+    val activity = LocalActivity.current
+    androidx.compose.runtime.DisposableEffect(activity, draft) {
+        onDispose {
+            // A rail tab can close this overlay without invoking its own Back handler.
+            if (activity?.isChangingConfigurations != true) draft.open(AddSourceScreen.TypeSelect)
+        }
+    }
+    fun back() {
+        if (screen == AddSourceScreen.TypeSelect) onDismiss() else draft.open(AddSourceScreen.TypeSelect)
+    }
     // 类型选择页列表刷新计数：每次从表单页返回 / 删除后 +1。
     var listTick by remember { mutableIntStateOf(0) }
     var deleteKomga by remember { mutableStateOf<KomgaConnection?>(null) }
@@ -238,14 +300,19 @@ internal fun AddSourceFlow(
     // Komiho: 115 连接删除确认状态。
     var deleteCloud115 by remember { mutableStateOf<Cloud115Connection?>(null) }
 
+    fun saved(sourceId: String) {
+        listTick++
+        draft.open(AddSourceScreen.TypeSelect)
+        onSaved?.invoke(sourceId)
+    }
     // 返回键统一接管（本组合内后注册，优先于主界面的 BackHandler）：
     // 表单页 → 类型选择页；类型选择页 → 关闭整个流程。
     BackHandler {
-        if (screen == AddSourceScreen.TypeSelect) onDismiss() else screen = AddSourceScreen.TypeSelect
+        back()
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -254,7 +321,7 @@ internal fun AddSourceFlow(
             ) {
                 IconButton(
                     onClick = {
-                        if (screen == AddSourceScreen.TypeSelect) onDismiss() else screen = AddSourceScreen.TypeSelect
+                        back()
                     },
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = composeStringResource(R.string.addsrc_back_cd))
@@ -276,7 +343,7 @@ internal fun AddSourceFlow(
                 AddSourceScreen.TypeSelect -> TypeSelectContent(
                     prefs = prefs,
                     listTick = listTick,
-                    onSelect = { screen = it },
+                    onSelect = draft::open,
                     onRequestDeleteKomga = { deleteKomga = it },
                     onRequestDeleteWebDav = { deleteWebDav = it },
                     // SY --> Komiho Phase7: SMB 卡片编辑/删除回调。
@@ -287,43 +354,34 @@ internal fun AddSourceFlow(
 
                 is AddSourceScreen.WebDav -> WebDavFormPage(
                     connId = s.connId,
-                    onBack = { screen = AddSourceScreen.TypeSelect },
-                    onSaved = {
-                        listTick++
-                        screen = AddSourceScreen.TypeSelect
-                    },
+                    onBack = ::back,
+                    onSaved = ::saved,
                 )
 
                 // SY --> Komiho Phase7: SMB 表单页。
                 is AddSourceScreen.Smb -> SmbFormPage(
                     connId = s.connId,
-                    onBack = { screen = AddSourceScreen.TypeSelect },
-                    onSaved = {
-                        listTick++
-                        screen = AddSourceScreen.TypeSelect
-                    },
+                    onBack = ::back,
+                    onSaved = ::saved,
                 )
                 // SY <--
 
                 is AddSourceScreen.Cloud115 -> Cloud115FormPage(
                     connId = s.connId,
-                    onBack = { screen = AddSourceScreen.TypeSelect },
-                    onSaved = {
-                        listTick++
-                        screen = AddSourceScreen.TypeSelect
-                    },
+                    onBack = ::back,
+                    onSaved = ::saved,
                 )
 
                 is AddSourceScreen.Komga -> KomgaFormPage(
                     prefs = prefs,
                     connId = s.connId,
-                    onBack = { screen = AddSourceScreen.TypeSelect },
-                    onSavedInactive = {
-                        listTick++
-                        screen = AddSourceScreen.TypeSelect
-                    },
+                    onBack = ::back,
+                    onSavedInactive = ::saved,
                     // Komga 激活连接变化（新增 / 编辑激活项）→ 重启主界面重拉数据（沿用 M1 行为）。
-                    onActiveChanged = { restartMainFlow(context) },
+                    onActiveChanged = {
+                        draft.open(AddSourceScreen.TypeSelect)
+                        if (onSaved != null) onSaved(SOURCE_ID_KOMGA_PREFIX + prefs.activeConnectionId) else restartMainFlow(context)
+                    },
                 )
 
                 AddSourceScreen.Local -> LocalFormPage(
@@ -331,7 +389,10 @@ internal fun AddSourceFlow(
                     localDir = localDir,
                     onPickLocalFolder = onPickLocalFolder,
                     onManageAccess = onManageAccess,
-                    onDone = { listTick++; onDismiss() },
+                    onDone = {
+                        draft.open(AddSourceScreen.TypeSelect)
+                        if (onSaved != null) onSaved(SOURCE_ID_LOCAL) else onDismiss()
+                    },
                 )
             }
         }
@@ -486,46 +547,28 @@ private fun TypeSelectContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
-            // SY: 方案 D —— 单行 4 张等宽卡片（weight(1f) + spacedBy(8dp)）。
-            // 相比原「SpaceEvenly 4 个孤圈」，卡片边界 + 等分贴边让四边对齐、不再显空。
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AddSourceCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.Folder,
-                    label = localName,
-                ) { onSelect(AddSourceScreen.Local) }
-                AddSourceCard(
-                    modifier = Modifier.weight(1f),
-                    letter = "K",
-                    label = "Komga",
-                ) { onSelect(AddSourceScreen.Komga(null)) }
-                AddSourceCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.CloudQueue,
-                    label = "WebDAV",
-                ) { onSelect(AddSourceScreen.WebDav(null)) }
-                AddSourceCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.Lan,
-                    label = "SMB",
-                ) { onSelect(AddSourceScreen.Smb(null)) }
-            }
-            // Komiho: 115 另起一行（5 张挤一行会把每张压到 ~60dp，「WebDAV」「Komga」会被裁）。
-            // 用 1/4 宽 + 3/4 占位，与上一行等宽对齐。
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AddSourceCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.CloudQueue,
-                    label = "115",
-                ) { onSelect(AddSourceScreen.Cloud115(null)) }
-                Spacer(Modifier.weight(3f))
+            val choices = listOf(
+                localName to AddSourceScreen.Local,
+                "Komga" to AddSourceScreen.Komga(null),
+                "WebDAV" to AddSourceScreen.WebDav(null),
+                "SMB" to AddSourceScreen.Smb(null),
+                "115" to AddSourceScreen.Cloud115(null),
+            )
+            val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 5 else 2
+            choices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { (label, target) ->
+                        val icon = when (target) {
+                            AddSourceScreen.Local -> Icons.Filled.Folder
+                            is AddSourceScreen.WebDav -> Icons.Filled.CloudQueue
+                            is AddSourceScreen.Smb -> Icons.Filled.Lan
+                            is AddSourceScreen.Cloud115 -> Icons.Outlined.Storage
+                            else -> Icons.Filled.Dns
+                        }
+                        AddSourceCard(Modifier.weight(1f), icon, label) { onSelect(target) }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
         item(key = "divider") { HorizontalDivider() }
@@ -562,10 +605,9 @@ private fun TypeSelectContent(
                     onRequestDeleteCloud115 = onRequestDeleteCloud115,
                     dragHandle = {
                         // 双横线拖拽手柄（落在 ReorderableCollectionItemScope）。
-                        // 槽位尺寸固定 32dp，与前面显隐/编辑/删除三个槽一致，保证各行右对齐。
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(48.dp)
                                 .draggableHandle(),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -606,7 +648,8 @@ private fun TypeSelectContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
+                        .heightIn(min = 48.dp)
+                        .selectable(selected = selected, role = Role.RadioButton) {
                             StartupPreferences.setBehavior(behavior)
                             startupBehavior = behavior
                         }
@@ -680,11 +723,11 @@ private sealed interface SourceBadgeSpec {
 
 /** 聚合页显示开关：开（眼睛）显示，关（斜杠眼）隐藏。 */
 @Composable
-private fun VisibilityToggle(visible: Boolean, onToggle: () -> Unit) {
-    IconButton(onClick = onToggle, modifier = Modifier.size(32.dp)) {
+private fun VisibilityToggle(name: String, visible: Boolean, onToggle: () -> Unit) {
+    IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
         Icon(
             if (visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-            contentDescription = composeStringResource(R.string.addsrc_toggle_visible_cd),
+            contentDescription = composeStringResource(if (visible) R.string.ui_source_visible else R.string.ui_source_hidden, name),
             modifier = Modifier.size(16.dp),
             tint = if (visible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -737,63 +780,22 @@ private fun RecentLimitSliderDialog(
     )
 }
 
-/**
- * 「添加」区单个等宽卡片：描边圆图标 + 名称，整卡可点（热区 ≥48dp）。
- * 方案 D——由 Row 用 weight(1f) 等分，配合 spacedBy(8dp)，保证四边对齐；
- * 名称单行省略，避免长文案（如 en 的 Local storage）撑破等宽。
- */
 @Composable
-private fun AddSourceCard(
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    letter: String? = null,
-    label: String,
-    onClick: () -> Unit,
-) {
+private fun AddSourceCard(modifier: Modifier, icon: ImageVector, label: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .padding(vertical = 12.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    Row(
+        modifier = modifier.heightIn(min = 52.dp).clip(shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (icon != null) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            } else {
-                Text(letter.orEmpty(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
-/**
- * 「已添加」列表的单个可拖拽来源行。
- * Komga / WebDAV / SMB **完全同构**——一条连接 = 一条独立来源，每行都是
- * 显隐 + 编辑 + 删除 + 拖拽手柄，可各自显隐、各自排序，没有「子连接」层级。
- * 本地是唯一内置来源，只有显隐开关（点行进入本地设置）。
- */
 @Composable
 private fun ReorderableCollectionItemScope.SourceManageRow(
     entry: SourceEntry,
@@ -848,12 +850,12 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
         SourceKind.Local -> null
     }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 徽章 + 名称整体可点（打开对应来源管理）；右侧操作按钮独立，避免误触。
         Box(
-            modifier = Modifier.clickable { onOpen(null) }.weight(1f),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(connId) },
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -874,15 +876,13 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
                 }
             }
         }
-        // SY: 操作区固定 4 个 32dp 槽位（显隐 / 编辑 / 删除 / 拖拽手柄）。不适用的槽位用
-        // Spacer 占位，保证各行图标横向右对齐——修掉原先「动作数不同导致图标漂移、错乱」。
         // 所有来源都有显隐开关：本地用内置来源 id，Komga / WebDAV / SMB 用连接级 id
         // （即条目 id），因此这里恒有值，无需占位分支。
         // SY: 眼睛点击改为弹「聚合页最近显示」滑块弹窗（0 = 隐藏 = 闭眼，1..7 = 条数）；
         // 眼睛开合状态跟随弹窗确认结果，行 UI 其余部分不变。
         var visible by remember(visId) { mutableStateOf(SourceVisibilityStore.isVisible(visId)) }
         var showRecentSlider by remember(visId) { mutableStateOf(false) }
-        VisibilityToggle(visible) { showRecentSlider = true }
+        VisibilityToggle(entry.name, visible) { showRecentSlider = true }
         if (showRecentSlider) {
             RecentLimitSliderDialog(
                 sourceName = entry.name,
@@ -896,18 +896,18 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
             }
         }
         if (connId != null) {
-            IconButton(onClick = { onOpen(connId) }, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Edit, contentDescription = composeStringResource(R.string.addsrc_edit_cd), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = { onOpen(connId) }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Edit, contentDescription = composeStringResource(R.string.ui_source_edit, entry.name), modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            Spacer(Modifier.size(32.dp))
+            Spacer(Modifier.size(48.dp))
         }
         if (deleteAction != null) {
-            IconButton(onClick = { deleteAction.invoke() }, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Delete, contentDescription = composeStringResource(R.string.addsrc_delete_cd), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+            IconButton(onClick = { deleteAction.invoke() }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Delete, contentDescription = composeStringResource(R.string.ui_source_delete, entry.name), modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error)
             }
         } else {
-            Spacer(Modifier.size(32.dp))
+            Spacer(Modifier.size(48.dp))
         }
         dragHandle()
     }
@@ -919,7 +919,7 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
 private fun WebDavFormPage(
     connId: String?,
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val existing = remember(connId) {
@@ -927,16 +927,17 @@ private fun WebDavFormPage(
     }
     val parsed = remember(existing) { parseHttpUrl(existing?.baseUrl.orEmpty()) }
 
-    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
-    var useHttps by remember(existing) { mutableStateOf(parsed.scheme == "https") }
-    var host by remember(existing) { mutableStateOf(parsed.host) }
-    var port by remember(existing) { mutableStateOf(parsed.port) }
-    var path by remember(existing) { mutableStateOf(parsed.path) }
-    var user by remember(existing) { mutableStateOf(existing?.user.orEmpty()) }
-    var pass by remember(existing) { mutableStateOf("") }
-    var showPass by remember { mutableStateOf(false) }
+    val draft = rememberSourceDraft()
+    var name by draft.field("name", existing?.name.orEmpty())
+    var useHttps by draft.flag("useHttps", parsed.scheme == "https")
+    var host by draft.field("host", parsed.host)
+    var port by draft.field("port", parsed.port)
+    var path by draft.field("path", parsed.path)
+    var user by draft.field("user", existing?.user.orEmpty())
+    var pass by draft.field("pass", "")
+    var showPass by remember(LocalConfiguration.current.orientation) { mutableStateOf(false) }
     // 忽略 HTTPS 证书校验（自签名/缺中间证书的服务器）；用户显式开启，风险自付。
-    var insecureTls by remember(existing) { mutableStateOf(existing?.insecureTls ?: false) }
+    var insecureTls by draft.flag("insecureTls", existing?.insecureTls ?: false)
     var testing by remember { mutableStateOf(false) }
     var testMsg by remember { mutableStateOf<String?>(null) }
 
@@ -970,9 +971,8 @@ private fun WebDavFormPage(
                 SegmentedButton(
                     selected = !useHttps,
                     onClick = {
-                        // 切 HTTP：空端口或仍是 HTTPS 默认值 → 填 80；手动改过则不动。
-                        if (port.isBlank() || port.trim() == DEFAULT_PORT_HTTPS) port = DEFAULT_PORT_HTTP
                         useHttps = false
+                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(0, 2),
                     icon = {},
@@ -980,9 +980,8 @@ private fun WebDavFormPage(
                 SegmentedButton(
                     selected = useHttps,
                     onClick = {
-                        // 切 HTTPS：空端口或仍是 HTTP 默认值 → 填 443；手动改过则不动。
-                        if (port.isBlank() || port.trim() == DEFAULT_PORT_HTTP) port = DEFAULT_PORT_HTTPS
                         useHttps = true
+                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                     icon = {},
@@ -998,14 +997,10 @@ private fun WebDavFormPage(
             )
         }
 
-        FieldLabel(composeStringResource(R.string.addsrc_port))
-        OutlinedTextField(
-            value = port,
-            onValueChange = { port = it.filter { c -> c.isDigit() } },
-            placeholder = { Text(composeStringResource(R.string.addsrc_port_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        SourcePortField(port, if (useHttps) "443" else "80") {
+            port = it
+            testMsg = null
+        }
 
         FieldLabel(composeStringResource(R.string.addsrc_path))
         OutlinedTextField(
@@ -1026,6 +1021,7 @@ private fun WebDavFormPage(
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             value = pass,
             onValueChange = { pass = it },
             label = {
@@ -1100,22 +1096,14 @@ private fun WebDavFormPage(
                     testing = false
                 }
             },
-            enabled = host.isNotBlank() && !testing,
+            enabled = host.isNotBlank() && validSourcePort(port) && !testing,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (testing) {
-                if (EinkMotion.isAnimationOff) {
-                    CircularProgressIndicator(
-                        progress = { 0.25f },
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                }
+            if (testing && !EinkMotion.isAnimationOff) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(composeStringResource(R.string.addsrc_test))
+            Text(composeStringResource(if (testing) R.string.ui_testing else R.string.addsrc_test))
         }
         testMsg?.let {
             Text(
@@ -1126,7 +1114,7 @@ private fun WebDavFormPage(
                 } else {
                     MaterialTheme.colorScheme.error
                 },
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
@@ -1140,14 +1128,15 @@ private fun WebDavFormPage(
             Button(
                 onClick = {
                     val baseUrl = buildBaseUrl()
-                    if (connId == null) {
-                        WebDavConnectionStore.add(name, baseUrl, user, pass, insecureTls)
+                    val id = if (connId == null) {
+                        WebDavConnectionStore.add(name, baseUrl, user, pass, insecureTls).id
                     } else {
                         WebDavConnectionStore.update(connId, name, baseUrl, user, pass, insecureTls)
+                        connId
                     }
-                    onSaved()
+                    onSaved(SOURCE_ID_WEBDAV_PREFIX + id)
                 },
-                enabled = host.isNotBlank(),
+                enabled = host.isNotBlank() && validSourcePort(port),
             ) { Text(composeStringResource(R.string.action_save)) }
         }
     }
@@ -1161,28 +1150,28 @@ private fun WebDavFormPage(
 private fun SmbFormPage(
     connId: String?,
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val existing = remember(connId) {
         connId?.let { id -> SmbConnectionStore.all().firstOrNull { it.id == id } }
     }
 
-    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
-    var host by remember(existing) { mutableStateOf(existing?.host.orEmpty()) }
-    var port by remember(existing) { mutableStateOf(existing?.port?.toString().orEmpty()) }
+    val draft = rememberSourceDraft()
+    var name by draft.field("name", existing?.name.orEmpty())
+    var host by draft.field("host", existing?.host.orEmpty())
+    var port by draft.field("port", existing?.port?.takeUnless { it == SmbConnection.DEFAULT_PORT }?.toString().orEmpty())
     // SY: 单路径字段 = 共享名/子目录（第一段即共享名）。存储模型不变（share+path 两字段），
     // 只是表单口径与常见 SMB 地址 \\host\share\path 对齐，不拆两个输入框。
-    var fullPath by remember(existing) {
-        mutableStateOf(
-            listOfNotNull(existing?.share?.takeIf { it.isNotBlank() }, existing?.path?.takeIf { it.isNotBlank() })
-                .joinToString("/"),
-        )
-    }
-    var domain by remember(existing) { mutableStateOf(existing?.domain.orEmpty()) }
-    var user by remember(existing) { mutableStateOf(existing?.user.orEmpty()) }
-    var pass by remember(existing) { mutableStateOf("") }
-    var showPass by remember { mutableStateOf(false) }
+    var fullPath by draft.field(
+        "fullPath",
+        listOfNotNull(existing?.share?.takeIf { it.isNotBlank() }, existing?.path?.takeIf { it.isNotBlank() })
+            .joinToString("/"),
+    )
+    var domain by draft.field("domain", existing?.domain.orEmpty())
+    var user by draft.field("user", existing?.user.orEmpty())
+    var pass by draft.field("pass", "")
+    var showPass by remember(LocalConfiguration.current.orientation) { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testMsg by remember { mutableStateOf<String?>(null) }
 
@@ -1279,14 +1268,10 @@ private fun SmbFormPage(
         }
         // SY <--
 
-        FieldLabel(composeStringResource(R.string.addsrc_port))
-        OutlinedTextField(
-            value = port,
-            onValueChange = { port = it.filter { c -> c.isDigit() } },
-            placeholder = { Text("445") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        SourcePortField(port, SmbConnection.DEFAULT_PORT.toString()) {
+            port = it
+            testMsg = null
+        }
 
         // SY: 单路径字段——第一段为共享名，其余为共享内子目录。
         FieldLabel(composeStringResource(R.string.addsrc_path))
@@ -1316,6 +1301,7 @@ private fun SmbFormPage(
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             value = pass,
             onValueChange = { pass = it },
             label = {
@@ -1386,22 +1372,14 @@ private fun SmbFormPage(
                     testing = false
                 }
             },
-            enabled = host.isNotBlank() && !testing,
+            enabled = host.isNotBlank() && validSourcePort(port) && !testing,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (testing) {
-                if (EinkMotion.isAnimationOff) {
-                    CircularProgressIndicator(
-                        progress = { 0.25f },
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                }
+            if (testing && !EinkMotion.isAnimationOff) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(composeStringResource(R.string.addsrc_test))
+            Text(composeStringResource(if (testing) R.string.ui_testing else R.string.addsrc_test))
         }
         testMsg?.let {
             Text(
@@ -1412,7 +1390,7 @@ private fun SmbFormPage(
                 } else {
                     MaterialTheme.colorScheme.error
                 },
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
@@ -1426,14 +1404,16 @@ private fun SmbFormPage(
             Button(
                 onClick = {
                     val (share, path) = splitFullPath()
-                    if (connId == null) {
-                        SmbConnectionStore.add(name, host, port.trim().toIntOrNull() ?: SmbConnection.DEFAULT_PORT, share, path, domain, user, pass)
+                    val number = port.trim().toIntOrNull() ?: SmbConnection.DEFAULT_PORT
+                    val id = if (connId == null) {
+                        SmbConnectionStore.add(name, host, number, share, path, domain, user, pass).id
                     } else {
-                        SmbConnectionStore.update(connId, name, host, port.trim().toIntOrNull() ?: SmbConnection.DEFAULT_PORT, share, path, domain, user, pass)
+                        SmbConnectionStore.update(connId, name, host, number, share, path, domain, user, pass)
+                        connId
                     }
-                    onSaved()
+                    onSaved(SOURCE_ID_SMB_PREFIX + id)
                 },
-                enabled = host.isNotBlank(),
+                enabled = host.isNotBlank() && validSourcePort(port),
             ) { Text(composeStringResource(R.string.action_save)) }
         }
     }
@@ -1446,33 +1426,35 @@ private fun KomgaFormPage(
     prefs: KomgaPreferences,
     connId: String?,
     onBack: () -> Unit,
-    onSavedInactive: () -> Unit,
+    onSavedInactive: (String) -> Unit,
     onActiveChanged: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val existing = remember(connId) { connId?.let { prefs.getConnection(it) } }
     val parsed = remember(existing) { parseHttpUrl(existing?.baseUrl.orEmpty()) }
 
-    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
-    var useHttps by remember(existing) { mutableStateOf(parsed.scheme == "https") }
-    var host by remember(existing) { mutableStateOf(parsed.host) }
-    var port by remember(existing) { mutableStateOf(parsed.port) }
+    val draft = rememberSourceDraft()
+    var name by draft.field("name", existing?.name.orEmpty())
+    var useHttps by draft.flag("useHttps", parsed.scheme == "https")
+    var host by draft.field("host", parsed.host)
+    var port by draft.field("port", parsed.port)
+    var path by draft.field("path", parsed.path)
     // 认证方式二选一：切换只切换显示哪组输入框，两组已输入的凭据均保留。
-    var authType by remember(existing) { mutableStateOf(existing?.authType ?: prefs.authType) }
-    var username by remember(existing) { mutableStateOf(existing?.username.orEmpty()) }
-    var password by remember(existing) { mutableStateOf(existing?.password.orEmpty()) }
-    var showPassword by remember { mutableStateOf(false) }
-    var apiKey by remember(existing) { mutableStateOf(existing?.apiKey.orEmpty()) }
+    var authType by draft.authType(existing?.authType ?: prefs.authType)
+    var username by draft.field("username", existing?.username.orEmpty())
+    var password by draft.field("password", existing?.password.orEmpty())
+    var showPassword by remember(LocalConfiguration.current.orientation, authType) { mutableStateOf(false) }
+    var showApiKey by remember(LocalConfiguration.current.orientation, authType) { mutableStateOf(false) }
+    var apiKey by draft.field("apiKey", existing?.apiKey.orEmpty())
     var testing by remember { mutableStateOf(false) }
     var testMsg by remember { mutableStateOf<String?>(null) }
 
     fun buildConn(): KomgaConnection {
         val scheme = if (useHttps) "https" else "http"
-        val portPart = if (port.isBlank()) "" else ":${port.trim()}"
         return KomgaConnection(
             id = connId ?: java.util.UUID.randomUUID().toString(),
             name = name.trim().ifBlank { host.trim() },
-            baseUrl = "$scheme://${host.trim()}$portPart",
+            baseUrl = komgaBaseUrl(scheme, host, port, path),
             authType = authType,
             apiKey = apiKey.trim(),
             username = username.trim(),
@@ -1501,9 +1483,8 @@ private fun KomgaFormPage(
                 SegmentedButton(
                     selected = !useHttps,
                     onClick = {
-                        // 切 HTTP：空端口或仍是 HTTPS 默认值 → 填 80；手动改过则不动。
-                        if (port.isBlank() || port.trim() == DEFAULT_PORT_HTTPS) port = DEFAULT_PORT_HTTP
                         useHttps = false
+                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(0, 2),
                     icon = {},
@@ -1511,9 +1492,8 @@ private fun KomgaFormPage(
                 SegmentedButton(
                     selected = useHttps,
                     onClick = {
-                        // 切 HTTPS：空端口或仍是 HTTP 默认值 → 填 443；手动改过则不动。
-                        if (port.isBlank() || port.trim() == DEFAULT_PORT_HTTP) port = DEFAULT_PORT_HTTPS
                         useHttps = true
+                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                     icon = {},
@@ -1529,13 +1509,18 @@ private fun KomgaFormPage(
             )
         }
 
-        FieldLabel(composeStringResource(R.string.addsrc_port))
+        SourcePortField(port, if (useHttps) "443" else "80") {
+            port = it
+            testMsg = null
+        }
+
         OutlinedTextField(
-            value = port,
-            onValueChange = { port = it.filter { c -> c.isDigit() } },
-            placeholder = { Text(composeStringResource(R.string.addsrc_port_hint)) },
+            value = path,
+            onValueChange = { path = it },
+            label = { Text(composeStringResource(R.string.komga_base_path)) },
+            placeholder = { Text("/komga") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         )
 
         FieldLabel(composeStringResource(R.string.addsrc_auth_type))
@@ -1565,6 +1550,7 @@ private fun KomgaFormPage(
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 value = password,
                 onValueChange = { password = it },
                 label = { Text(composeStringResource(R.string.addsrc_password)) },
@@ -1583,12 +1569,25 @@ private fun KomgaFormPage(
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
-            // API Key 非密码：明文输入，无可见切换。
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 label = { Text("API Key") },
                 singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                ),
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                        Icon(
+                            imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = composeStringResource(
+                                if (showApiKey) R.string.komga_key_hide else R.string.komga_key_show,
+                            ),
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1611,22 +1610,14 @@ private fun KomgaFormPage(
                     )
                 }
             },
-            enabled = host.isNotBlank() && !testing,
+            enabled = host.isNotBlank() && validSourcePort(port) && !testing,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (testing) {
-                if (EinkMotion.isAnimationOff) {
-                    CircularProgressIndicator(
-                        progress = { 0.25f },
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                }
+            if (testing && !EinkMotion.isAnimationOff) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(composeStringResource(R.string.addsrc_test))
+            Text(composeStringResource(if (testing) R.string.ui_testing else R.string.addsrc_test))
         }
         testMsg?.let {
             Text(
@@ -1637,7 +1628,7 @@ private fun KomgaFormPage(
                 } else {
                     MaterialTheme.colorScheme.error
                 },
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
 
@@ -1659,10 +1650,10 @@ private fun KomgaFormPage(
                         onActiveChanged()
                     } else {
                         // 编辑非激活连接：仅落盘，返回类型选择页。
-                        onSavedInactive()
+                        onSavedInactive(SOURCE_ID_KOMGA_PREFIX + conn.id)
                     }
                 },
-                enabled = host.isNotBlank(),
+                enabled = host.isNotBlank() && validSourcePort(port),
             ) { Text(composeStringResource(R.string.action_save)) }
         }
     }
@@ -1689,120 +1680,48 @@ private fun LocalFormPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        FieldLabel(composeStringResource(R.string.addsrc_storage_perm))
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .background(
-                        color = when {
-                            !manageGranted -> MaterialTheme.colorScheme.error
-                            eu.kanade.presentation.theme.LocalMonochromeEink.current -> MaterialTheme.colorScheme.primary
-                            else -> Color(0xFF2E7D32)
-                        },
-                        shape = CircleShape,
-                    ),
+        if (manageGranted) {
+            Text(composeStringResource(R.string.addsrc_perm_granted), style = MaterialTheme.typography.titleMedium)
+            Text(composeStringResource(R.string.addsrc_perm_granted_desc))
+        } else {
+            Text(
+                composeStringResource(R.string.addsrc_root),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
             )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (manageGranted) {
-                        composeStringResource(R.string.addsrc_perm_granted)
-                    } else {
-                        composeStringResource(R.string.addsrc_perm_denied)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    if (manageGranted) {
-                        composeStringResource(R.string.addsrc_perm_granted_desc)
-                    } else {
-                        composeStringResource(R.string.addsrc_perm_denied_desc)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (!manageGranted) {
-                Button(
-                    onClick = onManageAccess,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                ) { Text(composeStringResource(R.string.addsrc_grant)) }
-            }
-        }
-
-        if (!manageGranted) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(composeStringResource(R.string.addsrc_saf_title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text(
-                        composeStringResource(R.string.addsrc_saf_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(
-                    onClick = onPickLocalFolder,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                ) { Text(composeStringResource(R.string.addsrc_saf)) }
-            }
-
-            FieldLabel(composeStringResource(R.string.addsrc_root))
+            Text(
+                composeStringResource(R.string.addsrc_saf_desc),
+                modifier = Modifier.padding(vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
             Text(
                 text = localDir?.filePath ?: composeStringResource(R.string.addsrc_root_none),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(8.dp),
-                    )
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                    .padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(onClick = onPickLocalFolder, modifier = Modifier.fillMaxWidth()) {
-                Text(composeStringResource(R.string.addsrc_pick_folder))
-            }
+            Button(
+                onClick = onPickLocalFolder,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp),
+            ) { Text(composeStringResource(R.string.addsrc_pick_folder)) }
         }
 
-        Text(
-            composeStringResource(R.string.addsrc_local_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 14.dp),
-        )
-
-        Spacer(Modifier.height(16.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            Button(onClick = onDone) { Text(composeStringResource(R.string.done)) }
+        if (manageGranted || localDir != null) {
+            OutlinedButton(
+                onClick = onDone,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp),
+            ) { Text(composeStringResource(R.string.done)) }
+        }
+        if (!manageGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HorizontalDivider(Modifier.padding(vertical = 20.dp))
+            Text(
+                composeStringResource(R.string.ui_optional_access),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onManageAccess, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(composeStringResource(R.string.addsrc_grant))
+            }
         }
     }
 }
@@ -1823,23 +1742,7 @@ private fun FieldLabel(text: String) {
 private fun connDisplayName(name: String, baseUrl: String): String =
     name.ifBlank { parseHttpUrl(baseUrl).host.ifBlank { baseUrl } }
 
-/** 把 base URL 拆成 表单字段（scheme / host / port / path）；空 URL 给 HTTPS 默认值。 */
-private data class ParsedUrl(val scheme: String, val host: String, val port: String, val path: String)
 
-private fun parseHttpUrl(url: String): ParsedUrl {
-    if (url.isBlank()) return ParsedUrl(scheme = "https", host = "", port = "", path = "")
-    val scheme = if (url.startsWith("http://")) "http" else "https"
-    val rest = url.substringAfter("://")
-    val authority = rest.substringBefore('/')
-    // SY: 剥 host 末尾的 DNS 根标记「.」（FQDN 绝对名，如 `host.`）——HTTP 不需要该尾点，
-    // 且带尾点 host 会被 OkHttp 拒收（→「非法 WebDAV URL」）。旧连接可能存了带尾点的
-    // baseUrl，这里回填时洗净，避免编辑页把它原样带回去。
-    val host = authority.substringBefore(':').removeSuffix(".")
-    val port = authority.substringAfter(':', "")
-    val rawPath = rest.substringAfter('/', missingDelimiterValue = "")
-    val path = if (rawPath.isBlank()) "" else "/$rawPath"
-    return ParsedUrl(scheme, host, port, path)
-}
 
 /** Komga 激活连接变化后重启主界面（对齐 KomgaConnectActivity.restartMain 的 M1 行为）。 */
 private fun restartMainFlow(context: android.content.Context) {
@@ -1874,19 +1777,20 @@ private fun restartMainFlow(context: android.content.Context) {
 private fun Cloud115FormPage(
     connId: String?,
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val existing = remember(connId) {
         connId?.let { id -> Cloud115ConnectionStore.all().firstOrNull { it.id == id } }
     }
-    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
-    var rootCid by remember(existing) { mutableStateOf(existing?.rootCid ?: "0") }
+    val draft = rememberSourceDraft()
+    var name by draft.field("name", existing?.name.orEmpty())
+    var rootCid by draft.field("rootCid", existing?.rootCid ?: "0")
     // 两个都**不回显**（密码框留空 = 不修改）：既避免把运行期已换新的令牌又写回旧值，
     // 也避免在界面上暴露令牌明文。
-    var accessToken by remember(existing) { mutableStateOf("") }
-    var token by remember(existing) { mutableStateOf("") }
+    var accessToken by draft.field("accessToken", "")
+    var token by draft.field("token", "")
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
@@ -1919,6 +1823,7 @@ private fun Cloud115FormPage(
         busy = true
         message = null
         scope.launch {
+            var savedId: String? = null
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     // access_token 约 2 小时有效期，留 10 分钟余量（与 Simple 115 同口径）。
@@ -1933,6 +1838,7 @@ private fun Cloud115FormPage(
                         Cloud115ConnectionStore.update(existing.id, name, rootCid, rt, at, expiresAt)
                         existing.id
                     }
+                    savedId = id
                     // 取账号 id 作为跨设备标识（章节 URL 主键）。
                     // 新增、或这次换了 refresh_token（可能是另一个账号）时都要重新取。
                     val knownUserId = Cloud115ConnectionStore.get(id)?.userId.orEmpty()
@@ -1961,7 +1867,7 @@ private fun Cloud115FormPage(
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                 }
-                onSaved()
+                onSaved(SOURCE_ID_CLOUD115_PREFIX + requireNotNull(savedId))
             }.onFailure { e ->
                 // 连接已落库且**不删**（可能已刷新过令牌）；提示后就回列表，用户可点编辑重填。
                 android.widget.Toast.makeText(
@@ -1969,7 +1875,7 @@ private fun Cloud115FormPage(
                     "已保存，但验证失败：" + (e.message ?: "未知错误"),
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
-                onSaved()
+                savedId?.let { onSaved(SOURCE_ID_CLOUD115_PREFIX + it) }
             }
         }
     }
@@ -2001,6 +1907,7 @@ private fun Cloud115FormPage(
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             value = accessToken,
             onValueChange = { accessToken = it },
             label = {
@@ -2017,6 +1924,7 @@ private fun Cloud115FormPage(
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             value = token,
             onValueChange = { token = it },
             label = {

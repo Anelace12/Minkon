@@ -1,0 +1,6 @@
+<resources>
+    <string name="library_loading_more">已載入 %1$d 個系列，正在載入其餘系列…</string>
+    <string name="library_partial_page">第 %1$d 頁</string>
+    <string name="library_series_count">共 %1$d 個系列</string>
+    <string name="library_partial_error">已保留前 %1$d 個系列。</string>
+</resources>

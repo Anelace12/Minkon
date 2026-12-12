@@ -4,6 +4,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
@@ -45,6 +49,7 @@ fun TabbedDialog(
     tabOverflowMenuContent: (@Composable ColumnScope.(() -> Unit) -> Unit)? = null,
     pagerState: PagerState = rememberPagerState { tabTitles.size },
     animateTabChanges: Boolean = true,
+    compactLabels: Boolean = false,
     content: @Composable (Int) -> Unit,
 ) {
     AdaptiveSheet(
@@ -62,17 +67,36 @@ fun TabbedDialog(
                     divider = {},
                 ) {
                     tabTitles.fastForEachIndexed { index, tab ->
-                        Tab(
-                            selected = pagerState.currentPage == index,
-                            onClick = {
-                                scope.launch {
-                                    if (animateTabChanges) pagerState.animateScrollToPage(index)
-                                    else pagerState.scrollToPage(index)
-                                }
-                            },
-                            text = { TabText(text = tab) },
-                            unselectedContentColor = MaterialTheme.colorScheme.onSurface,
-                        )
+                        val selected = pagerState.currentPage == index
+                        val onClick: () -> Unit = {
+                            scope.launch {
+                                if (animateTabChanges) pagerState.animateScrollToPage(index)
+                                else pagerState.scrollToPage(index)
+                            }
+                        }
+                        if (compactLabels) {
+                            // The Material text slot reserves 32 dp for each label’s horizontal padding.
+                            Tab(
+                                selected = selected,
+                                onClick = onClick,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                unselectedContentColor = MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                Text(
+                                    tab,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
+                                )
+                            }
+                        } else {
+                            Tab(
+                                selected = selected,
+                                onClick = onClick,
+                                text = { TabText(text = tab) },
+                                unselectedContentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
 

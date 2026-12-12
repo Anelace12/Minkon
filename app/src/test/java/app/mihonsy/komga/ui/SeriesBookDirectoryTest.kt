@@ -3,6 +3,7 @@ package app.mihonsy.komga.ui
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.PageableDto
+import app.mihonsy.komga.data.model.ReadProgressDto
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -52,5 +53,24 @@ class SeriesBookDirectoryTest {
         coEvery { client.getSeriesBooks("series", 1, 200, null, sort) } returns PageableDto(emptyList(), totalPages = 5)
         assertEquals(books.take(200), fetchSeriesBookDirectory(client, "series", sort, null))
         coVerify(exactly = 0) { client.getSeriesBooks("series", 2, 200, null, sort) }
+    }
+
+    @Test
+    fun resumeUsesLastReadingDateRatherThanShelfSort() {
+        val current = books[1].copy(readProgress = ReadProgressDto(6, false, "2026-12-11T08:00:00Z"))
+        val older = books[2].copy(readProgress = ReadProgressDto(8, false, "2026-12-10T08:00:00Z"))
+        val volumes = listOf(older, books[0], current)
+        assertEquals(current, seriesResumeBook(volumes))
+        assertEquals(current, seriesResumeBook(volumes.reversed()))
+    }
+
+    @Test
+    fun nextVolumeFollowsTheLastFinishedNumberAndSkipsDeletedBooks() {
+        val finished = books[2].copy(readProgress = ReadProgressDto(10, true))
+        assertEquals(books[1], seriesResumeBook(listOf(books[0], books[1], finished, books[3])))
+        assertEquals(books[0], seriesResumeBook(listOf(books[0], books[1].copy(deleted = true), finished)))
+        assertEquals(books.last(), seriesResumeBook(books))
+        assertEquals(null, seriesResumeBook(listOf(finished)))
+        assertEquals(null, seriesResumeBook(emptyList()))
     }
 }

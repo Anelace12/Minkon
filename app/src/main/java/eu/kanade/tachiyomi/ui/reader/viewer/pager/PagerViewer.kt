@@ -156,7 +156,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
+    private var originalAccessibility: Int? = null
+
     private fun clearHeldFrame() {
+        originalAccessibility?.let { pager.importantForAccessibility = it }
+        originalAccessibility = null
         val frame = heldFrame
         heldFrame = null
         heldStatus = null
@@ -213,6 +217,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                     ),
                 )
             }
+            // Only the visible recovery panel should offer actions to accessibility services.
+            originalAccessibility = pager.importantForAccessibility
+            pager.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             pagerFrame.addView(layer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
         showHeldStatus(next)

@@ -5,6 +5,14 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
 import java.lang.reflect.Method
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+internal data class PanelCapabilities(val ripple: Boolean, val fullRefresh: Boolean) {
+    fun available(rippleFailed: Boolean, refreshFailed: Boolean) =
+        PanelCapabilities(ripple && !rippleFailed, fullRefresh && !refreshFailed)
+}
 
 internal enum class RippleSpeed(val commandBits: Int) {
     SLOW(128), STANDARD(64), FAST(0),
@@ -13,8 +21,8 @@ internal enum class RippleSpeed(val commandBits: Int) {
 /** Arm the next panel update on compatible SmartOS devices. Normal drawing always continues. */
 internal object IReaderPageRipple {
     private data class Driver(
-        val post: Method,
-        val forceNext: Method,
+        val post: Method?,
+        val forceNext: Method?,
         val forceRefresh: Method?,
         val applyFullScreenRefresh: Method?,
     )
@@ -37,24 +45,36 @@ internal object IReaderPageRipple {
             }.getOrNull()?.takeIf(String::isNotBlank) ?: ProcessBuilder("/system/bin/getprop", "ro.build.versionCode")
                 .start().inputStream.bufferedReader().use { it.readLine().orEmpty() }
             if ((version.substringBefore('.').toIntOrNull() ?: 0) < 4) return@lazy null
-            val type = Class.forName("android.eink.EPDCDevice")
-            val forceRefresh = runCatching { type.getMethod("forceRefresh", Integer.TYPE) }.getOrNull()
+            val type = runCatching { Class.forName("android.eink.EPDCDevice") }.getOrNull()
+            val forceRefresh = runCatching { type?.getMethod("forceRefresh", Integer.TYPE) }.getOrNull()
             val applyFullScreenRefresh = runCatching {
                 Class.forName("android.eink.api.EinkAPI")
                     .getMethod("applyFullScreenRefresh", Context::class.java)
             }.getOrNull()
             Driver(
-                type.getMethod("nativePostCommand", String::class.java),
-                type.getMethod("setForceNextPostMode", Integer.TYPE),
+                runCatching { type?.getMethod("nativePostCommand", String::class.java) }.getOrNull(),
+                runCatching { type?.getMethod("setForceNextPostMode", Integer.TYPE) }.getOrNull(),
                 forceRefresh,
                 applyFullScreenRefresh,
             )
-        }.getOrNull()
+        }.getOrNull().also {
+            android.util.Log.i("Minkon", "SmartOS ripple=${it?.post != null && it.forceNext != null} " +
+                "fullRefresh=${it?.forceRefresh != null || it?.applyFullScreenRefresh != null}")
+        }
     }
 
+    private val detectedCapabilities = MutableStateFlow<PanelCapabilities?>(null)
+    val capabilities = detectedCapabilities.asStateFlow()
+
     fun detect(): Boolean {
-        driver = detected
-        return driver != null
+        val capabilities = detected
+        driver = capabilities
+        val supported = PanelCapabilities(
+            ripple = capabilities?.post != null && capabilities.forceNext != null,
+            fullRefresh = capabilities?.forceRefresh != null || capabilities?.applyFullScreenRefresh != null,
+        )
+        detectedCapabilities.update { supported.available(failed, fullRefreshFailed) }
+        return supported.ripple && !failed
     }
 
     @Volatile
@@ -81,11 +101,13 @@ internal object IReaderPageRipple {
         if (failed) return
         if (consumeRippleSuppression()) return
         val epdc = driver ?: return
+        if (epdc.post == null || epdc.forceNext == null) return
         runCatching {
             epdc.post.invoke(null, "next-effect-type ${effectCode(forward, rtl, rotation, speed)}")
             epdc.forceNext.invoke(null, 0x01000063)
         }.onFailure {
             failed = true
+            detectedCapabilities.update { it?.copy(ripple = false) }
             android.util.Log.w("Minkon", "SmartOS page effect unavailable", it)
         }
     }
@@ -106,9 +128,13 @@ internal object IReaderPageRipple {
                 else -> false
             }
         }.onSuccess { triggered ->
-            if (triggered) suppressNextRipple()
+            if (triggered) {
+                suppressNextRipple()
+                android.util.Log.d("Minkon", "SmartOS full refresh invoked")
+            }
         }.onFailure {
             fullRefreshFailed = true
+            detectedCapabilities.update { it?.copy(fullRefresh = false) }
             android.util.Log.w("Minkon", "SmartOS full refresh unavailable", it)
         }.getOrDefault(false)
     }

@@ -10,14 +10,36 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+
+/** A preview belongs to the same bounded entry as the shared fetch. Pausing only
+ * blocks the next batch, so an already requested batch is never downloaded twice. */
+internal class TabLoadProgress<V : Any>(val revision: Any) {
+    val preview = MutableStateFlow<V?>(null)
+    private val viewers = MutableStateFlow(0)
+
+    suspend fun awaitViewer() { viewers.first { it > 0 } }
+
+    suspend fun <T> watching(block: suspend () -> T): T {
+        viewers.update { it + 1 }
+        return try {
+            block()
+        } finally {
+            viewers.update { it - 1 }
+        }
+    }
+}
 
 /** A bounded cache of successful screen queries. Loads belong to the host, so leaving a tab
  * cancels only its awaiter. A new revision supersedes an earlier request for the same key. */
 internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope, private val capacity: Int) {
     init { require(capacity > 0) }
 
-    private class Entry<V> {
+    private class Entry<V : Any> {
         var value: V? = null
+        var progress: TabLoadProgress<V>? = null
         var revision: Any? = null
         var pendingRevision: Any? = null
         var pending: Deferred<Result<V>>? = null
@@ -27,6 +49,18 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
 
     @Synchronized
     fun peek(key: K): V? = entries[key]?.value
+
+    @Synchronized
+    fun progress(key: K, revision: Any): TabLoadProgress<V> {
+        val entry = entryFor(key)
+        val current = entry.progress
+        if (current != null && current.revision == revision) return current
+        return TabLoadProgress<V>(revision).also {
+            // Same filter/account only. Keep the previous preview visible during retry.
+            if (entry.value == null) it.preview.value = current?.preview?.value
+            entry.progress = it
+        }
+    }
 
     @Synchronized
     fun seed(key: K, value: V, revision: Any? = null) {

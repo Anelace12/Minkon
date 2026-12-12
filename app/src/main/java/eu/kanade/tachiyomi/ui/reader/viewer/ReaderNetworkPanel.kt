@@ -2,6 +2,10 @@ package eu.kanade.tachiyomi.ui.reader.viewer
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import eu.kanade.domain.ui.UiPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -27,6 +31,17 @@ internal class ReaderNetworkPanel(context: Context) : LinearLayout(context) {
         message.gravity = Gravity.CENTER
         message.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         retry.setText(R.string.retry)
+        retry.minHeight = (48 * density).roundToInt()
+        if (Injekt.get<UiPreferences>().isMonochromeEink) {
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                setStroke(density.roundToInt().coerceAtLeast(1), Color.BLACK)
+            }
+            message.setTextColor(Color.BLACK)
+            retry.setTextColor(Color.WHITE)
+            retry.backgroundTintList = null
+            retry.setBackgroundColor(Color.BLACK)
+        }
         addView(message)
         addView(retry)
     }

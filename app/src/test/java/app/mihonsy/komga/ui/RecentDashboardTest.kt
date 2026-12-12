@@ -1,0 +1,100 @@
+package app.mihonsy.komga.ui
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import app.mihonsy.komga.data.sync.Position
+import app.mihonsy.komga.data.download.KomgaDownloadStore
+import app.mihonsy.komga.data.KomgaAuthException
+import app.mihonsy.komga.data.KomgaException as ServerException
+import eu.kanade.tachiyomi.R
+import io.mockk.every
+import io.mockk.mockk
+import tachiyomi.domain.history.repository.ResumeChapter
+
+class RecentDashboardTest {
+    private fun row(id: String, time: Long, page: Int = 0, total: Int = 4) =
+        DashboardRecent(1L, 2L, id, page, total, time, chapterUrl = id)
+
+    @Test fun newestUnfinishedBookIsOnlyRemovedFromItsOwnGroup() {
+        val older = row("book-1", 10)
+        val current = row("book-1", 15)
+        val complete = row("book-2", 20, page = 3)
+        val layout = dashboardLayout(mapOf("a" to listOf(older), "b" to listOf(complete, current)))
+
+        assertEquals("b" to current, layout.featured)
+        assertEquals(listOf(older), layout.groups["a"])
+        assertEquals(listOf(complete), layout.groups["b"])
+    }
+
+    @Test fun tiesRespectSourceOrderAndUnknownTotalCanResume() {
+        val first = row("first", 20, page = 2, total = 0)
+        val layout = dashboardLayout(mapOf("a" to listOf(first), "b" to listOf(row("second", 20))))
+
+        assertEquals("a" to first, layout.featured)
+        assertEquals(emptyList<DashboardRecent>(), layout.groups["a"])
+    }
+
+    @Test fun emptyOrFinishedHistoryNeedsNoFeaturedCard() {
+        assertNull(dashboardLayout(emptyMap()).featured)
+        assertNull(dashboardLayout(mapOf("a" to listOf(row("book", 10, page = 3)))).featured)
+    }
+
+    @Test fun zeroLimitRemovesSourceAndRestoringItRestoresTheNewestBook() {
+        val sources = mapOf("a" to listOf(row("a", 10)), "b" to listOf(row("b", 20)))
+        val chosen = listOf(3, 0, 3).map { count ->
+            val limits = visibleDashboardLimits(sources.keys.toList()) { if (it == "b") count else 3 }
+            dashboardLayout(sources.filterKeys { it in limits }).featured?.first
+        }
+        assertEquals(listOf("b", "a", "b"), chosen)
+    }
+
+    @Test fun autoResumeRejectsHiddenCompletedInvalidAndOutOfRangeWithoutFallingBackToAnotherBook() {
+        val last = ResumeChapter(1, 2, "komga://book/account/id", "Vol 1", "Series", 2, false, 10)
+        assertEquals(2, last.resumePage(visible = true))
+        assertNull(last.resumePage(visible = false))
+        assertNull(last.copy(read = true).resumePage(true))
+        assertNull(last.copy(lastPageRead = -1).resumePage(true))
+        assertNull(last.copy(lastPageRead = 9).resumePage(true))
+        assertNull(last.copy(chapterUrl = "").resumePage(true))
+        assertNull(last.resumePage(true, Position(10, true)))
+        assertNull(last.resumePage(true, Position(15)))
+        assertEquals(4, last.resumePage(true, Position(5)))
+    }
+
+    @Test fun recentUsesTheOpeningPositionAndMarksOnlyKnownServerDifferences() {
+        val current = row("id", 123, 7, 12)
+        val local = current.atOpeningPosition(Position(3), remotePage = 8)
+        assertEquals(2, local.page)
+        assertEquals(8, local.serverPage)
+        assertNull(current.atOpeningPosition(Position(8), remotePage = 8).serverPage)
+        assertNull(current.atOpeningPosition(Position(3), remotePage = null).serverPage)
+        assertNull(dashboardLayout(mapOf("a" to listOf(current.copy(completed = true)))).featured)
+    }
+
+    @Test fun sameBookIdsRequireIndependentDownloadChecksAndARealFile() {
+        val first = mockk<KomgaDownloadStore>()
+        val second = mockk<KomgaDownloadStore>()
+        every { first.getPath("42") } returns "saved.cbz"
+        every { first.isDownloaded("42") } returns true andThen false
+        every { second.getPath("42") } returns null
+        assertEquals(R.string.dashboard_downloaded, offlineStatus(first, "42"))
+        assertEquals(R.string.dashboard_not_downloaded, offlineStatus(second, "42"))
+        assertEquals(R.string.dashboard_file_unavailable, offlineStatus(first, "42"))
+    }
+
+    @Test fun loadingFailuresExposeActionsWithoutServerMessages() {
+        assertEquals(R.string.dashboard_connection_invalid, shelfFailureMessage(KomgaAuthException("expired")))
+        assertEquals(R.string.dashboard_server_unavailable, shelfFailureMessage(ServerException("down", 503)))
+        assertEquals(R.string.dashboard_access_lost, shelfFailureMessage(SecurityException()))
+        assertEquals(R.string.dashboard_remote_error, shelfFailureMessage(IllegalArgumentException()))
+    }
+
+    @Test fun editingKomgaConnectionKeepsProxyPrefixAndPort() {
+        val url = "https://example.test:8443/books/my%20komga"
+        val parsed = parseHttpUrl(url)
+        assertEquals(url, komgaBaseUrl(parsed.scheme, parsed.host, parsed.port, parsed.path))
+        assertEquals("https://example.test/komga", komgaBaseUrl("https", "example.test", "", " komga/ "))
+        assertEquals("http://example.test", komgaBaseUrl("http", "example.test", "", "/"))
+    }
+}

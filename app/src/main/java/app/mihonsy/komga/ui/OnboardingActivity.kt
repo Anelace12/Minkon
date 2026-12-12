@@ -1,19 +1,14 @@
 package app.mihonsy.komga.ui
 
-// SY --> Komiho Onboarding: 首启欢迎页（方案二）。
-// 背景：Komiho 已从「纯 Komga 阅读器」演进为多来源客户端（本地 / Komga / WebDAV），
-// 旧首启链路 KomgaLauncherActivity → 无连接 → 强制 KomgaConnectActivity 把 Komga
-// 当成了必选项。现在无连接时进本页：三来源卡任选（点卡直达 AddSourceFlow 对应表单），
-// 也可直接「开始使用」——本地源内置兜底，主界面随时可用；来源之后在设置里随时添加。
-// 复用点：表单页全部来自 AddSourceFlow（initialScreen 直达），SAF 选目录与
-// 「所有文件访问」授权引导与主界面同款，行为一致。
-
 import eu.kanade.presentation.theme.einkArtworkFilter
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Button
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.setContent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.rememberScrollState
@@ -41,7 +36,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource as composeStringResource
@@ -67,6 +60,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hippo.unifile.UniFile
 import app.mihonsy.komga.data.KomgaPreferences
+import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
+import app.mihonsy.komga.data.smb.SmbConnectionStore
+import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
 import eu.kanade.tachiyomi.R
 import tachiyomi.domain.storage.service.StoragePreferences
@@ -86,9 +82,11 @@ class OnboardingActivity : KomgaBaseActivity() {
             KomihoTheme {
                 val ui = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>() }
                 var modeChosen by remember { mutableStateOf(ui.displayModeChosen.get()) }
-                fun enterLibrary() {
+                fun enterLibrary(target: MainTab? = null) {
                     ui.onboardingComplete.set(true)
-                    startActivity(Intent(this, KomgaMainActivity::class.java))
+                    val launch = Intent(this, KomgaMainActivity::class.java)
+                    if (target != null) launch.putExtra(EXTRA_TAB, target.ordinal)
+                    startActivity(launch)
                     finish()
                 }
                 if (modeChosen) {
@@ -110,48 +108,30 @@ class OnboardingActivity : KomgaBaseActivity() {
 
 @Composable
 private fun DisplayModePicker(onSelect: (Boolean, Boolean) -> Unit) {
-    var selectedEink by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var choosingScreenType by rememberSaveable { mutableStateOf(false) }
-    var selectedColor by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    BackHandler(choosingScreenType) { choosingScreenType = false }
-    val selected = if (choosingScreenType) selectedColor else selectedEink
-    val colors = if (choosingScreenType) {
-        eu.kanade.presentation.theme.colorscheme.PureEinkColorScheme.getColorScheme(
-            isDark = false, isAmoled = false, overrideDarkSurfaceContainers = false,
-        )
-    } else {
-        MaterialTheme.colorScheme
-    }
-    MaterialTheme(colorScheme = colors) {
-        InfoScreen(
-            icon = Icons.Outlined.RocketLaunch,
-            headingText = composeStringResource(if (choosingScreenType) R.string.eink_screen_type else R.string.display_mode_prompt),
-            subtitleText = composeStringResource(if (choosingScreenType) R.string.eink_screen_intro else R.string.display_mode_intro),
-            acceptText = stringResource(MR.strings.onboarding_action_next),
-            canAccept = selected != null,
-            onAcceptClick = {
-                when {
-                    choosingScreenType -> selectedColor?.let { onSelect(true, it) }
-                    selectedEink == true -> choosingScreenType = true
-                    selectedEink == false -> onSelect(false, false)
-                }
-            },
+    var selected by rememberSaveable { mutableStateOf<Int?>(null) }
+    val choices = listOf(
+        R.string.display_standard to R.string.display_standard_description,
+        R.string.eink_screen_mono to R.string.eink_screen_mono_summary,
+        R.string.eink_screen_color to R.string.eink_screen_color_summary,
+    )
+    InfoScreen(
+        icon = Icons.Outlined.RocketLaunch,
+        headingText = composeStringResource(R.string.display_mode_prompt),
+        subtitleText = composeStringResource(R.string.display_mode_intro),
+        acceptText = stringResource(MR.strings.onboarding_action_next),
+        canAccept = selected != null,
+        onAcceptClick = { selected?.let { onSelect(it != 0, it == 2) } },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().selectableGroup().padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            choices.forEachIndexed { index, (title, description) ->
                 DisplayModeOption(
-                    title = composeStringResource(if (choosingScreenType) R.string.eink_screen_mono else R.string.display_standard),
-                    description = composeStringResource(if (choosingScreenType) R.string.eink_screen_mono_summary else R.string.display_standard_description),
-                    selected = selected == false,
-                    onSelect = { if (choosingScreenType) selectedColor = false else selectedEink = false },
-                )
-                DisplayModeOption(
-                    title = composeStringResource(if (choosingScreenType) R.string.eink_screen_color else R.string.display_eink),
-                    description = composeStringResource(if (choosingScreenType) R.string.eink_screen_color_summary else R.string.display_eink_description),
-                    selected = selected == true,
-                    onSelect = { if (choosingScreenType) selectedColor = true else selectedEink = true },
+                    title = composeStringResource(title),
+                    description = composeStringResource(description),
+                    selected = selected == index,
+                    onSelect = { selected = index },
                 )
             }
         }
@@ -183,7 +163,7 @@ internal fun DisplayModeOption(title: String, description: String, selected: Boo
 }
 
 @Composable
-private fun OnboardingScreen(onDone: () -> Unit) {
+private fun OnboardingScreen(onDone: (MainTab?) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
     val storagePreferences = remember { Injekt.get<StoragePreferences>() }
@@ -216,16 +196,13 @@ private fun OnboardingScreen(onDone: () -> Unit) {
     LaunchedEffect(permTick) { localDir = computeLocalDir() }
     val pickLocalFolder = SettingsDataScreen.storageLocationPicker(storagePreferences.localSourceRoot)
 
-    // null = 欢迎页；非 null = AddSourceFlow（从对应表单页起步）。
-    var flowScreen by remember { mutableStateOf<AddSourceScreen?>(null) }
-    var komgaReady by remember { mutableStateOf(prefs.hasConnection()) }
-
-    if (flowScreen == null) {
+    val draft = rememberSourceDraft()
+    if (draft.screen == AddSourceScreen.TypeSelect) {
         OnboardingWelcome(
-            komgaReady = komgaReady,
+            komgaReady = remember { prefs.hasConnection() },
             localReady = localDir != null,
-            onPick = { flowScreen = it },
-            onEnter = onDone,
+            onPick = draft::open,
+            onEnter = { onDone(null) },
         )
     } else {
         AddSourceFlow(
@@ -234,11 +211,11 @@ private fun OnboardingScreen(onDone: () -> Unit) {
             localDir = localDir,
             onPickLocalFolder = { pickLocalFolder.launch(null) },
             onManageAccess = { launchManageAllFilesAccess(context) },
-            onDismiss = {
-                komgaReady = prefs.hasConnection()
-                flowScreen = null
+            onDismiss = { draft.open(AddSourceScreen.TypeSelect) },
+            onSaved = { sourceId ->
+                storagePreferences.browseSourceId.set(sourceId)
+                onDone(if (sourceId.startsWith(SOURCE_ID_KOMGA_PREFIX)) null else MainTab.Browse)
             },
-            initialScreen = flowScreen!!,
         )
     }
 }
@@ -251,98 +228,97 @@ private fun OnboardingWelcome(
     onEnter: () -> Unit,
 ) {
     val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        // SY --> Komiho: 欢迎页顶图用真实 APP 启动图标。不能用 painterResource(R.mipmap.ic_launcher)：
-        // API 26+ 会解析到 mipmap-anydpi-v26 的自适应图标 XML（AdaptiveIconDrawable），
-        // Compose painterResource 只支持 VectorDrawable/位图，直接抛 IllegalArgumentException
-        // （3483ad2 线上翻车点）。改为运行时取 PackageManager 的启动图标，非位图
-        // （自适应图标等）离屏绘制成 Bitmap 再显示，任何 ROM 都稳。查自身包不算读取应用列表。
-        val appIcon = remember {
-            val drawable = context.packageManager.getApplicationIcon(context.packageName)
-            if (drawable is android.graphics.drawable.BitmapDrawable) {
-                drawable.bitmap
-            } else {
-                val size = maxOf(drawable.intrinsicWidth, drawable.intrinsicHeight).takeIf { it > 0 } ?: 192
-                val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-                drawable.setBounds(0, 0, size, size)
-                drawable.draw(android.graphics.Canvas(bmp))
-                bmp
+    val configured = komgaReady || localReady || remember {
+        WebDavConnectionStore.all().isNotEmpty() || SmbConnectionStore.all().isNotEmpty() ||
+            Cloud115ConnectionStore.all().isNotEmpty()
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val appIcon = remember {
+                val drawable = context.packageManager.getApplicationIcon(context.packageName)
+                if (drawable is android.graphics.drawable.BitmapDrawable) {
+                    drawable.bitmap
+                } else {
+                    val size = maxOf(drawable.intrinsicWidth, drawable.intrinsicHeight).takeIf { it > 0 } ?: 192
+                    val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+                    drawable.setBounds(0, 0, size, size)
+                    drawable.draw(android.graphics.Canvas(bmp))
+                    bmp
+                }
             }
+            Image(
+                colorFilter = einkArtworkFilter(),
+                bitmap = appIcon.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+            )
+            Text(
+                text = composeStringResource(R.string.onboarding_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+            )
+            Text(
+                text = composeStringResource(R.string.ui_source_intro),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+            )
+
+            OnboardingSourceCard(
+                icon = sourceIcon(SourceKind.Local),
+                title = composeStringResource(R.string.ui_source_local),
+                desc = composeStringResource(R.string.onboarding_local_desc),
+                ready = localReady,
+                onClick = { onPick(AddSourceScreen.Local) },
+            )
+            OnboardingSourceCard(
+                icon = sourceIcon(SourceKind.Komga),
+                title = composeStringResource(R.string.onboarding_komga),
+                desc = composeStringResource(R.string.ui_source_komga),
+                ready = komgaReady,
+                onClick = { onPick(AddSourceScreen.Komga(connId = null)) },
+            )
+            Text(
+                composeStringResource(R.string.ui_source_nas),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            OnboardingSourceCard(
+                icon = sourceIcon(SourceKind.WebDav),
+                title = composeStringResource(R.string.onboarding_webdav),
+                desc = composeStringResource(R.string.onboarding_webdav_desc),
+                ready = remember { WebDavConnectionStore.all().isNotEmpty() },
+                onClick = { onPick(AddSourceScreen.WebDav(connId = null)) },
+            )
+            OnboardingSourceCard(
+                icon = sourceIcon(SourceKind.Smb),
+                title = composeStringResource(R.string.onboarding_smb),
+                desc = composeStringResource(R.string.onboarding_smb_desc),
+                ready = remember { SmbConnectionStore.all().isNotEmpty() },
+                onClick = { onPick(AddSourceScreen.Smb(connId = null)) },
+            )
+            // SY <--
+            // Komiho: 第 5 张 115 卡（OpenAPI 直连，不再需要 Alist 挂 WebDAV）。
+            OnboardingSourceCard(
+                icon = sourceIcon(SourceKind.Cloud115),
+                title = composeStringResource(R.string.onboarding_cloud115),
+                desc = composeStringResource(R.string.onboarding_cloud115_desc),
+                ready = remember { Cloud115ConnectionStore.all().isNotEmpty() },
+                onClick = { onPick(AddSourceScreen.Cloud115(connId = null)) },
+            )
+
         }
-        Image(
-            colorFilter = einkArtworkFilter(),
-            bitmap = appIcon.asImageBitmap(),
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-        )
-        Text(
-            text = composeStringResource(R.string.onboarding_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Text(
-            text = composeStringResource(R.string.onboarding_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp, bottom = 28.dp),
-        )
-
-        // SY --> Komiho: 卡片顺序 本地 → Komga → WebDAV → SMB（本地内置兜底放最前）。
-        OnboardingSourceCard(
-            icon = sourceIcon(SourceKind.Local),
-            title = composeStringResource(R.string.onboarding_local),
-            desc = composeStringResource(R.string.onboarding_local_desc),
-            ready = localReady,
-            onClick = { onPick(AddSourceScreen.Local) },
-        )
-        OnboardingSourceCard(
-            icon = sourceIcon(SourceKind.Komga),
-            title = composeStringResource(R.string.onboarding_komga),
-            desc = composeStringResource(R.string.onboarding_komga_desc),
-            ready = komgaReady,
-            onClick = { onPick(AddSourceScreen.Komga(connId = null)) },
-        )
-        OnboardingSourceCard(
-            icon = sourceIcon(SourceKind.WebDav),
-            title = composeStringResource(R.string.onboarding_webdav),
-            desc = composeStringResource(R.string.onboarding_webdav_desc),
-            ready = false,
-            onClick = { onPick(AddSourceScreen.WebDav(connId = null)) },
-        )
-        // SY --> Komiho Phase7: 第 4 张 SMB 卡（就绪状态不查——连接信息在 SMB 连接存储里，
-        // 表单保存成功即可用，与 WebDAV 口径一致）。
-        OnboardingSourceCard(
-            icon = sourceIcon(SourceKind.Smb),
-            title = composeStringResource(R.string.onboarding_smb),
-            desc = composeStringResource(R.string.onboarding_smb_desc),
-            ready = false,
-            onClick = { onPick(AddSourceScreen.Smb(connId = null)) },
-        )
-        // SY <--
-        // Komiho: 第 5 张 115 卡（OpenAPI 直连，不再需要 Alist 挂 WebDAV）。
-        OnboardingSourceCard(
-            icon = sourceIcon(SourceKind.Cloud115),
-            title = composeStringResource(R.string.onboarding_cloud115),
-            desc = composeStringResource(R.string.onboarding_cloud115_desc),
-            ready = false,
-            onClick = { onPick(AddSourceScreen.Cloud115(connId = null)) },
-        )
-
-        // SY --> Komiho: 去掉「随便逛逛」——本地源内置兜底，按钮固定为「开始使用」；
-        // 什么都没配也能进主界面（客户端已改为懒构造，无 Komga 连接不会崩）。
-        TextButton(onClick = onEnter, modifier = Modifier.padding(top = 20.dp)) {
-            Text(text = composeStringResource(R.string.onboarding_enter))
+        Button(
+            onClick = onEnter,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).heightIn(min = 48.dp),
+        ) {
+            Text(composeStringResource(if (configured) R.string.onboarding_enter else R.string.ui_source_skip))
         }
     }
 }
@@ -359,9 +335,10 @@ private fun OnboardingSourceCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -384,13 +361,13 @@ private fun OnboardingSourceCard(
                     text = desc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
                 text = if (ready) {
-                    composeStringResource(R.string.onboarding_ready)
+                    composeStringResource(R.string.dashboard_configured)
                 } else {
                     composeStringResource(R.string.onboarding_pending)
                 },

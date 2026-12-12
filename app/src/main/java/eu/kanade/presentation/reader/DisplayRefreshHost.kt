@@ -41,6 +41,7 @@ class DisplayRefreshHost {
 
     fun flashNow(context: Context) {
         if (!IReaderPageRipple.triggerFullRefresh(context)) {
+            android.util.Log.d("Minkon", "Software screen flash")
             currentDisplayRefresh = true
         }
     }

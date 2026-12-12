@@ -29,6 +29,7 @@ internal fun <T> reconcileRecents(
     id: (T) -> String,
     readAt: (T) -> Long,
     newestFirst: Boolean = false,
+    showOpeningPage: Boolean = false,
     withPage: (T, Int) -> T,
 ): ReconciledRecents<T> {
     val previous = remote.orEmpty().associateBy(id)
@@ -42,6 +43,11 @@ internal fun <T> reconcileRecents(
         if (state.completed || state.page <= 0) null else withPage(row, state.page)
     }
     val ordered = if (newestFirst) reconciled.sortedByDescending(readAt) else reconciled
-    val rows = ordered.take(limit)
+    // The server determines catalogue ordering. Resume cards still need to show
+    // the local page that the reader opens before checking for a remote change.
+    val rows = if (showOpeningPage) ordered.mapNotNull { row ->
+        val position = positions[id(row)]?.position ?: return@mapNotNull row
+        if (position.completed) null else withPage(row, position.page.coerceAtLeast(1))
+    }.take(limit) else ordered.take(limit)
     return ReconciledRecents(rows, rows.map(id).filterTo(mutableSetOf()) { it in overrides })
 }

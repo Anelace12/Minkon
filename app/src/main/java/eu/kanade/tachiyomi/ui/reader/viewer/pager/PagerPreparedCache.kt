@@ -85,6 +85,8 @@ class PagerPreparedPage(
      * `layoutApplied=false`）一律 false —— 那些页重算也只会被同一道门挡回来，照旧缓存。
      */
     val retryable: Boolean = false,
+    /** True only when both images were merged into this output, including on cache hits. */
+    val mergedSecond: Boolean = false,
 )
 
 /**
@@ -275,7 +277,7 @@ object PagerPagePreparer {
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source1) ||
                     (source2 != null && ImageUtil.isAnimatedAndSupported(source2))
 
-                if (config.dualPageSplit) {
+                if (config.dualPageSplitActive) {
                     val itemSource = processPure(viewer, page, source1)
                         // C 方案：副作用分支（宽图分割需 onPageSplit 插 InsertPage）——
                         // 通用预处理照常缓存，布局处理留给 holder 补跑；增强预解码跳过
@@ -406,7 +408,7 @@ object PagerPagePreparer {
         return null
     }
 
-    /** 对应 PagerPageHolder.mergePages() 的纯版本：合并全程有副作用 → 返回 null（holder 补跑布局）。 */
+    /** 双页合并可能引发拆页，交由 PagerPageHolder.layoutPage 处理。 */
     private fun mergePure(
         viewer: PagerViewer,
         page: ReaderPage,

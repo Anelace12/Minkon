@@ -13,10 +13,14 @@ import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.history.model.LocalHistoryItem
 import tachiyomi.domain.history.repository.HistoryRepository
+import tachiyomi.domain.history.repository.ResumeChapter
 
 class HistoryRepositoryImpl(
     private val database: Database,
 ) : HistoryRepository {
+
+    override suspend fun latestResumeChapter(sourceA: Long, sourceB: Long): ResumeChapter? =
+        database.historyViewQueries.latestResumeChapter(sourceA, sourceB, ::ResumeChapter).awaitAsOneOrNull()
 
     override fun getHistory(query: String): Flow<List<HistoryWithRelations>> {
         return database.historyViewQueries
@@ -33,7 +37,7 @@ class HistoryRepositoryImpl(
 
     override fun getHistoryBySourceDetailed(sourceId: Long): Flow<List<LocalHistoryItem>> {
         return database.historyViewQueries
-            .historyBySourceDetailed(sourceId) { id, mangaId, chapterId, mangaTitle, thumbnailUrl, chapterName, chapterNumber, lastPageRead, chapterUrl, dateUpload, readAt, readDuration, mangaMemo, chapterMemo, totalPages ->
+            .historyBySourceDetailed(sourceId) { id, mangaId, chapterId, mangaTitle, thumbnailUrl, chapterName, chapterNumber, lastPageRead, chapterUrl, dateUpload, readAt, readDuration, mangaMemo, chapterMemo, totalPages, completed ->
                 LocalHistoryItem(
                     id = id,
                     mangaId = mangaId,
@@ -50,6 +54,7 @@ class HistoryRepositoryImpl(
                     mangaMemo = mangaMemo,
                     chapterMemo = chapterMemo,
                     totalPages = totalPages.toInt(),
+                    completed = completed,
                 )
             }
             .subscribeToList()

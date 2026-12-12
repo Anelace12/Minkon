@@ -1,6 +1,5 @@
 package app.mihonsy.komga.ui
 
-import android.app.AlertDialog
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -17,15 +16,13 @@ import app.mihonsy.komga.data.sync.ProgressJournal
 import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.history.repository.ResumeChapter
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.repository.MangaRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import kotlin.coroutines.resume
 
 object KomgaReaderLauncher {
     const val OPENED_AT = "app.minkon.reader.KOMGA_OPEN_UPTIME"
@@ -40,6 +37,7 @@ object KomgaReaderLauncher {
         val page: Int,
         val title: String,
         val fromStart: Boolean,
+        val chapterUrl: String? = null,
     )
 
     internal suspend fun open(
@@ -50,29 +48,45 @@ object KomgaReaderLauncher {
         knownSeries: SeriesDto? = null,
         localSummary: Boolean = false,
         recent: RecentOpen? = null,
-    ) {
-        val openedAt = SystemClock.uptimeMillis()
+        openedAt: Long = SystemClock.uptimeMillis(),
+        startup: ResumeChapter? = null,
+    ) = withContext(Dispatchers.IO) {
         recordOpeningStage(openedAt, "open-click")
         val key = client.bookUrl(bookId)
         val chapters = Injekt.get<ChapterRepository>()
         val journal = ProgressJournal(context)
-        val downloads = KomgaDownloadStore(context, client.readerScope)
-        val offline = downloads.getStatus(bookId)?.takeIf { downloads.isDownloaded(bookId) }
-        val matchingSummary = summary?.takeIf { it.id == bookId }
-        val local = chapters.getChapterByUrl(key).firstOrNull() ?: recent
-            ?.takeIf { matchingSummary == null }
-            ?.let { chapters.getChapterById(it.chapterId) }
-            ?.takeIf {
-                it.url == KomgaSource.BOOK_URL_PREFIX + bookId &&
-                    KomgaPreferences(context).connections().singleOrNull()?.readerScope() == client.readerScope
+        val requested = recent?.chapterUrl?.let { url ->
+            val stored = requireNotNull(chapters.getChapterById(recent.chapterId))
+            check(stored.url == url || stored.url == key)
+            if (stored.url != key) {
+                check(canMigrateLegacyBook(
+                    stored.url, bookId, client.readerScope, KomgaPreferences(context).connections().map { it.readerScope() },
+                ))
             }
-        val cachedRecent = recent != null && matchingSummary == null && local != null
+            stored
+        }
+        val local = requested ?: chapters.getChapterByUrl(key).firstOrNull()
+        val legacy = local != null && local.url != key
+        val saved = if (legacy) null else journal.read(key)
+        val position = saved?.pending ?: saved?.baseline
+        if (startup != null) {
+            check(local != null && local.id == startup.chapterId && local.mangaId == startup.mangaId && !local.read)
+            check(startup.resumePage(visible = true, position = position) != null)
+        }
+        // A local chapter needs neither a SAF download probe nor a catalogue request.
+        // ChapterLoader validates the selected account's download when routing the book.
+        val offline = if (local == null) {
+            val downloads = KomgaDownloadStore(context, client.readerScope)
+            downloads.getStatus(bookId)?.takeIf { downloads.isDownloaded(bookId) }
+        } else null
+        val matchingSummary = summary?.takeIf { it.id == bookId }
+        val cachedChapter = local != null && (matchingSummary == null || legacy || recent != null)
         val book = when {
             offline != null -> BookDto(id = bookId, name = offline.bookName.ifBlank { bookId }, number = offline.number,
                 seriesId = offline.seriesId, seriesTitle = offline.seriesName)
             matchingSummary != null -> matchingSummary
-            cachedRecent -> BookDto(id = bookId, name = requireNotNull(local).name)
-            else -> client.getBook(bookId)
+            cachedChapter -> BookDto(id = bookId, name = requireNotNull(local).name)
+            else -> client.getBook(bookId, cancelThroughBody = true).also { check(it.id == bookId) }
         }
         val manga = if (local != null) {
             requireNotNull(Injekt.get<GetManga>().await(local.mangaId))
@@ -89,8 +103,11 @@ object KomgaReaderLauncher {
                     }
                 }
         }
-        val catalogAvailable = offline == null && !localSummary && !cachedRecent
-        val chapter = if (catalogAvailable || local == null) {
+        val catalogAvailable = offline == null && !localSummary && !cachedChapter
+        val chapter = if (legacy) {
+            check(manga.source == KomgaSource.ID)
+            KomgaDbBridge.scopeLegacyChapter(client, bookId, requireNotNull(local))
+        } else if (catalogAvailable || local == null) {
             KomgaDbBridge.ensureBook(client, manga.id, book, catalogAvailable)
         } else {
             local
@@ -105,24 +122,15 @@ object KomgaReaderLauncher {
         if (seriesNames != null || bookNames != null) {
             KomgaDbBridge.refreshLegacyNames(manga.id, chapter.id, seriesNames, bookNames)
         }
-        val progress = if (catalogAvailable) journal.observed(key, Position.from(book)) else journal.read(key)
-        val conflict = progress.conflict
-        if (conflict != null && progress.pending != null) {
-            val localChoice = choosePosition(context, progress.pending, conflict) ?: return
-            journal.resolve(key, conflict, localChoice)
-        }
-        val saved = journal.read(key)
-        val position = saved.pending ?: saved.baseline
-        // A cold shelf may be the only local record of a server-side resume position.
-        // Use that page for this launch without treating a stale snapshot as a sync baseline.
-        val cachedPage = if ((localSummary || recent != null && !catalogAvailable) && local?.read != true) {
-            recent?.page ?: local?.lastPageRead?.takeIf { it > 0 }?.toInt()
+        // An old chapter owns its own position until it has actually rendered under
+        // the new scope. A stale journal from another row cannot take it over.
+        val resolved = if (legacy) null else position ?: journal.read(key).let { it.pending ?: it.baseline }
+        val cachedPage = if (local?.read != true) {
+            local?.lastPageRead?.takeIf { it > 0 || legacy }?.toInt() ?: recent?.page
                 ?: matchingSummary?.readProgress?.takeUnless { it.completed }?.let { (it.page - 1).coerceAtLeast(0) }
         } else null
-        val page = komgaOpeningPage(position, recent?.fromStart == true, cachedPage)
-        if (position != null) {
-            chapters.update(ChapterUpdate(chapter.id, read = position.completed, lastPageRead = (position.page - 1).coerceAtLeast(0).toLong()))
-        }
+        val page = komgaOpeningPage(resolved, recent?.fromStart == true, cachedPage)
+        // The reader persists progress only when the requested page has actually rendered.
         val titleBook = matchingSummary ?: book
         val seriesTitle = knownSeries?.takeIf { it.id == titleBook.seriesId }?.let(KomgaTitles::series)
             ?: titleBook.seriesTitle.orEmpty()
@@ -138,25 +146,6 @@ object KomgaReaderLauncher {
             )
         }
     }
-
-    private suspend fun choosePosition(context: Context, local: Position, remote: Position): Boolean? =
-        withContext(Dispatchers.Main.immediate) {
-            fun label(position: Position) = when {
-                position.completed -> "已读完（第 ${position.page} 页）"
-                position.page == 0 -> "未读"
-                else -> "第 ${position.page} 页"
-            }
-            suspendCancellableCoroutine { continuation ->
-                val dialog = AlertDialog.Builder(context)
-                    .setTitle("选择阅读进度")
-                    .setMessage("离线期间两端都修改了这本书的进度。")
-                    .setPositiveButton("本机 · ${label(local)}") { _, _ -> continuation.resume(true) }
-                    .setNegativeButton("服务器 · ${label(remote)}") { _, _ -> continuation.resume(false) }
-                    .setOnCancelListener { continuation.resume(null) }
-                    .show()
-                continuation.invokeOnCancellation { dialog.window?.decorView?.post { dialog.dismiss() } }
-            }
-        }
 }
 
 internal fun komgaOpeningPage(position: Position?, fromStart: Boolean, cachedPage: Int?): Int? = when {
@@ -165,3 +154,7 @@ internal fun komgaOpeningPage(position: Position?, fromStart: Boolean, cachedPag
     position.completed -> null
     else -> (position.page - 1).coerceAtLeast(0)
 }
+
+internal fun canMigrateLegacyBook(url: String, id: String, scope: String, accounts: List<String>): Boolean =
+    id.isNotBlank() && '/' !in id && url == KomgaSource.BOOK_URL_PREFIX + id &&
+        scope.isNotBlank() && accounts.singleOrNull() == scope

@@ -12,6 +12,15 @@ class RecentProgressTest {
     private val remote = listOf(Row("rewound", 6), Row("finished", 2), Row("other", 3))
     private val local = listOf(Row("finished", 10, 50), Row("rewound", 2, 45), Row("new", 1, 40))
 
+    @Test fun homeKeepsServerOrderingButUsesThePageThatWillOpen() {
+        val result = reconcileRecents(
+            remote, local, mapOf("rewound" to RecentPosition(Position(2), pending = false, readAt = 45)),
+            limit = 5, staleSince = null, id = Row::id, readAt = Row::readAt, showOpeningPage = true,
+        ) { row, page -> row.copy(page = page) }
+        assertEquals(remote.map { it.id }, result.rows.map { it.id })
+        assertEquals(2, result.rows.first().page)
+    }
+
     @Test fun readDateHonorsUtcAndExplicitOffsets() {
         val expected = Instant.parse("2026-11-30T16:12:00.123Z").toEpochMilli()
 

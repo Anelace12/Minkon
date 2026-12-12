@@ -65,6 +65,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -350,7 +352,7 @@ fun BookShelf(
     onDataChanged: () -> Unit = {},
     showDownload: Boolean = false,
     downloadState: (String) -> DownloadUiState = { DownloadUiState.NONE },
-    onDownloadClick: (String) -> Unit = {},
+    onDownloadClick: ((String) -> Unit)? = null,
     // Komiho: 滚动状态由调用方持有（同 [SeriesShelf]：避免「加载中」把列表移出组合时丢位置）。
     listState: LazyListState = rememberLazyListState(),
     gridState: LazyGridState = rememberLazyGridState(),
@@ -486,9 +488,9 @@ fun BookShelf(
                             if (!inSelection && onBookLongClick != null) onBookLongClick.invoke(b.id)
                             else { selectionMode = true; toggleSelect(b.id) }
                         },
-                        showDownload = showDownload,
+                        showDownload = !inSelection && showDownload && onDownloadClick != null,
                         downloadState = downloadState,
-                        onDownloadClick = { onDownloadClick(b.id) },
+                        onDownloadClick = { onDownloadClick?.invoke(b.id) },
                     )
                 }
             }
@@ -526,9 +528,9 @@ fun BookShelf(
                             if (!inSelection && onBookLongClick != null) onBookLongClick.invoke(b.id)
                             else { selectionMode = true; toggleSelect(b.id) }
                         },
-                        showDownload = showDownload,
+                        showDownload = !inSelection && showDownload && onDownloadClick != null,
                         downloadState = downloadState(b.id),
-                        onDownloadClick = { onDownloadClick(b.id) },
+                        onDownloadClick = { onDownloadClick?.invoke(b.id) },
                     )
                 }
             }
@@ -563,20 +565,22 @@ fun BookShelf(
                         label = composeStringResource(R.string.mark_unread),
                         onClick = { performBatchUpdate(false) },
                     )
-                    val downloadStartedText = composeStringResource(R.string.download_started, selectedIds.size)
-                    SelectionActionItem(
-                        icon = Icons.Filled.Download,
-                        label = composeStringResource(R.string.download_selected, selectedIds.size),
-                        onClick = {
-                            selectedIds.forEach { onDownloadClick(it) }
-                            android.widget.Toast.makeText(
-                                context,
-                                downloadStartedText,
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                            exitSelection()
-                        },
-                    )
+                    if (onDownloadClick != null && selectedBooks.isNotEmpty()) {
+                        val downloadStartedText = composeStringResource(R.string.download_started, selectedBooks.size)
+                        SelectionActionItem(
+                            icon = Icons.Filled.Download,
+                            label = composeStringResource(R.string.download_selected, selectedBooks.size),
+                            onClick = {
+                                selectedBooks.forEach { onDownloadClick(it.id) }
+                                android.widget.Toast.makeText(
+                                    context,
+                                    downloadStartedText,
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                                exitSelection()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -734,6 +738,17 @@ fun BookDto.titledWithNumber(
     return "$n · $title"
 }
 
+@Composable
+internal fun bookProgressLabel(book: BookDto): String {
+    val progress = book.readProgress
+    return when {
+        progress?.completed == true -> composeStringResource(R.string.book_status_read)
+        progress == null || progress.page <= 0 -> composeStringResource(R.string.book_status_unread)
+        book.media.pagesCount > 0 -> composeStringResource(R.string.ui_book_progress, progress.page, book.media.pagesCount)
+        else -> composeStringResource(R.string.book_status_read_pages, progress.page)
+    }
+}
+
 /** List-mode book row — cover thumbnail + title + series + read state. */
 @Composable
 fun BookShelfListRow(
@@ -753,6 +768,7 @@ fun BookShelfListRow(
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { this.selected = selected }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Row(
@@ -773,7 +789,7 @@ fun BookShelfListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val seriesTitle = book.seriesTitle
-                if (seriesTitle != null) {
+                if (seriesTitle != null && seriesContext == null) {
                     Text(
                         text = seriesTitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -783,25 +799,17 @@ fun BookShelfListRow(
                     )
                 }
             }
-            val rp = book.readProgress
-            val status = when {
-                rp?.completed == true -> composeStringResource(R.string.book_status_read)
-                rp != null && rp.page > 0 && book.media.pagesCount > 0 ->
-                    (rp.page.toFloat() / book.media.pagesCount * 100).toInt().toString() + "%"
-                rp != null && rp.page > 0 -> composeStringResource(R.string.book_status_read_pages, rp.page)
-                else -> composeStringResource(R.string.book_status_unread)
-            }
             Text(
-                text = status,
+                text = bookProgressLabel(book),
                 style = MaterialTheme.typography.labelMedium,
-                color = if (rp?.completed == true) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             if (showDownload) {
                 Spacer(Modifier.width(8.dp))
                 DownloadBadge(
                     state = downloadState(book.id),
                     onDownloadClick = onDownloadClick,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(48.dp),
                 )
             }
         }
@@ -819,27 +827,22 @@ fun DownloadBadge(
         DownloadUiState.NONE -> IconButton(onClick = onDownloadClick, modifier = modifier) {
             Icon(Icons.Filled.Download, contentDescription = stringResource(MR.strings.desc_download), tint = MaterialTheme.colorScheme.onSurface)
         }
-        DownloadUiState.QUEUED, DownloadUiState.DOWNLOADING -> if (EinkMotion.isAnimationOff) {
-            // Komiho: E-Ink 关动画 → 静态环（无限动画不受 Compose 时长倍率控制）。
-            CircularProgressIndicator(
-                progress = { 0.25f },
-                modifier = modifier,
-                strokeWidth = 2.dp,
-            )
-        } else {
-            CircularProgressIndicator(
-                modifier = modifier,
-                strokeWidth = 2.dp,
+        DownloadUiState.QUEUED, DownloadUiState.DOWNLOADING -> Box(modifier, contentAlignment = Alignment.Center) {
+            if (EinkMotion.isAnimationOff) {
+                Text(composeStringResource(R.string.ui_download_busy), style = MaterialTheme.typography.labelSmall)
+            } else {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        DownloadUiState.DOWNLOADED -> Box(modifier, contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.Done,
+                contentDescription = stringResource(MR.strings.desc_downloaded),
+                tint = MaterialTheme.colorScheme.onSurface,
             )
         }
-        DownloadUiState.DOWNLOADED -> Icon(
-            Icons.Filled.Done,
-            contentDescription = stringResource(MR.strings.desc_downloaded),
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = modifier,
-        )
         DownloadUiState.ERROR -> IconButton(onClick = onDownloadClick, modifier = modifier) {
-            Icon(Icons.Filled.Warning, contentDescription = stringResource(MR.strings.action_retry), tint = MaterialTheme.colorScheme.error)
+            Icon(Icons.Filled.Warning, contentDescription = composeStringResource(R.string.ui_download_retry), tint = MaterialTheme.colorScheme.error)
         }
     }
 }

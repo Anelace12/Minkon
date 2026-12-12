@@ -1,0 +1,23 @@
+<resources>
+    <string name="dashboard_resume">繼續閱讀</string>
+    <string name="dashboard_actions">《%1$s》的更多操作</string>
+    <string name="dashboard_hidden_all">所有來源已隱藏。可在來源管理中選擇要顯示的閱讀記錄。</string>
+    <string name="dashboard_cached">重新整理失敗，目前顯示上次儲存的記錄。</string>
+    <string name="dashboard_remote_error">無法取得此來源的閱讀記錄。</string>
+    <string name="dashboard_local_error">無法讀取本機閱讀記錄。</string>
+    <string name="dashboard_loading">正在載入閱讀記錄…</string>
+    <string name="dashboard_configured">已設定</string>
+    <string name="komga_base_path">服務路徑（選填）</string>
+    <string name="komga_key_show">顯示 API Key</string>
+    <string name="komga_key_hide">隱藏 API Key</string>
+    <string name="dashboard_server_page">伺服器第 %1$d 頁</string>
+    <string name="dashboard_downloaded">已下載</string>
+    <string name="dashboard_not_downloaded">未下載</string>
+    <string name="dashboard_file_unavailable">下載檔案無法使用</string>
+    <string name="dashboard_local_file">本機檔案</string>
+    <string name="dashboard_access_lost">無法讀取檔案，請重新授權儲存目錄。</string>
+    <string name="dashboard_server_unavailable">伺服器暫時無法使用。</string>
+    <string name="dashboard_connection_invalid">連線已失效，請檢查登入資訊。</string>
+    <string name="dashboard_saved_visible">已保留上次記錄。</string>
+    <string name="dashboard_open_error">無法開啟此書，請重新整理後再試。</string>
+</resources>

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.mihonsy.komga.data.KomgaPreferences
+import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.smb.SmbConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import tachiyomi.domain.storage.service.StoragePreferences
@@ -34,6 +35,7 @@ class KomgaLauncherActivity : KomgaBaseActivity() {
             || storagePreferences.localSourceRoot.get().isNotBlank()
             || WebDavConnectionStore.all().isNotEmpty()
             || SmbConnectionStore.all().isNotEmpty()
+            || Cloud115ConnectionStore.all().isNotEmpty()
         val ui = Injekt.get<eu.kanade.domain.ui.UiPreferences>()
         val target = if (ui.displayModeChosen.get() && (hasAnySource || ui.onboardingComplete.get())) {
             KomgaMainActivity::class.java

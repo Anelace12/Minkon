@@ -30,4 +30,15 @@ class IReaderPageRippleTest {
             assertEquals(forward[rotation], IReaderPageRipple.direction(false, true, rotation))
         }
     }
+
+    @Test
+    fun aFailedEffectDoesNotDisableTheOtherCapability() {
+        val both = PanelCapabilities(ripple = true, fullRefresh = true)
+        val refreshOnly = PanelCapabilities(ripple = false, fullRefresh = true)
+        val rippleOnly = PanelCapabilities(ripple = true, fullRefresh = false)
+        assertEquals(refreshOnly, both.available(rippleFailed = true, refreshFailed = false))
+        assertEquals(rippleOnly, both.available(rippleFailed = false, refreshFailed = true))
+        assertEquals(refreshOnly, refreshOnly.available(rippleFailed = false, refreshFailed = false))
+        assertEquals(PanelCapabilities(false, false), rippleOnly.available(rippleFailed = true, refreshFailed = false))
+    }
 }

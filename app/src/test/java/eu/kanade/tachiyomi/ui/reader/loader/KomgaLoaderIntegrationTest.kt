@@ -42,6 +42,17 @@ class KomgaLoaderIntegrationTest {
     @TempDir lateinit var directory: File
 
     @Test
+    fun migratedCacheMustMatchTheOriginalAccountAndBook() {
+        val previous = "komga://book/42"
+        val current = "komga://book/alice/42"
+        assertEquals("alice/$previous", legacyChapterCacheKey(current, previous, "alice", "alice"))
+        assertEquals(null, legacyChapterCacheKey(current, previous, "alice", null))
+        assertEquals(null, legacyChapterCacheKey(current, previous, "bob", "bob"))
+        assertEquals(null, legacyChapterCacheKey(current, previous, "alice", "bob"))
+        assertEquals(null, legacyChapterCacheKey(current, "komga://book/24", "alice", "alice"))
+    }
+
+    @Test
     fun visibleTransferPassesSlowPrefetchAndEvictedPageRecoversAfterReconnect() = runBlocking {
         Dispatchers.setMain(StandardTestDispatcher())
         val context = mockk<Context> { every { cacheDir } returns directory }
