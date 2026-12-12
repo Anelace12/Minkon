@@ -669,38 +669,46 @@ object KomihoBackup {
             ids.visibility(it, SourceVisibilityStore.hiddenIds(), imported)
         })
 
-        // 4) 聚合页每来源条数
-        restoreDashboard(payload.dashboard?.let(ids::dashboard))
-
-        // 5) 非 Komga 本地数据
-        // History can be exported without connection settings. There is then no endpoint to
-        // restore under a new ID, so leave an unverified local account's library untouched.
-        val safe = if (payload.credentialsOmitted) {
-            excludeUnmappedLogins(
-                payload,
-                smb.filter { it.user.isNotEmpty() || it.passEnc.isNotEmpty() }.map { it.id }.toSet() - smbIdRemap.keys,
-                dav.filter { it.user.isNotEmpty() || it.passEnc.isNotEmpty() }.map { it.id }.toSet() - webdavIdRemap.keys,
-            )
-        } else payload
+        // 4–5) Even an encrypted backup can contain history without source settings.
+        val safe = excludeUnmappedLogins(payload, smb, dav)
+        restoreDashboard(safe.dashboard?.let(ids::dashboard))
         return restoreLocalData(safe, smbIdRemap, webdavIdRemap)
     }
 
-    internal fun excludeUnmappedLogins(payload: BackupPayload, smb: Set<String>, dav: Set<String>): BackupPayload {
-        if (smb.isEmpty() && dav.isEmpty()) return payload
+    internal fun excludeUnmappedLogins(
+        payload: BackupPayload,
+        smb: List<SmbStored>,
+        dav: List<WebDavStored>,
+    ): BackupPayload {
+        // The merge above verified or isolated each supplied profile. Check the original
+        // backup IDs here, before remapping. A destination ID can be another source's ID.
+        val smbLogins = smb.filter { it.user.isNotEmpty() || it.passEnc.isNotEmpty() }.map { it.id }.toSet()
+        val davLogins = dav.filter { it.user.isNotEmpty() || it.passEnc.isNotEmpty() }.map { it.id }.toSet()
+        if (smbLogins.isEmpty() && davLogins.isEmpty()) return payload
+        val blockedSmb = smbLogins - payload.smbConnections.map { it.id }
+        val suppliedDav = payload.webDavConnections.map { it.id }.toSet()
+        val blockedSources = blockedSmb.map { "smb:$it" } + (davLogins - suppliedDav).map { "webdav:$it" }
         fun blocked(url: String) = when {
-            url.startsWith(SmbConnectionStore.CONN_URL_PREFIX) ->
-                url.removePrefix(SmbConnectionStore.CONN_URL_PREFIX).substringBefore('/') in smb
-            url.startsWith(WebDavConnectionStore.CONN_URL_PREFIX) ->
-                url.removePrefix(WebDavConnectionStore.CONN_URL_PREFIX).substringBefore('/') in dav
-            url.startsWith("webdav:") -> dav.isNotEmpty()
+            url.startsWith(SmbConnectionStore.CONN_URL_PREFIX) -> SmbConnectionStore.extractConnId(url) in blockedSmb
+            url.startsWith("webdav:") -> {
+                val id = url.takeIf { it.startsWith(WebDavConnectionStore.CONN_URL_PREFIX) }
+                    ?.removePrefix(WebDavConnectionStore.CONN_URL_PREFIX)?.substringBefore('/')
+                // The reader resolves missing IDs and legacy links by URL prefix.
+                id !in suppliedDav && WebDavConnectionStore.pickConn(dav, { it.id }, { it.baseUrl }, url)?.id in davLogins
+            }
             else -> false
         }
+        val chapters = payload.localChapters.filterNot { blocked(it.mangaUrl) || blocked(it.url) }
+        // WebDAV series are stored as plain HTTP directories. Keep a shared directory
+        // when at least one of its chapters can still be restored.
+        val orphaned = payload.localChapters.map { it.mangaUrl }.toSet() - chapters.map { it.mangaUrl }.toSet()
         return payload.copy(
-            localMangas = payload.localMangas.filterNot { blocked(it.url) },
-            localChapters = payload.localChapters.filterNot { blocked(it.mangaUrl) || blocked(it.url) },
+            dashboard = payload.dashboard?.let { it.copy(perSource = it.perSource - blockedSources) },
+            localMangas = payload.localMangas.filterNot { it.url in orphaned || blocked(it.url) },
+            localChapters = chapters,
             localHistory = payload.localHistory.filterNot { blocked(it.mangaUrl) || blocked(it.chapterUrl) },
             localBookmarks = payload.localBookmarks.filterNot { blocked(it.mangaUrl) || blocked(it.chapterUrl) },
-            categoryLinks = payload.categoryLinks.filterNot { blocked(it.mangaUrl) },
+            categoryLinks = payload.categoryLinks.filterNot { it.mangaUrl in orphaned || blocked(it.mangaUrl) },
         )
     }
 
@@ -768,10 +776,11 @@ object KomihoBackup {
             val sameAccount = if (!omitted && counts[key] == 1) merged.values.singleOrNull { identity(it) == key } else null
             val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key) { id ->
                 val old = merged[id]
-                old == null || (identity(old) == key && (!omitted || (old.user.isEmpty() && old.passEnc.isEmpty())))
+                old == null || (identity(old) == key && (!omitted ||
+                    (old.awaitsLogin && old.user.isEmpty() && old.passEnc.isEmpty())))
             }
             if (targetId != saved.id) idRemap[saved.id] = targetId
-            if (!omitted || targetId !in merged) merged[targetId] = saved.copy(id = targetId)
+            if (!omitted || targetId !in merged) merged[targetId] = saved.copy(id = targetId, awaitsLogin = omitted)
         }
         return merged.values.toList()
     }
@@ -1168,6 +1177,7 @@ object KomihoBackup {
     internal data class SmbStored(
         val id: String, val name: String, val host: String, val port: Int,
         val share: String, val path: String, val domain: String, val user: String, val passEnc: String,
+        val awaitsLogin: Boolean = false,
     )
 
     @Serializable

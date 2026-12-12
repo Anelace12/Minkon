@@ -1395,6 +1395,7 @@ private fun SmbFormPage(
         }
 
         Spacer(Modifier.height(16.dp))
+        val missingSource = composeStringResource(R.string.source_smb_missing)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
@@ -1409,9 +1410,8 @@ private fun SmbFormPage(
                         SmbConnectionStore.add(name, host, number, share, path, domain, user, pass).id
                     } else {
                         SmbConnectionStore.update(connId, name, host, number, share, path, domain, user, pass)
-                        connId
                     }
-                    onSaved(SOURCE_ID_SMB_PREFIX + id)
+                    if (id == null) testMsg = missingSource else onSaved(SOURCE_ID_SMB_PREFIX + id)
                 },
                 enabled = host.isNotBlank() && validSourcePort(port),
             ) { Text(composeStringResource(R.string.action_save)) }

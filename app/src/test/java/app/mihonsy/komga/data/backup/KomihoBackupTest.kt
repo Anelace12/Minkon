@@ -1,6 +1,7 @@
 package app.mihonsy.komga.data.backup
 
 import app.mihonsy.komga.data.KomgaConnection
+import app.mihonsy.komga.data.smb.SmbConnectionStore
 import java.io.ByteArrayOutputStream
 import javax.crypto.AEADBadTagException
 import kotlinx.serialization.json.Json
@@ -11,6 +12,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class KomihoBackupTest {
+    private val smbLogin = KomihoBackup.SmbStored("a", "NAS", "nas", 445, "books", "", "", "alice", "sealed")
+    private val davLogin = KomihoBackup.WebDavStored("a", "NAS", "https://nas.invalid/books", "alice", "sealed")
+
     @Test
     fun historyOnlyBackupCannotWriteIntoAnUnverifiedLogin() {
         val urls = listOf("webdav://a/https://nas.invalid/books", "smb://a/books", "115://a/books")
@@ -21,11 +25,52 @@ class KomihoBackupTest {
             localHistory = urls.map { KomihoBackup.BkHistory(it, "$it/one") },
             localBookmarks = urls.map { KomihoBackup.BkBookmark(it, "$it/one", 1, 2) },
         )
-        val safe = KomihoBackup.excludeUnmappedLogins(payload, setOf("a"), setOf("a"))
+        val safe = KomihoBackup.excludeUnmappedLogins(payload, listOf(smbLogin), listOf(davLogin))
         assertEquals(payload.localMangas.takeLast(1), safe.localMangas)
         assertEquals(payload.localChapters.takeLast(1), safe.localChapters)
         assertEquals(payload.localHistory.takeLast(1), safe.localHistory)
         assertEquals(payload.localBookmarks.takeLast(1), safe.localBookmarks)
+    }
+
+    @Test
+    fun encryptedHistoryOnlySkipsExistingLoginsAndStaleDavAliasesButKeepsUnrelatedRecords() {
+        val directory = davLogin.baseUrl
+        val urls = listOf("webdav://a/$directory/one", "webdav://old/$directory/two", "webdav:$directory/three")
+        val payload = KomihoBackup.BackupPayload(
+            credentialsOmitted = false,
+            localMangas = listOf(directory, "smb://a/books", "smb://b/books").map { KomihoBackup.BkManga(1, it, "Books") },
+            localChapters = urls.map { KomihoBackup.BkChapter(directory, it, "One") } +
+                listOf("a", "b").map { KomihoBackup.BkChapter("smb://$it/books", "smb://$it/books/one", "One") },
+            localHistory = urls.map { KomihoBackup.BkHistory(directory, it) },
+            localBookmarks = urls.map { KomihoBackup.BkBookmark(directory, it, 1, 2) },
+            categoryLinks = listOf(KomihoBackup.BkCategoryLink(directory, 1)),
+            dashboard = KomihoBackup.DashboardBackup(3, mapOf("smb:a" to 1, "webdav:a" to 2, "smb:b" to 4)),
+        )
+        val safe = KomihoBackup.excludeUnmappedLogins(payload, listOf(smbLogin), listOf(davLogin))
+        assertEquals(payload.localMangas.takeLast(1), safe.localMangas)
+        assertEquals(payload.localChapters.takeLast(1), safe.localChapters)
+        assertTrue(safe.localHistory.isEmpty())
+        assertTrue(safe.localBookmarks.isEmpty())
+        assertTrue(safe.categoryLinks.isEmpty())
+        assertEquals(mapOf("smb:b" to 4), safe.dashboard?.perSource)
+    }
+
+    @Test
+    fun configuredProfilesKeepHistoryBeforeIdRemappingAndProtectSharedDavDirectories() {
+        val directory = davLogin.baseUrl
+        val payload = KomihoBackup.BackupPayload(
+            smbConnections = listOf(KomihoBackup.SmbConn("a", "NAS", "nas", 445, "books", "", "", "alice", "pw")),
+            webDavConnections = listOf(KomihoBackup.WebDavConn("a", "NAS", directory, "bob", "pw")),
+            localMangas = listOf(KomihoBackup.BkManga(1, directory, "Books")),
+            localChapters = listOf("a", "b").map { KomihoBackup.BkChapter(directory, "webdav://$it/$directory/one", "One") },
+            localHistory = listOf(KomihoBackup.BkHistory("smb://a/books", "smb://a/books/one")),
+            categoryLinks = listOf(KomihoBackup.BkCategoryLink(directory, 1)),
+        )
+        val safe = KomihoBackup.excludeUnmappedLogins(payload, listOf(smbLogin), listOf(davLogin, davLogin.copy(id = "b")))
+        assertEquals(payload.localMangas, safe.localMangas)
+        assertEquals(payload.localChapters.take(1), safe.localChapters)
+        assertEquals(payload.localHistory, safe.localHistory)
+        assertEquals(payload.categoryLinks, safe.categoryLinks)
     }
 
     @Test
@@ -52,10 +97,24 @@ class KomihoBackupTest {
         val ids = mutableMapOf<String, String>()
         val first = KomihoBackup.mergeSmbConnections(local, incoming, true, ids)
         assertEquals(setOf("a", "b"), ids.keys)
-        assertEquals(local + incoming.map { it.copy(id = ids[it.id] ?: it.id) }, first)
+        assertEquals(local + incoming.map { it.copy(id = ids[it.id] ?: it.id, awaitsLogin = true) }, first)
         val again = mutableMapOf<String, String>()
         assertEquals(first, KomihoBackup.mergeSmbConnections(first, incoming, true, again))
         assertEquals(ids, again)
+    }
+
+    @Test
+    fun redactedSmbRestoresDoNotTurnAnOrdinaryGuestConnectionIntoALoginPlaceholder() {
+        val guest = smbLogin.copy(user = "", passEnc = "")
+        val ids = mutableMapOf<String, String>()
+        val first = KomihoBackup.mergeSmbConnections(listOf(guest), listOf(guest), true, ids)
+        val placeholder = guest.copy(id = ids.getValue(guest.id), awaitsLogin = true)
+        assertEquals(listOf(guest, placeholder), first)
+        val stored = Json.decodeFromString<List<SmbConnectionStore.StoredConnection>>(Json.encodeToString(first))
+        assertFalse(stored.first().awaitsLogin)
+        assertTrue(stored.last().awaitsLogin)
+        assertEquals(first, KomihoBackup.mergeSmbConnections(first, listOf(guest), true, mutableMapOf()))
+        assertEquals(listOf(guest), KomihoBackup.mergeSmbConnections(listOf(guest), listOf(guest), false, mutableMapOf()))
     }
 
     @Test

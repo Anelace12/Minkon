@@ -35,7 +35,7 @@ object SmbConnectionStore {
     )
 
     @Serializable
-    private data class StoredConnection(
+    internal data class StoredConnection(
         val id: String,
         val name: String,
         val host: String,
@@ -45,7 +45,41 @@ object SmbConnectionStore {
         val domain: String,
         val user: String,
         val passEnc: String,
-    )
+        val awaitsLogin: Boolean = false,
+    ) {
+        fun edited(
+            name: String,
+            host: String,
+            port: Int,
+            share: String,
+            path: String,
+            domain: String,
+            user: String,
+            passEnc: String,
+        ): StoredConnection {
+            val next = copy(
+                name = name.trim(),
+                host = host.trim(),
+                port = port,
+                share = normalizeShare(share),
+                path = normalizePath(path),
+                domain = domain.trim(),
+                user = user.trim(),
+                passEnc = passEnc,
+            )
+            val sameEndpoint = this.host.equals(next.host, ignoreCase = true) &&
+                this.port == next.port && this.share.equals(next.share, ignoreCase = true) &&
+                this.domain.equals(next.domain, ignoreCase = true)
+            // Only a redacted backup can bind its existing chapter URLs to a first login.
+            // A normal guest account already owns its history, even with an empty password.
+            val pending = awaitsLogin && this.user.isEmpty() && this.passEnc.isEmpty()
+            val keepId = sameEndpoint && if (pending) this.path == next.path else this.user == next.user
+            return next.copy(
+                id = if (keepId) id else newId(),
+                awaitsLogin = pending && keepId && next.user.isEmpty() && next.passEnc.isEmpty(),
+            )
+        }
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -110,28 +144,22 @@ object SmbConnectionStore {
         domain: String,
         user: String,
         pass: String,
-    ): Unit = synchronized(lock) {
+    ): String? = synchronized(lock) {
         val list = loadLocked()
         val idx = list.indexOfFirst { it.id == id }
-        if (idx < 0) return
+        if (idx < 0) return null
         val old = list[idx]
-        val sameSource = old.host.equals(host.trim(), ignoreCase = true) &&
-            old.port == port && old.share.equals(normalizeShare(share), ignoreCase = true) &&
-            old.domain.equals(domain.trim(), ignoreCase = true) && old.user == user.trim()
-        list[idx] = old.copy(
-            id = if (sameSource) old.id else newId(),
-            name = name.trim(),
-            host = host.trim(),
-            port = port,
-            share = normalizeShare(share),
-            path = normalizePath(path),
-            domain = domain.trim(),
-            user = user.trim(),
+        val updated = old.edited(
+            name, host, port, share, path, domain, user,
             // 密码留空 = 不修改旧密码（编辑框避免每次回显解密密码）
             passEnc = if (pass.isBlank()) old.passEnc else WebDavCredentialCrypto.encrypt(pass),
         )
+        list[idx] = updated
         saveLocked(list)
-        if (!sameSource || pass.isNotBlank()) SmbSessionManager.invalidateById(old.id)
+        if (updated.id != old.id || updated.user != old.user || pass.isNotBlank()) {
+            SmbSessionManager.invalidateById(old.id)
+        }
+        updated.id
     }
 
     fun remove(id: String): Unit = synchronized(lock) {
