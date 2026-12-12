@@ -4,6 +4,33 @@
 
 本轮只使用合成数据，未打开个人书目。以 0.5.2 的体验问题为起点，使用同一台 Air 3 Pro 验收。设备截图来自 Android 帧缓冲区，无法判断物理墨水屏残影、波纹方向和全刷观感。文中按安装包区分中途发现、修复及复测结果。
 
+## 最终开发包复验
+
+2026-12-13，代码 `7e0ff1b`，独立安装的 `app.minkon.reader.debug`，版本 `0.7.0-dev-79`（25），ARM64，最低 API 26，目标 API 36。APK SHA-256 为 `526241c20948eab59126e6a14f2c2b4e0cf1921d8141532d2402d7ecaf6fb767`。
+
+- 本地重新执行 69 组、314 项单元测试，无失败、错误或跳过。阅读器和设置入口的 Debug 构建通过。另有 2 项文件历史 SQLite 测试、3 项发布文案测试，以及版本和链接校验通过。
+- Air 3 Pro 上先核对调试签名，再覆盖升级。首次安装时间保持为 `2026-12-12 16:44:02`，设备上读回的 APK 摘要一致。打开[主页](device/air3pro-526241c2-home.png)的合成库 B，第 12 卷显示 [32/64](device/air3pro-526241c2-page.png)，[工具栏](device/air3pro-526241c2-menu.png)和[阅读设置](device/air3pro-526241c2-settings.png)均对应这一卷。退出后切回原来源，原连接配置摘要不变。移除测试端口映射并关闭本机模拟服务。正式安装未变。
+- API 35 模拟器保持黑白模式，英文界面，130% 字号，320 dpi。用同一本第 04 卷切换窗口宽度和方向，确认[竖屏阅读菜单](emulator/api35-526241c2-toolbar.png)、[页眉与页脚](emulator/api35-526241c2-hud.png)、[阅读设置](emulator/api35-526241c2-settings.png)和[横屏菜单](emulator/api35-526241c2-land-toolbar.png)的入口与返回路径。结束后复原分辨率、密度、字号与自动旋转。
+
+| 窄屏复测 | 修正前 · `bc71768` | 修正后 · `7e0ff1b` |
+| --- | --- | --- |
+| 320 dp 宽 · 最近 | [「沉没的月台」最后一字另起一行](emulator/api35-f827061d-recent-before.png) | [卷号和副标题分行](emulator/api35-526241c2-recent.png)，[380 dp 时同一行](emulator/api35-526241c2-medium.png)。界面树仍保留完整标题。320 dp 下页码和未下载状态的文字区域中心均为 y = 544 px。 |
+| 320 dp 高 · 阅读设置 | [仅能看到半行阅读模式标题](emulator/api35-f827061d-short-before.png) | [继承状态及首排方向选项完整可见](emulator/api35-526241c2-land-settings.png)。继承项文字边界为 y = 483–537 px，首屏无需滚动。 |
+
+下面按构建保留开发过程中的发现与复测。前序构建覆盖的故障注入场景未在最终包上逐项重跑。
+
+## Air 3 Pro 端到端复查
+
+代码 `bc71768`，独立调试包 `0.7.0-dev-78`，SHA-256 为 `f827061d3ee9661616da15b57ef6e044001d088eb1c9792fc795836dc5e7be60`。黑白模式，合成库 B，有 28 个系列，每套 32 卷，每卷 64 页。以下图片来自同一构建。各项操作通过重新读取界面定位，书架上的测试封面数字只用于对照。
+
+| 入口 | 实际结果 |
+| --- | --- |
+| [主页](device/air3pro-f827061d-home.png) → [库](device/air3pro-f827061d-library.png) | 主页可直接区分第 12 卷和第 01 卷。库中同名的第一部、第二部和番外集各有独立一行。 |
+| [系列](device/air3pro-f827061d-series.png) → [定位](device/air3pro-f827061d-locate.png) | 竖屏改用四列。顶部为 1 已读、2 在读、29 未读，底部为 12/32 卷和 32/64 页。点定位后能看到第 12 卷的描边及「当前卷」。 |
+| [长按第 12 卷](device/air3pro-f827061d-selected.png) → [清空选择](device/air3pro-f827061d-zero.png) | 卷名、页码与封面仍可辨认。再次点选后，界面树中四个底部操作均为 `enabled=false`。 |
+| [继续阅读](device/air3pro-f827061d-page.png) → [阅读菜单](device/air3pro-f827061d-menu.png) | 退出选择并继续，书页大号数字、页脚和滑块均为第 32 页。 |
+| [阅读设置](device/air3pro-f827061d-settings.png) → [显示](device/air3pro-f827061d-display.png) → [页眉与页脚](device/air3pro-f827061d-hud.png) | 可直接看到本册和继承项。编辑器的「时间、页数、Wi-Fi 和电量」有对应位置。逐层返回后仍在同一系列。 |
+
 ## 书架与搜索
 
 | 原有问题 | 操作与实测 |
