@@ -139,6 +139,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
     private val uiPreferences: UiPreferences by injectLazy()
     private var heldFrame: FrameLayout? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            // A page can fail during prefetch, before we put the previous page over it.
+            pager.children.filterIsInstance<PagerPageHolder>().forEach { it.updateErrorVisibility() }
+        }
+    internal val isHoldingPage: Boolean get() = heldFrame != null
     private var heldStatus: ReaderNetworkPanel? = null
     private var rippleTarget: ReaderPage? = null
     private var rippleForward = true
@@ -422,6 +429,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             }
         }
         pager.longTapListener = f@{
+            if (isHoldingPage) return@f false
             if (activity.viewModel.state.value.menuVisible || config.longTapEnabled) {
                 val item = adapter.joinedItems.getOrNull(pager.currentItem)
                 val firstPage = item?.first as? ReaderPage

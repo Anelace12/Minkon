@@ -9,6 +9,7 @@
         <changelogtext>搜尋結果可繼續載入，電子紙可以逐頁翻到最後一套。書架保留標題尾端，將系列和冊名分行顯示。</changelogtext>
         <changelogtext>系列頁顯示已讀、閱讀中、未讀數量，可直接定位續讀冊。首頁同一來源多欄暫時離線時，只需重試一次。</changelogtext>
         <changelogtext>雙頁閱讀顯示起訖頁。展開閱讀選單可開啟書籤清單，也可以檢查並重試待同步的 Komga 進度。</changelogtext>
+        <changelogtext>翻頁失敗並保留上一頁時，輕點中央仍可開啟選單，長按不會操作尚未顯示的頁面。</changelogtext>
         <changelogtext>閱讀設定區分本冊、系列和全域。編輯頁首與頁尾時可以復原隱藏或清空操作。</changelogtext>
         <changelogtext>清除檔案歷史前顯示紀錄數量，保留 Komga 歷史。WebDAV 拉取時會提示沒有備份，推送前檢查未選取的資料。</changelogtext>
         <changelogtext>閱讀器依系列目錄順序切換冊次，首次開啟時會嘗試核對其他裝置的進度。新頁面顯示後即可使用書籤。</changelogtext>

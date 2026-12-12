@@ -4,6 +4,7 @@
         <changelogtext>搜索结果可继续加载，墨水屏可以逐屏翻到最后一套。书架保留标题尾部，把系列和卷名分行显示。</changelogtext>
         <changelogtext>系列页显示已读、在读、未读数量，可直接定位续读卷。主页同一来源多栏暂时离线时，只需重试一次。</changelogtext>
         <changelogtext>双页阅读显示起止页。展开阅读菜单可打开书签列表，也可以检查并重试待同步的 Komga 进度。</changelogtext>
+        <changelogtext>翻页失败并保留上一页时，轻点中央仍可打开菜单，长按不会操作尚未显示的页面。</changelogtext>
         <changelogtext>阅读设置区分本册、系列和全局。页眉与页脚编辑时可以撤销隐藏或清空操作。</changelogtext>
         <changelogtext>清除文件历史前显示记录数量，保留 Komga 历史。WebDAV 拉取时会提示没有备份，推送前检查未选中的数据。</changelogtext>
         <changelogtext>阅读器按系列目录顺序切卷，首次打开时会尝试核对其他设备的进度。新页面显示后即可使用书签。</changelogtext>

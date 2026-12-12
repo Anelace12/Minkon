@@ -952,8 +952,13 @@ class PagerPageHolder(
             with(context) { error?.formattedMessage } ?: context.stringResource(MR.strings.decode_image_error)
         }
 
-        errorLayout?.root?.isVisible = true
+        updateErrorVisibility()
         return errorLayout!!
+    }
+
+    // The held bitmap lets navigation gestures through. Its panel owns retry until it is removed.
+    internal fun updateErrorVisibility() {
+        errorLayout?.root?.isVisible = !viewer.isHoldingPage
     }
 
     /**

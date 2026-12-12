@@ -10,6 +10,7 @@
         <changelogtext>Search beyond the first 100 matches. E Ink search uses the same paged shelf as the library. Series names and volumes have separate lines.</changelogtext>
         <changelogtext>See read, in-progress and unread counts, locate the current volume, and retry a connection once for multiple Home sections.</changelogtext>
         <changelogtext>Spreads show both page numbers. Open the reader menu to find bookmarks or retry pending Komga progress.</changelogtext>
+        <changelogtext>When a page fails to load and the previous page stays visible, tap the center to open the menu. Long presses cannot act on the unseen page.</changelogtext>
         <changelogtext>Reading settings clarify which books are affected. Undo hiding or clearing an item in the header and footer editor.</changelogtext>
         <changelogtext>Review the number of file history entries before clearing. Komga history is kept. WebDAV sync reports missing backups and checks excluded data before uploading.</changelogtext>
         <changelogtext>Volumes follow series order. New volumes check for recent progress on other devices when possible. Bookmarks become available when the new page appears.</changelogtext>
