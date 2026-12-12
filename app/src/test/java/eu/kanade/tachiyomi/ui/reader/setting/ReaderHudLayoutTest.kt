@@ -7,6 +7,19 @@ import org.junit.jupiter.api.Test
 
 class ReaderHudLayoutTest {
     @Test
+    fun wifiReplacesOnlyTheBatteryAtThisPositionWithoutLosingOrderOrStyle() {
+        val slot = HudSlot.BOTTOM_RIGHT
+        val battery = HudItem(HudField.BATTERY, slot, true, 18, 0x404040)
+        val other = battery.copy(slot = HudSlot.TOP_RIGHT)
+        val clock = HudItem(HudField.CLOCK, slot, true)
+        val layout = ReaderHudLayout(true, listOf(battery, clock, other))
+        val combined = layout.showField(HudField.WIFI_BATTERY, slot)
+        assertEquals(listOf(battery.copy(field = HudField.WIFI_BATTERY), clock, other), combined.items)
+        assertEquals(combined, ReaderHudLayout.decode(combined.encode(), layout))
+        assertEquals(layout, combined.showField(HudField.BATTERY, slot))
+    }
+
+    @Test
     fun profileDefaultsAndLegacyMigration() {
         val standard = ReaderHudLayout.defaults(false)
         assertFalse(standard.reserve)

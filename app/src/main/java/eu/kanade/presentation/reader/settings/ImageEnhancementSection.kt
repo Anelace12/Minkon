@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,7 +43,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.CheckboxItem
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SettingsItemsPaddings
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -354,9 +352,9 @@ private fun CpuDetail(
     DetailBackRow(onBack)
 
     EnhancementParamLabel(MR.strings.enhancement_group_cpu)
-    SettingsChipRow {
+    ReaderOptionRow {
         ReaderPreferences.CpuEnhancementModes.forEach { (flag, labelRes) ->
-            FilterChip(
+            ReaderOption(
                 selected = mode == flag,
                 onClick = { setEnhancementMode(preferences, flag) },
                 label = { Text(stringResource(labelRes)) },
@@ -365,9 +363,9 @@ private fun CpuDetail(
     }
 
     EnhancementParamLabel(MR.strings.enhancement_scale)
-    SettingsChipRow {
+    ReaderOptionRow {
         ReaderPreferences.LanczosScaleOptions.forEach { (value, labelRes) ->
-            FilterChip(
+            ReaderOption(
                 selected = scale == value,
                 onClick = { preferences.lanczosScale.set(value) },
                 label = { Text(stringResource(labelRes)) },
@@ -395,11 +393,11 @@ private fun GpuDetail(
     DetailBackRow(onBack)
 
     EnhancementParamLabel(MR.strings.enhancement_detail_model)
-    SettingsChipRow {
+    ReaderOptionRow {
         AiUpscaleModel.entries
             .filter { Waifu2x.isModelSupported(it) }
             .forEach { model ->
-                FilterChip(
+                ReaderOption(
                     selected = mode == 5 && activeModel == model,
                     onClick = { setEnhancementModel(preferences, model) },
                     label = { Text(model.displayLabel()) },
@@ -409,9 +407,9 @@ private fun GpuDetail(
 
     // 分块边长只影响 GPU 路径（NPU 的 tile 由 context 编译期固定）。
     EnhancementParamLabel(MR.strings.pref_ai_tile_size)
-    SettingsChipRow {
+    ReaderOptionRow {
         ReaderPreferences.AiTileSizeOptions.forEach { (value, labelRes) ->
-            FilterChip(
+            ReaderOption(
                 selected = tileSize == value,
                 onClick = { preferences.aiTileSize.set(value) },
                 label = { Text(stringResource(labelRes)) },
@@ -538,12 +536,12 @@ private fun NpuDetail(
     if (activeModel.backend == UpscaleModelSpec.Backend.QNN_HTP) {
         EnhancementParamLabel(MR.strings.enhancement_qnn_power_mode)
         val powerMode by preferences.qnnPowerMode.collectAsState()
-        SettingsChipRow {
+        ReaderOptionRow {
             listOf(
                 0 to MR.strings.enhancement_qnn_power_performance,
                 1 to MR.strings.enhancement_qnn_power_balanced,
             ).forEach { (mode, labelRes) ->
-                FilterChip(
+                ReaderOption(
                     selected = powerMode == mode,
                     onClick = {
                         preferences.qnnPowerMode.set(mode)
@@ -598,9 +596,9 @@ private fun NpuSeriesChips(
     onSelect: (PluginUpscaleModel) -> Unit,
 ) {
     EnhancementParamLabel(series ?: stringResource(MR.strings.enhancement_series_standalone))
-    SettingsChipRow {
+    ReaderOptionRow {
         members.forEach { model ->
-            FilterChip(
+            ReaderOption(
                 selected = model == activeModel,
                 onClick = { onSelect(model) },
                 label = {

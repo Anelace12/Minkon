@@ -66,7 +66,7 @@ private class HudState {
 
     fun valueOf(field: HudField): String = when (field) {
         HudField.CLOCK -> time
-        HudField.BATTERY -> if (chargePct in 0..100) "$chargePct%" else "—"
+        HudField.BATTERY, HudField.WIFI_BATTERY -> hudBatteryLabel(chargePct)
         HudField.SERIES -> series
         HudField.BOOK -> book
         HudField.PAGE -> pageText
@@ -120,7 +120,7 @@ internal fun ReaderHud(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val clock = visible.any { it.field == HudField.CLOCK }
-    val battery = visible.any { it.field == HudField.BATTERY }
+    val battery = visible.any { it.field.showsBattery }
     val liveUpdates = !eink || liveUpdatesOnEink
     val hudState = remember { HudState() }
     hudState.series = series
@@ -173,14 +173,19 @@ internal fun ReaderHud(
 
     if (!show || visible.isEmpty()) return
 
+    val wifi = if (visible.any { it.field == HudField.WIFI_BATTERY }) {
+        rememberHudWifi(liveUpdates, page, refreshTrigger)
+    } else {
+        HudWifiState.UNKNOWN
+    }
     val safe = when {
         !fullscreen -> WindowInsets.systemBars.union(WindowInsets.displayCutout)
         !drawUnderCutout -> WindowInsets.displayCutout
         else -> WindowInsets(0)
     }
     Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
-        if (top > 0.dp) HudBand(layout, 0, hudState::valueOf, Modifier.align(Alignment.TopCenter).height(top))
-        if (bottom > 0.dp) HudBand(layout, 1, hudState::valueOf, Modifier.align(Alignment.BottomCenter).height(bottom))
+        if (top > 0.dp) HudBand(layout, 0, hudState::valueOf, Modifier.align(Alignment.TopCenter).height(top), wifi)
+        if (bottom > 0.dp) HudBand(layout, 1, hudState::valueOf, Modifier.align(Alignment.BottomCenter).height(bottom), wifi)
     }
 }
 
@@ -197,6 +202,7 @@ internal fun HudBand(
     row: Int,
     values: (HudField) -> String,
     modifier: Modifier = Modifier,
+    wifi: HudWifiState = HudWifiState.CONNECTED,
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         val style = layout.band(row)
@@ -214,7 +220,7 @@ internal fun HudBand(
                 val items = layout.items.filter { it.visible && it.slot.ordinal == row * 3 + column }
                 val align = listOf(Alignment.CenterStart, Alignment.Center, Alignment.CenterEnd)[column]
                 Box(Modifier.weight(1f), contentAlignment = align) {
-                    HudContents(items, values, outline = style.background == null)
+                    HudContents(items, values, wifi, background)
                 }
             }
         }
@@ -224,13 +230,34 @@ internal fun HudBand(
 internal fun hudColor(rgb: Int) = Color(rgb or 0xFF000000.toInt())
 
 @Composable
-private fun HudContents(items: List<HudItem>, values: (HudField) -> String, outline: Boolean) {
+private fun HudContents(
+    items: List<HudItem>,
+    values: (HudField) -> String,
+    wifi: HudWifiState,
+    background: Color,
+) {
+    val outline = background == Color.Transparent
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         for (item in items) {
             val title = item.field == HudField.SERIES || item.field == HudField.BOOK
             val cell = if (title && items.size > 1) Modifier.weight(1f, fill = false) else Modifier
             val ink = hudColor(item.color)
             val text = values(item.field)
+            val luminance = ink.luminance()
+            val edge = if (luminance > 0.179f) Color.Black else Color.White
+            if (item.field.showsBattery) {
+                // Keep custom ink, adding a contrasting stroke if a solid band would hide it.
+                val bg = background.luminance()
+                val contrast = (maxOf(luminance, bg) + 0.05f) / (minOf(luminance, bg) + 0.05f)
+                HudBattery(
+                    label = text,
+                    fontSize = item.size.sp,
+                    ink = ink,
+                    outline = edge.takeIf { outline || contrast < 3f },
+                    wifi = wifi.takeIf { item.field == HudField.WIFI_BATTERY },
+                )
+                continue
+            }
             val style = LocalTextStyle.current.copy(
                 color = ink,
                 fontSize = item.size.sp,
@@ -239,7 +266,6 @@ private fun HudContents(items: List<HudItem>, values: (HudField) -> String, outl
             )
             Box(cell, contentAlignment = Alignment.Center) {
                 if (outline) {
-                    val edge = if (ink.luminance() > 0.179f) Color.Black else Color.White
                     Text(
                         text,
                         modifier = Modifier.clearAndSetSemantics {},

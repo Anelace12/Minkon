@@ -1,13 +1,11 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.ui.res.stringResource as androidString
 import eu.kanade.tachiyomi.R
@@ -80,13 +78,13 @@ fun ReaderSettingsDialog(
                 1 -> GeneralPage(screenModel)
                 2 -> {
                     var enhance by rememberSaveable { mutableStateOf(false) }
-                    SettingsChipRow(modifier = Modifier.selectableGroup()) {
-                        FilterChip(
+                    ReaderOptionRow(modifier = Modifier.selectableGroup()) {
+                        ReaderOption(
                             selected = !enhance,
                             onClick = { enhance = false },
                             label = { Text(stringResource(MR.strings.custom_filter)) },
                         )
-                        FilterChip(
+                        ReaderOption(
                             selected = enhance,
                             onClick = { enhance = true },
                             label = { Text(stringResource(MR.strings.pref_image_enhancement_group)) },

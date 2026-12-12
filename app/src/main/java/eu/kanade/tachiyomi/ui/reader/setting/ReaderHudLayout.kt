@@ -1,6 +1,10 @@
 package eu.kanade.tachiyomi.ui.reader.setting
 
-internal enum class HudField { CLOCK, BATTERY, PAGE, PERCENT, SERIES, BOOK }
+internal enum class HudField {
+    CLOCK, BATTERY, PAGE, PERCENT, SERIES, BOOK, WIFI_BATTERY;
+
+    val showsBattery get() = this == BATTERY || this == WIFI_BATTERY
+}
 
 internal enum class HudSlot { TOP_LEFT, TOP_CENTER, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_CENTER, BOTTOM_RIGHT }
 
@@ -86,6 +90,17 @@ internal data class ReaderHudLayout(
 
     fun add(field: HudField, slot: HudSlot): ReaderHudLayout =
         item(slot, field)?.let { update(it.copy(visible = true)) } ?: copy(items = items + HudItem(field, slot, true))
+
+    /** The battery variants share one place in the reading order, including custom type and ink. */
+    fun showField(field: HudField, slot: HudSlot): ReaderHudLayout {
+        if (!field.showsBattery) return add(field, slot)
+        val prior = items.firstOrNull { it.slot == slot && it.visible && it.field.showsBattery }
+            ?: return add(field, slot)
+        return copy(
+            items = items.filterNot { it.slot == slot && it.field.showsBattery && it != prior }
+                .map { if (it == prior) it.copy(field = field) else it },
+        )
+    }
 
     fun remove(field: HudField, slot: HudSlot): ReaderHudLayout =
         copy(items = items.filterNot { it.field == field && it.slot == slot })

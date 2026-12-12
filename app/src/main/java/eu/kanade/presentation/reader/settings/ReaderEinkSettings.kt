@@ -1,7 +1,6 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
@@ -13,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,7 +28,6 @@ import eu.kanade.tachiyomi.util.system.RippleSpeed
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.HeadingItem
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -193,10 +190,9 @@ private fun <T> EinkChoice(
 ) {
     if (inReader) {
         HeadingItem(title)
-        SettingsChipRow(modifier = Modifier.selectableGroup()) {
+        ReaderOptionRow(modifier = Modifier.selectableGroup()) {
             for ((option, label) in entries) {
-                FilterChip(
-                    modifier = Modifier.heightIn(min = 48.dp),
+                ReaderOption(
                     selected = value == option,
                     onClick = { onValueChange(option) },
                     label = { Text(label) },

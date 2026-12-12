@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -22,7 +21,6 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.CheckboxItem
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SettingsItemsPaddings
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -124,9 +122,9 @@ internal fun AiAdvancedOptions(preferences: ReaderPreferences) {
         // 线稿更软，按网点粗细取舍。
         val strength by preferences.aiAreaDownscaleStrength.collectAsState()
         EnhancementParamLabel(MR.strings.ai_area_downscale_strength)
-        SettingsChipRow {
+        ReaderOptionRow {
             ReaderPreferences.AiAreaDownscaleStrengthOptions.forEach { (value, labelRes) ->
-                FilterChip(
+                ReaderOption(
                     selected = strength == value,
                     onClick = { preferences.aiAreaDownscaleStrength.set(value) },
                     label = { Text(stringResource(labelRes)) },

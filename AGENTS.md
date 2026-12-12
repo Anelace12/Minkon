@@ -19,8 +19,10 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 | 首启、来源、最近、主页与库 | [Komga UI](app/src/main/java/app/mihonsy/komga/ui/) 中的 `KomgaLauncherActivity`、`OnboardingActivity`、`AddSourceFlow`、`KomgaMainActivity`、`RecentDashboard` 和 `LibraryShelfSnapshots`。系列和分区分别看 `KomgaSeriesActivity`、`KomgaSectionListActivity`。 |
 | 请求、开卷及进度 | [komga-data](komga-data/src/main/java/app/mihonsy/komga/data/) → [KomgaReaderLauncher](app/src/main/java/app/mihonsy/komga/ui/KomgaReaderLauncher.kt) → [阅读器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/) 的 `ReaderActivity`、`ReaderViewModel`、`RenderedPageProgress` 和 `KomgaResumePrompt`。本机日志及补传见 [BookProgress](app/src/main/java/app/mihonsy/komga/data/sync/BookProgress.kt)。 |
 | 断网、翻页与面板 | [加载器](app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/) 中的 `ChapterLoader`、`KomgaPageLoader` 和 `KomgaRecovery`，以及 [分页显示与预加载](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/)、[灰阶](app/src/main/java/eu/kanade/tachiyomi/util/eink/EinkGray.kt)、[掌阅刷新](app/src/main/java/eu/kanade/tachiyomi/util/system/IReaderPageRipple.kt)。 |
-| 阅读设置 | [ReaderSettingsDialog](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderSettingsDialog.kt) 的「阅读」管理本册、系列、全局与继承值。「显示」调整界面，「图像」切换滤镜和增强，「高级」提供其他选项。墨水屏模式另有「墨水屏」，与「设置 → 阅读 → E-Ink」共用 `ReaderEinkSettings`。页眉页脚从阅读器顶栏进入。 |
+| 阅读设置 | [ReaderSettingsDialog](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderSettingsDialog.kt) 的「阅读」管理本册、系列、全局与继承值。「显示」调整界面，「图像」切换滤镜和增强，「高级」提供其他选项。墨水屏模式另有「墨水屏」，与「设置 → 阅读 → E-Ink」共用 `ReaderEinkSettings`。[页眉与页脚](app/src/main/java/eu/kanade/presentation/reader/settings/ReaderHudEditor.kt)可从阅读器顶栏或「显示」进入。核对电量与 Wi-Fi 组合项互换时保留字号、颜色和位置，墨水屏默认无常驻网络监听。 |
 | 存储、备份与下载 | [应用数据](app/src/main/java/app/mihonsy/komga/data/) 中的 `KomgaDbBridge`、`download/`、`backup/`、`webdav/`，以及 [SQLDelight](data/src/main/sqldelight/)、[本地来源](source-local/)。[系统设置入口](settings-entry/README.md) 为独立 APK。 |
+
+图标源文件为 [minkon-mark.svg](app/artwork/minkon-mark.svg)。修改后使用 librsvg 和 `python3 tools/render_launcher.py` 同步桌面、启动画面和 README 图标，核对正式版白底及调试版黑底 DEV 标记。
 
 ## 构建和验证
 

@@ -2,11 +2,9 @@ package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +32,6 @@ import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.HeadingItem
 import tachiyomi.presentation.core.components.SliderItem
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -75,10 +72,9 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
         style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
     )
-    SettingsChipRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
+    ReaderOptionRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
         ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.forEach { mode ->
-            FilterChip(
-                modifier = Modifier.heightIn(min = 48.dp),
+            ReaderOption(
                 selected = mode == readingMode,
                 onClick = { screenModel.setModeAt(scope, mode) },
                 label = {
@@ -92,10 +88,9 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
         }
     }
 
-    SettingsChipRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
+    ReaderOptionRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
         ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.forEach { option ->
-            FilterChip(
-                modifier = Modifier.heightIn(min = 48.dp),
+            ReaderOption(
                 selected = option == orientation,
                 onClick = { screenModel.setOrientationAt(scope, option) },
                 label = {
@@ -117,9 +112,9 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     rememberSaveableStateHolder().SaveableStateProvider(scope) {
         var shortcutChoice by rememberSaveable(scope) { mutableStateOf(ViewerSettingsShortcutChoice.AUTO) }
         val selectedSettings = shortcutChoice.resolve(scope, automaticSettings)
-        SettingsChipRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
+        ReaderOptionRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
             ViewerSettingsShortcut.entries.forEach { option ->
-                FilterChip(
+                ReaderOption(
                     selected = option == selectedSettings,
                     onClick = { shortcutChoice = toggleViewerSettingsShortcut(selectedSettings, option) },
                     label = { Text(androidStringResource(option.label)) },
@@ -215,9 +210,9 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
     )
 
     val imageScaleType by screenModel.preferences.imageScaleType.collectAsState()
-    SettingsChipRow(MR.strings.pref_image_scale_type) {
+    ReaderOptionRow(MR.strings.pref_image_scale_type) {
         ReaderPreferences.ImageScaleType.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = imageScaleType == index + 1,
                 onClick = { screenModel.preferences.imageScaleType.set(index + 1) },
                 label = { Text(stringResource(it)) },
@@ -226,9 +221,9 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
     }
 
     val zoomStart by screenModel.preferences.zoomStart.collectAsState()
-    SettingsChipRow(MR.strings.pref_zoom_start) {
+    ReaderOptionRow(MR.strings.pref_zoom_start) {
         ReaderPreferences.ZoomStart.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = zoomStart == index + 1,
                 onClick = { screenModel.preferences.zoomStart.set(index + 1) },
                 label = { Text(stringResource(it)) },
@@ -238,9 +233,9 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
 
     // SY -->
     val pageLayout by screenModel.preferences.pageLayout.collectAsState()
-    SettingsChipRow(SYMR.strings.page_layout) {
+    ReaderOptionRow(SYMR.strings.page_layout) {
         ReaderPreferences.PageLayouts.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = pageLayout == index,
                 onClick = { screenModel.preferences.pageLayout.set(index) },
                 label = { Text(stringResource(it)) },
@@ -264,9 +259,9 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
         // Komiho: 深度裁剪改成「无 / 深度裁剪边缘」二选一 —— 它本质是裁边档位的强度，
         // 用 chip 表达比一个独立开关更清楚（关掉裁边时整行不出现，见上面）。
         val cropAggressive by screenModel.preferences.cropBordersAggressive.collectAsState()
-        SettingsChipRow {
+        ReaderOptionRow {
             listOf(false, true).forEach { aggressive ->
-                FilterChip(
+                ReaderOption(
                     selected = cropAggressive == aggressive,
                     onClick = { screenModel.preferences.cropBordersAggressive.set(aggressive) },
                     label = {
@@ -328,13 +323,13 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
     )
 
     // Komiho (2026-10-25): 翻页方式是「翻页动画」的直接下文 —— 不另起标题行，
-    // chip 紧贴在上面那一项下面（SettingsChipRow 传 null 即不画标题）。
+    // chip 紧贴在上面那一项下面（ReaderOptionRow 传 null 即不画标题）。
     // 点击翻页时长已固定 400ms（见 PagerConfig.TAP_FLIP_DURATION_MS），没有滑条。
     if (!pageTransitionsLocked && pageTransitionsPager) {
         val turnStyle by screenModel.preferences.pageTurnStyle.collectAsState()
-        SettingsChipRow {
+        ReaderOptionRow {
             listOf(0, 1, 2).forEach { style ->
-                FilterChip(
+                ReaderOption(
                     selected = turnStyle == style,
                     onClick = { screenModel.preferences.pageTurnStyle.set(style) },
                     label = {
@@ -365,9 +360,9 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
     )
 
     val centerMarginType by screenModel.preferences.centerMarginType.collectAsState()
-    SettingsChipRow(SYMR.strings.pref_center_margin) {
+    ReaderOptionRow(SYMR.strings.pref_center_margin) {
         ReaderPreferences.CenterMarginTypes.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = centerMarginType == index,
                 onClick = { screenModel.preferences.centerMarginType.set(index) },
                 label = { Text(stringResource(it)) },
@@ -394,9 +389,9 @@ private fun ColumnScope.WebtoonViewerSettings(screenModel: ReaderSettingsScreenM
 
     // MihonSY -->
     val webtoonTapScrollDistance by screenModel.preferences.webtoonTapScrollDistance.collectAsState()
-    SettingsChipRow(MR.strings.pref_webtoon_tap_scroll_distance) {
+    ReaderOptionRow(MR.strings.pref_webtoon_tap_scroll_distance) {
         ReaderPreferences.WebtoonTapScrollDistance.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = webtoonTapScrollDistance == index,
                 onClick = { screenModel.preferences.webtoonTapScrollDistance.set(index) },
                 label = { Text(stringResource(it)) },
@@ -406,9 +401,9 @@ private fun ColumnScope.WebtoonViewerSettings(screenModel: ReaderSettingsScreenM
 
     // Komiho: webtoon 预取深度（1=当前行为，2/3=加大预取提前解码，缓解 NPU 增强黑屏）
     val webtoonPrefetchDepth by screenModel.preferences.webtoonPrefetchDepth.collectAsState()
-    SettingsChipRow(MR.strings.pref_webtoon_prefetch_depth) {
+    ReaderOptionRow(MR.strings.pref_webtoon_prefetch_depth) {
         ReaderPreferences.WebtoonPrefetchDepth.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = webtoonPrefetchDepth == index + 1,
                 onClick = { screenModel.preferences.webtoonPrefetchDepth.set(index + 1) },
                 label = { Text(stringResource(it)) },
@@ -490,9 +485,9 @@ private fun ColumnScope.WebtoonViewerSettings(screenModel: ReaderSettingsScreenM
     // v2 速度档位（每屏基准时长，越小越快）——只在 v2 开启时显示
     if (pageTransitionsWebtoonV2) {
         val pageTransitionsV2Speed by screenModel.preferences.pageTransitionsV2Speed.collectAsState()
-        SettingsChipRow(SYMR.strings.pref_page_transitions_v2_speed) {
+        ReaderOptionRow(SYMR.strings.pref_page_transitions_v2_speed) {
             ReaderPreferences.PageTransitionsV2Speeds.map { speed ->
-                FilterChip(
+                ReaderOption(
                     selected = pageTransitionsV2Speed == speed,
                     onClick = { screenModel.preferences.pageTransitionsV2Speed.set(speed) },
                     label = { Text("${speed}ms") },
@@ -557,9 +552,9 @@ private fun ColumnScope.TapZonesItems(
     invertMode: ReaderPreferences.TappingInvertMode,
     onSelectInvertMode: (ReaderPreferences.TappingInvertMode) -> Unit,
 ) {
-    SettingsChipRow(MR.strings.pref_viewer_nav) {
+    ReaderOptionRow(MR.strings.pref_viewer_nav) {
         ReaderPreferences.TapZones.mapIndexed { index, it ->
-            FilterChip(
+            ReaderOption(
                 selected = selected == index,
                 onClick = { onSelect(index) },
                 label = { Text(stringResource(it)) },
@@ -568,9 +563,9 @@ private fun ColumnScope.TapZonesItems(
     }
 
     if (selected != 5) {
-        SettingsChipRow(MR.strings.pref_read_with_tapping_inverted) {
+        ReaderOptionRow(MR.strings.pref_read_with_tapping_inverted) {
             ReaderPreferences.TappingInvertMode.entries.map {
-                FilterChip(
+                ReaderOption(
                     selected = it == invertMode,
                     onClick = { onSelectInvertMode(it) },
                     label = { Text(stringResource(it.titleRes)) },

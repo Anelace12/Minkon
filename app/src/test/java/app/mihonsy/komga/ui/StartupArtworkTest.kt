@@ -41,6 +41,25 @@ class StartupArtworkTest {
     }
 
     @Test
+    fun regeneratedDebugIconsKeepTheirDarkBackgroundAndDistinctForeground() {
+        for (density in listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")) {
+            for (name in listOf("ic_launcher", "ic_launcher_round")) {
+                val suffix = "res/mipmap-$density/$name.png"
+                val release = ImageIO.read(File(src, "main/$suffix"))
+                val debug = ImageIO.read(File(src, "debug/$suffix"))
+                assertEquals(release.width, debug.width)
+                val x = debug.width / 2
+                val y = debug.height / 10
+                assertEquals(0xffffff, release.getRGB(x, y) and 0xffffff)
+                assertEquals(0x111111, debug.getRGB(x, y) and 0xffffff)
+            }
+        }
+        val folder = File(src, "debug/res/drawable-nodpi")
+        val splash = File(folder, "ic_launcher_foreground.png").readBytes()
+        assertFalse(splash.contentEquals(File(folder, "ic_launcher_debug_foreground.png").readBytes()))
+    }
+
+    @Test
     fun nightMarkUsesIdenticalGeometryAndNoColorGradients() {
         val day = ImageIO.read(File(src, "main/res/drawable-nodpi/ic_launcher_foreground.png"))
         val night = ImageIO.read(File(src, "main/res/drawable-night-nodpi/minkon_splash_mark.png"))

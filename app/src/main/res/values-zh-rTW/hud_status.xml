@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_hud_wifi_battery">Wi‑Fi 和電量</string>
+    <string name="reader_hud_wifi_connected">Wi‑Fi 已連線</string>
+    <string name="reader_hud_wifi_disconnected">Wi‑Fi 未連線</string>
+    <string name="reader_hud_wifi_unknown">Wi‑Fi 狀態未知</string>
+    <string name="reader_hud_battery_level">電量 %1$s</string>
+    <string name="reader_hud_battery_unknown">電量未知</string>
+    <string name="reader_hud_wifi_battery_description">%1$s，%2$s</string>
+    <string name="reader_hud_page_short">頁碼</string>
+    <string name="reader_hud_wifi_short">Wi‑Fi + %</string>
+</resources>

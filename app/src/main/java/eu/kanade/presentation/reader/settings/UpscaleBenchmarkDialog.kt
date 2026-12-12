@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -102,7 +101,7 @@ private fun UpscaleBenchmarkDialog(preferences: ReaderPreferences, viewport: (su
                 Text(stringResource(R.string.bench_method), style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (percent in listOf(150, 200, 250, 300)) {
-                        FilterChip(
+                        ReaderOption(
                             selected = scale == percent, enabled = job == null,
                             onClick = { if (scale != percent) { scale = percent; report = null; error = null } },
                             label = { Text("${percent / 100f}×") },

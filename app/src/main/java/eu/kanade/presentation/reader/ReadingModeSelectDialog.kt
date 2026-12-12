@@ -3,11 +3,11 @@ package eu.kanade.presentation.reader
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectableGroup
+import eu.kanade.presentation.reader.settings.ReaderOption
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.foundation.lazy.grid.items
@@ -110,24 +110,20 @@ private fun DialogContent(
 internal fun ScopeSelector(scope: ReaderSettingScope, chapter: String, series: String, onChange: (ReaderSettingScope) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Text(stringResource(SYMR.strings.reader_scope_heading), style = MaterialTheme.typography.titleSmall)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            for ((index, item) in ReaderSettingScope.entries.withIndex()) {
-                SegmentedButton(
-                    selected = item == scope, onClick = { onChange(item) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = SegmentedButtonDefaults.itemShape(index, ReaderSettingScope.entries.size),
-                    colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = MaterialTheme.colorScheme.onSurface,
-                        activeContentColor = MaterialTheme.colorScheme.surface,
-                    ),
-                    icon = {},
-                ) {
-                    Text(stringResource(when (item) {
-                        ReaderSettingScope.BOOK -> SYMR.strings.reader_scope_book
-                        ReaderSettingScope.SERIES -> SYMR.strings.reader_scope_series
-                        ReaderSettingScope.GLOBAL -> SYMR.strings.reader_scope_global
-                    }))
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (item in ReaderSettingScope.entries) {
+                val name = when (item) {
+                    ReaderSettingScope.BOOK -> SYMR.strings.reader_scope_book
+                    ReaderSettingScope.SERIES -> SYMR.strings.reader_scope_series
+                    ReaderSettingScope.GLOBAL -> SYMR.strings.reader_scope_global
                 }
+                ReaderOption(
+                    selected = item == scope,
+                    onClick = { onChange(item) },
+                    modifier = Modifier.weight(1f),
+                    fill = true,
+                    label = { Text(stringResource(name)) },
+                )
             }
         }
         val description = when (scope) {
@@ -135,7 +131,7 @@ internal fun ScopeSelector(scope: ReaderSettingScope, chapter: String, series: S
             ReaderSettingScope.SERIES -> "${stringResource(SYMR.strings.reader_scope_series)} · $series"
             ReaderSettingScope.GLOBAL -> stringResource(SYMR.strings.reader_scope_global_summary)
         }
-        Text(description, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(description, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

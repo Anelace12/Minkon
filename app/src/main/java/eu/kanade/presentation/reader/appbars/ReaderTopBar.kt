@@ -6,7 +6,10 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SyncProblem
-import androidx.compose.material.icons.outlined.ViewDay
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -76,12 +79,17 @@ fun ReaderTopBar(
                 }
             }
             val hudLabel = androidStringResource(R.string.reader_hud_title)
-            if (compact) {
-                IconButton(onClick = onEditHud) {
-                    Icon(Icons.Outlined.ViewDay, contentDescription = hudLabel)
+            val hudIcon = painterResource(R.drawable.ic_reader_header_footer)
+            val showLabel = !compact && (onReviewProgress == null || LocalConfiguration.current.screenWidthDp >= 640) &&
+                LocalDensity.current.fontScale <= 1.3f
+            if (!showLabel) {
+                IconButton(onClick = onEditHud, modifier = Modifier.size(48.dp)) {
+                    Icon(hudIcon, contentDescription = hudLabel)
                 }
             } else {
                 TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(hudIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(hudLabel, maxLines = 1)
                 }
             }

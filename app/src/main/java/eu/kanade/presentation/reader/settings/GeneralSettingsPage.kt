@@ -2,7 +2,6 @@ package eu.kanade.presentation.reader.settings
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,7 +18,6 @@ import eu.kanade.tachiyomi.util.system.hasDisplayCutout
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.CheckboxItem
-import tachiyomi.presentation.core.components.SettingsChipRow
 import tachiyomi.presentation.core.components.SliderItem
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
@@ -47,13 +45,14 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     val einkMode by uiPreferences.einkMode.collectAsState()
 
+    ReaderHudEditorButton(screenModel.preferences, einkMode)
     val monochrome = monochromeEinkActive()
     if (monochrome || !einkMode) {
         val themePref = if (monochrome) screenModel.preferences.monochromeBackground else screenModel.preferences.readerTheme
         val readerTheme by themePref.collectAsState()
-        SettingsChipRow(MR.strings.pref_reader_theme) {
+        ReaderOptionRow(MR.strings.pref_reader_theme) {
             themes.filter { !monochrome || it.second in 0..2 }.forEach { (labelRes, value) ->
-                FilterChip(
+                ReaderOption(
                     selected = readerTheme == value,
                     onClick = { themePref.set(value) },
                     label = { Text(stringResource(labelRes)) },
@@ -62,12 +61,11 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
         }
     }
 
-    ReaderHudEditorButton(screenModel.preferences, einkMode)
     val titlePref = screenModel.preferences.readerTitleUseMetadata
     val showMetadata by titlePref.collectAsState()
-    SettingsChipRow(SYMR.strings.reader_title_source) {
+    ReaderOptionRow(SYMR.strings.reader_title_source) {
         for ((value, label) in listOf(true to SYMR.strings.reader_title_metadata, false to SYMR.strings.reader_title_filename)) {
-            FilterChip(
+            ReaderOption(
                 selected = showMetadata == value,
                 onClick = { titlePref.set(value) },
                 label = { Text(stringResource(label)) },
@@ -99,10 +97,11 @@ internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
 internal fun ColumnScope.AdvancedReaderSettings(screenModel: ReaderSettingsScreenModel) {
     val verticalNavigatorModes by screenModel.preferences.verticalNavigator.collectAsState()
 
-    SettingsChipRow(MR.strings.pref_vertical_navigator) {
+    ReaderOptionRow(MR.strings.pref_vertical_navigator) {
         ReadingMode.entries.filter { it != ReadingMode.DEFAULT }.forEach { mode ->
-            FilterChip(
+            ReaderOption(
                 selected = verticalNavigatorModes.contains(mode),
+                role = androidx.compose.ui.semantics.Role.Checkbox,
                 onClick = {
                     val newModes = if (verticalNavigatorModes.contains(mode)) {
                         verticalNavigatorModes - mode
@@ -195,9 +194,9 @@ private fun ColumnScope.FlashSettings(screenModel: ReaderSettingsScreenModel) {
             },
             pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
-        SettingsChipRow(MR.strings.pref_flash_with) {
+        ReaderOptionRow(MR.strings.pref_flash_with) {
             flashColors.map { (labelRes, value) ->
-                FilterChip(
+                ReaderOption(
                     selected = flashColor == value,
                     onClick = { flashColorPref.set(value) },
                     label = { Text(stringResource(labelRes)) },
