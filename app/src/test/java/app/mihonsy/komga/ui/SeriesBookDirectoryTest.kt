@@ -4,6 +4,7 @@ import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.PageableDto
 import app.mihonsy.komga.data.model.ReadProgressDto
+import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import io.mockk.coEvery
@@ -19,6 +20,74 @@ class SeriesBookDirectoryTest {
     private val client = mockk<KomgaApiClient>()
     private val sort = "metadata.numberSort,desc"
     private val books = (205 downTo 1).map { BookDto("b$it", "Book $it", number = it) }
+
+    @Test
+    fun offlineReturnShowsLastRenderedPageEvenWhenTheSeriesRequestFails() {
+        val remote = books.first().copy(readProgress = ReadProgressDto(8, false))
+        val original = listOf(remote)
+        val cached = SeriesDirectory(SeriesDto("series", "Title"), original, original)
+        val displayed = mutableListOf<SeriesDirectory>()
+        coEvery { client.getSeriesDetail("series") } coAnswers {
+            assertEquals(10, displayed.single().books.single().readProgress?.page)
+            throw IOException("503")
+        }
+        assertThrows(IOException::class.java) {
+            runBlocking {
+                refreshSeriesDirectory(
+                    client, "series", sort, null, cached,
+                    project = { rows ->
+                        projectSeriesProgress(rows, { "account/$it" }, {
+                            BookProgress(baseline = Position(8), pending = Position(10))
+                        }) { emptyMap() }
+                    },
+                    publish = { displayed.add(it) },
+                )
+            }
+        }
+        val result = displayed.single()
+        assertEquals(10, seriesShelfSummary(result.books).target?.readProgress?.page)
+        assertEquals(8, result.remoteBooks.single().readProgress?.page)
+        assertEquals(8, cached.books.single().readProgress?.page)
+    }
+
+    @Test
+    fun retryStartsFromOriginalRowsAndOnlyReplacesThemAfterACompleteResponse() = runBlocking {
+        val raw = listOf(books[0].copy(readProgress = ReadProgressDto(8, false)))
+        val previous = SeriesDirectory(
+            SeriesDto("series", "Old"), raw,
+            listOf(books[0].copy(readProgress = ReadProgressDto(10, false))),
+        )
+        val results = mutableListOf<SeriesDirectory>()
+        val fresh = listOf(books[1], books[0])
+        coEvery { client.getSeriesDetail("series") } returns SeriesDto("series", "New")
+        coEvery { client.getSeriesBooks("series", 0, 200, null, sort) } returns
+            PageableDto(fresh, totalElements = 2, totalPages = 1)
+        refreshSeriesDirectory(
+            client, "series", sort, null, previous,
+            project = { rows -> rows },
+            publish = { results.add(it) },
+        )
+        assertEquals(listOf("Old", "New"), results.map { it.series.name })
+        assertEquals(raw, results.first().books)
+        assertEquals(fresh, results.last().books)
+    }
+
+    @Test
+    fun failedFirstLoadDoesNotPublishAnEmptyOrPartialDirectory() {
+        coEvery { client.getSeriesDetail("series") } returns SeriesDto("series", "New")
+        coEvery { client.getSeriesBooks("series", 0, 200, "UNREAD", sort) } returns
+            PageableDto(books.take(200), totalElements = 205, totalPages = 2)
+        coEvery { client.getSeriesBooks("series", 1, 200, "UNREAD", sort) } throws IOException("503")
+        assertThrows(IOException::class.java) {
+            runBlocking {
+                refreshSeriesDirectory(
+                    client, "series", sort, "UNREAD", null,
+                    project = { error("No complete input") },
+                    publish = { error("No previous directory") },
+                )
+            }
+        }
+    }
 
     @Test
     fun recentOfflineVolumeUsesScopedLocalTimeAndPositionsWithoutWritingAnythingBack() = runBlocking {

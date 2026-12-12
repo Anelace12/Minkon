@@ -86,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.AuthorDto
-import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
 
 /**
@@ -170,7 +169,7 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
 
     var refreshRevision by remember(client, seriesId) { androidx.compose.runtime.mutableIntStateOf(0) }
     var directory by remember(client, seriesId, bookSort, readFilter) {
-        mutableStateOf<Pair<SeriesDto, List<BookDto>>?>(null)
+        mutableStateOf<SeriesDirectory?>(null)
     }
     var error by remember(client, seriesId, bookSort, readFilter) { mutableStateOf<Int?>(null) }
     fun refresh() { refreshRevision++ }
@@ -178,14 +177,17 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
     LaunchedEffect(client, seriesId, bookSort, readFilter, refreshRevision) {
         error = null
         try {
-            val detail = client.getSeriesDetail(seriesId)
-            val entries = fetchSeriesBookDirectory(client, seriesId, bookSort.komgaSort, readFilter.komgaValue)
-            // Match the reader's local-first position without writing the projection back to Komga.
-            directory = detail to withContext(Dispatchers.IO) {
-                projectSeriesProgress(entries, { client.bookUrl(it) }, journal::read) { urls ->
-                    Injekt.get<HistoryRepository>().readTimesForChapters(KomgaSource.ID, urls)
-                }
-            }
+            refreshSeriesDirectory(
+                client, seriesId, bookSort.komgaSort, readFilter.komgaValue, directory,
+                project = { entries ->
+                    withContext(Dispatchers.IO) {
+                        projectSeriesProgress(entries, client::bookUrl, journal::read) { urls ->
+                            Injekt.get<HistoryRepository>().readTimesForChapters(KomgaSource.ID, urls)
+                        }
+                    }
+                },
+                publish = { directory = it },
+            )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (ex: Exception) {
@@ -210,8 +212,8 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    val series = directory?.first
-    val books = directory?.second.orEmpty()
+    val series = directory?.series
+    val books = directory?.books.orEmpty()
     val shelf = remember(books) { seriesShelfSummary(books) }
     val nextBook = shelf.target
     val marker = when {
