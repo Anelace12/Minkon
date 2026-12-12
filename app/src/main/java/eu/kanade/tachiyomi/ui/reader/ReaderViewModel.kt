@@ -766,6 +766,7 @@ class ReaderViewModel @JvmOverloads constructor(
         chapter: ReaderChapter,
         // SY -->
         page: Int? = null,
+        fromDirectory: Boolean = false,
         // SY <--
     ): ViewerChapters {
         // SY --> Komiho: 每次加载章节先复位缓存进度（0f = 转圈；有整本下载时由加载器逐步上报）。
@@ -775,7 +776,13 @@ class ReaderViewModel @JvmOverloads constructor(
         _chapterOpening.value = true
         _openingChapterId = chapter.chapter.id
         // SY <--
+        if (fromDirectory) chapter.stateFlow.first { it != ReaderChapter.State.Loading }
         loader.loadChapter(chapter /* SY --> */, page/* SY <-- */)
+        if (fromDirectory) {
+            chapter.resumeFromDirectory(incognitoMode, state.value.komgaDirectoryProgress[chapter.chapter.url]?.position) {
+                ProgressJournal(Injekt.get<Application>()).read(it)
+            }
+        }
         // Komiho: 换章后重置「会话起始页」——每一章都重新判断用户是否已开始阅读。
         sessionStartPage = -1
         // SY --> Komiho: 整本下载已在 loader.loadChapter 内完成，其后只剩页面解码，不再属于「缓存中」。
@@ -821,6 +828,7 @@ class ReaderViewModel @JvmOverloads constructor(
         withIOContext { downloadManagerHandle.prepareReaderQueue(Injekt.get<Application>(), currentId) }
         withUIContext {
             chapterToDownload = downloadManagerHandle.cancelForReader(currentId)
+            directoryChapter = chapter.takeIf { fromDirectory }
             mutableState.update {
                 // Add new references first to avoid unnecessary recycling
                 newChapters.ref()
@@ -871,24 +879,33 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
+    private var directoryChapter: ReaderChapter? = null
+
+    internal fun consumeDirectoryOpen(chapter: ReaderChapter): Boolean {
+        if (chapter !== directoryChapter || chapter !== getCurrentChapter()) return false
+        directoryChapter = null
+        return true
+    }
+
     fun loadNewChapterFromDialog(chapter: Chapter) {
         viewModelScope.launchIO {
             val newChapter = chapterList.firstOrNull { it.chapter.id == chapter.id } ?: return@launchIO
-            loadAdjacent(newChapter)
+            if (newChapter === getCurrentChapter()) return@launchIO
+            loadAdjacent(newChapter, fromDirectory = manga?.source == KomgaSource.ID)
         }
     }
 
     /**
      * Called when the user is going to load the prev/next chapter through the toolbar buttons.
      */
-    private suspend fun loadAdjacent(chapter: ReaderChapter): ReaderChapter? {
+    private suspend fun loadAdjacent(chapter: ReaderChapter, fromDirectory: Boolean = false): ReaderChapter? {
         val loader = loader ?: return null
 
         logcat { "Loading adjacent ${chapter.chapter.url}" }
 
         mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
         try {
-            return withIOContext { loadChapter(loader, chapter).currChapter }
+            return withIOContext { loadChapter(loader, chapter, fromDirectory = fromDirectory).currChapter }
         } catch (e: Throwable) {
             if (e is CancellationException) {
                 throw e

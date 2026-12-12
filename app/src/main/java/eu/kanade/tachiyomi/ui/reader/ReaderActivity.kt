@@ -412,7 +412,10 @@ class ReaderActivity : BaseActivity() {
                 // 还没解码）完成 —— 否则会「先按页漫把首页解码出来、再切条漫重建」，白解码一遍。
                 // 内部只探已 Ready 的页且有预算上限，在线源会立即返回（不等待），不会拖首屏。
                 val autoChanged = viewModel.preResolveAutoWebtoon(chapters.currChapter)
-                if (autoChanged || installedViewerMode != viewModel.getMangaReadingMode()) {
+                // Both viewers apply requestedPage on first layout. A directory jump must not
+                // briefly select and persist the old adapter offset in the new chapter.
+                val directoryOpen = viewModel.consumeDirectoryOpen(chapters.currChapter)
+                if (directoryOpen || autoChanged || installedViewerMode != viewModel.getMangaReadingMode()) {
                     updateViewer()
                 }
                 setOrientation(viewModel.getMangaOrientation())
