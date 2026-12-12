@@ -1,47 +1,68 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon 的猫与书图标"></p>
 <h1 align="center">Minkon</h1>
-<p align="center">在 Android 手机、平板和墨水屏上阅读 Komga 书库、本地与 NAS 漫画。</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk"><strong>下载阅读器 0.4.0</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.4.0">版本说明</a> · <a href="README.en.md">English</a></p>
+<p align="center">为墨水屏设计的 Android 漫画阅读器，也适用于手机和平板。</p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/latest"><strong>下载最新正式版</strong></a> · <a href="release-notes/v0.5.0.md">0.5.0 更新说明</a> · <a href="README.en.md">English</a></p>
 
-## 关于 Minkon
-
-Minkon 源于在掌阅 Air 3 Pro 上阅读个人 Komga 书库的需求，重点改进墨水屏上的排版、书架浏览和翻页体验。
-
-Minkon 基于 Komiho，沿用上游的 Komga 书库、进度同步、整册下载，以及本地、SMB 和 WebDAV 阅读。左右翻页、双页和条漫等操作延续了 Mihon 系列的阅读习惯。
-
-**适用设备**　Android 8.0 及以上、ARM64 或 ARMv7 的设备。黑白墨水屏、彩墨屏、普通手机和平板共用一个 APK。首次打开时选显示模式，以后也能在「设置 → 外观」里换。
-
-## 在墨水屏上读得更自在
-
-**读漫画时也能看眼时间。** 点一下屏幕中央，顶部就有「页眉与页脚」。比如，左上角显示时间，页脚中央显示页码，右下角显示电量。同一项也可以放在两处。上下两栏共六格，字号、顺序、文字和底色都能调。想让信息离画面远一点，就给栏位留白；想多用一点屏幕，就叠在画面上。
-
-**黑白屏和彩墨屏，各用各的设置。** 黑白模式里的阅读滤镜、页眉页脚颜色收成了灰阶，打开书时默认省去阅读方向浮层。彩墨模式保留封面和阅读配色。书架可以整屏翻，列表与网格只给选中的书描边。那只趴在书后面的黑猫，也是为了在小小的墨水屏图标里一眼就能认出来。
-
-**掌阅水波纹可调快慢。** 在兼容的 SmartOS 固件上，翻页方向会跟着左读、右读和屏幕旋转走。速度有慢、标准、快三档，默认标准。掌阅 Air 3 Pro 是实际使用和适配的机型。
-
-## 从书架到这一册
-
-**回到刚才挑书的地方。** 「最近」「主页」「库」之间来回切，已加载的书目和浏览位置会保留。重新打开应用会先读已有的本地快照。需要马上看到 NAS 上的新书就点顶栏刷新，平时由前台定时校验当前页，退到后台会暂停。库内搜索只查当前库，换来源时也会清掉上一库的结果。遇到超过 200 册的长系列，也可以一直翻到最后一册。
-
-**一卷改右读，其余照旧。** 阅读菜单会标出设置范围：当前单册、整个系列或全局默认。翻页方向和屏幕方向可以各自继承。书名也能按习惯来：标题栏可看 Komga 元数据，也可切回原始文件名。书架上已经单列系列名时，像「系列名 Vol.2」会简化成「Vol.2」，真正的副标题会留下来。
-
-**用手上这台机器挑缩放算法。** Lanczos3 和 Catmull–Rom 是沿用的 CPU 算法。Minkon 把测速放进了阅读器。在「设置 → 阅读」用内置范例比，在阅读器「设置 → 图像」就拿眼前这一页比。看过耗时，点「采用」才会更改设置。公开包使用 CPU 缩放。[组件与模型说明](THIRD_PARTY.md)
+Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以整屏翻书架，从「最近」直接续读，也可以打开本地文件和 NAS 上的漫画。漫画由你提供，使用本地目录无需搭建服务器。
 
 <p align="center">
-  <img src=".github/readme-images/header-footer-editor.png" width="208" alt="六格页眉页脚编辑器">
-  <img src=".github/readme-images/upscaling-benchmark.png" width="208" alt="内置范例的超分测速">
+  <img src=".github/readme-images/recent-050.png" width="29%" alt="最近页的继续阅读卡片与来源分组">
+  <img src=".github/readme-images/reader-050.png" width="29%" alt="阅读工具栏和页码导航">
+  <img src=".github/readme-images/eink-050.png" width="29%" alt="阅读器中的墨水屏设置">
 </p>
 
-## 漫画、备份和存图
+## 安装与升级
 
-「设置 → 存储」里选一个 Minkon 主文件夹，整册下载进 `download/`，备份进 `backup/`，长按保存的漫画页进 `pictures/`。本地漫画可以放进 `local/`，已经分好类的文件夹也可以直接选。换机时可以把自定义页眉页脚一起备份；如果还想带上登录凭据，记得给备份设密码。
+**当前仓库为 0.5.0 候选版，尚未公开发布。** 现在安装请用[最新正式版](https://github.com/Anelace12/Minkon/releases/latest)。下文介绍 0.5.0，以下两个附件将在 [v0.5.0 发布页](https://github.com/Anelace12/Minkon/releases/tag/v0.5.0) 公开后可用。
 
-## 下载与工具箱
+| 附件 | 用途 |
+| --- | --- |
+| [Minkon-0.5.0.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-0.5.0.apk) | 阅读器。Android 8.0 及以上，ARM64 和 ARMv7 共用一个安装包。 |
+| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-Settings-1.2.apk) | 可选的[掌阅系统设置入口](settings-entry/README.md)，可打开设备信息、开发者选项和系统设置，查看 USB 调试状态。 |
 
-[**安装 Minkon 0.4.0**](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk) 后选择显示模式，再填入 Komga 的服务器地址和账号或 API Key。只读本地漫画的话，选好目录就能开读。
+从 0.4.0 正式版升级时，先备份重要数据，再直接打开新版阅读器 APK 覆盖安装。若系统提示签名不兼容，请保留原安装，核对下载来源。正式版和 Debug 版各自保存数据。
 
-[掌阅「系统设置入口」1.2](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-Settings-1.2.apk) 是可单独安装的小工具。桌面上找不到开发者选项时，可以从这里打开关于设备、开发者选项或系统设置，也能查看 USB 调试状态。[工具说明](settings-entry/README.md)
+## 第一次打开
+
+先选「黑白墨水屏」「彩色墨水屏」或「标准模式」，以后可在「设置 → 外观」里切换。接着选择来源，或点「跳过，先进入书架」，稍后再到「来源管理」添加。
+
+| 漫画在哪里 | 怎么打开 |
+| --- | --- |
+| 本地文件夹 | 点「直接阅读本地漫画」，选择已有漫画目录并授权，点「完成」。只读这个目录时无需授予所有文件访问权限。 |
+| Komga | 选择 HTTP 或 HTTPS，分别填写主机、端口和服务路径。例如 `https://books.example.org:8443/komga` 对应 `books.example.org`、`8443`、`/komga`。用账号密码或 API Key 测试连接并保存。 |
+| SMB 共享 | 填写 NAS 主机和账号，路径填写 `共享名/子目录`。留空可先浏览共享列表。使用 SMB 2 或 3。 |
+| WebDAV | 填写主机、服务路径和账号，例如路径 `/dav/comics`。请保留路径中的字母大小写。 |
+
+默认端口可以留空。HTTP、HTTPS 和 SMB 分别使用 80、443 和 445。转屏时保留正在填写的表单，重新遮盖密码和密钥。未保存的输入只在内存中保留。
+
+## 在墨水屏上阅读
+
+- **接着读**　「最近」置顶可见来源中上次没读完的一册。长系列可在底栏看到目标卷和页码，点「定位」找到对应封面。在「来源管理 → 启动」选择「继续阅读」可在冷启动时直接开卷。
+- **只改这一册**　点屏幕中央打开工具栏，进入「设置 → 阅读」。在本册、本系列和全局之间切换，分别设定阅读模式和屏幕方向。当前生效值会随继承设置更新。支持左右分页、双页和条漫。
+- **调灰阶与刷新**　在阅读器「设置 → 墨水屏」里，黑白屏默认 16 级，也可选 4 级、8 级或不量化。量化时可选五种曲线。彩墨屏关闭灰阶后保留原色。兼容的掌阅 SmartOS 固件可分别使用横向分页水波纹和硬件全刷。水波纹速度有三档，硬件全刷不可用时改用软件闪屏。
+- **安排页眉页脚**　工具栏的「页眉与页脚」可把时间、电量和页码放进上下六格，支持留白或叠加。默认随翻页等操作更新时间和电量。点进度条上的当前页码可直接跳页。
+- **比较缩放效果**　在「设置 → 阅读」用内置样图，或在阅读器「设置 → 图像」用当前页比较 Lanczos3 与 Catmull–Rom。点「采用」后才更改设置。公开包使用 CPU 缩放。
+
+## 常见问题
+
+**Wi-Fi 已连接，为什么下一页还没出现？** 唤醒后书库可能还在恢复连接。阅读器会在前台限次重试，也可点「重试」。书架刷新失败时，仍可查看已保存的记录并单独重试该来源。
+
+**有封面就能离线读吗？** 封面和已读页面可能来自缓存。出门前在 Komga 系列页下载整卷，确认标为「已下载」。在线阅读由服务器提供页面，离线下载还需要设备能打开原文件。建议使用未加密的 CBZ。加密压缩包、损坏的图片或与服务器页数不符的文件可能无法通过下载校验。
+
+**哪些文件可以直接读？** 本地可读 CBZ/ZIP、CBR/RAR、PDF 和散图目录等。SMB 与 WebDAV 的 ZIP/CBZ 可以按页缓存，RAR 和 7z 可能要先缓存整卷。打开大文件前请留足空间。
+
+**两台设备进度不同怎么办？** Komga 先打开本机记录的页码。「保留本机」会把本机位置同步到服务器，「使用服务器」会跳到服务器记录的页码。选「稍后」可以先读，之后从阅读工具栏重新处理。
+
+## 文件和备份
+
+在「设置 → 存储」选择 Minkon 主文件夹。整卷下载、备份和长按保存的漫画页分别放在 `download/`、`backup/`、`pictures/`。本地漫画可以放在 `local/`，也可直接指定已有目录。
+
+备份可包含阅读设置、页眉页脚布局和所选来源配置。**迁移登录凭据时，请勾选来源配置并为备份设置密码。** 新建的普通 ZIP 会省略登录凭据，仍可能包含服务器地址、路径和阅读记录。加密备份使用 `.kmh`，请妥善保管密码。漫画原文件和已下载的整卷请另行保存。
+
+[反馈问题](https://github.com/Anelace12/Minkon/issues)时请附版本、设备、固件、显示模式、来源类型和复现步骤。分享日志或截图前，请移除私人书名、地址、账号和密钥。
 
 ## 开发与致谢
 
-这个项目使用 **OpenAI Codex** 协作开发，参与功能实现、代码审查和问题排查。**Antigravity** 也协助了本轮开发。感谢 Komiho、MihonSY、TachiyomiSY 和 Mihon 提供代码基础，Koharia 为书架与加载体验提供参考，Shihon 和 iReader KOReader 插件为掌阅适配提供参考。[项目来源与第三方许可](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)
+Minkon 基于 Komiho，继承了 Komga 接入、进度同步、整卷下载和本地与网络文件阅读。感谢 Komiho、MihonSY、TachiyomiSY 和 Mihon 的贡献者。Koharia 为书架与加载体验提供参考，Shihon 和 iReader KOReader 插件为掌阅适配提供参考。
+
+项目使用 **OpenAI Codex** 协作实现功能、审查代码和排查问题。**Antigravity** 也参与了开发。[项目来源与第三方许可](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)

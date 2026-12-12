@@ -1,6 +1,6 @@
 # Phase 3 界面验收图集
 
-2026-12-02。Air 3 Pro 使用独立调试包 `app.minkon.reader.debug`。模拟器的 rc6 验收使用签名 Release，其余截图的构建见各节。[功能、构建与完整验收记录](../../air3pro-optimization-plan.md)
+2026-12-02。Air 3 Pro 使用独立调试包 `app.minkon.reader.debug`。模拟器的 rc6 验收使用签名 Release，其余截图的构建见各节。[功能、构建与完整验收记录](../../releases/air3pro-through-v0.4.0.md)
 
 ## 阅读设置 · 本册显示继承值
 

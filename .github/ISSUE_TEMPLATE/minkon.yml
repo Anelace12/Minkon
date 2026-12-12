@@ -1,0 +1,31 @@
+name: Minkon 问题反馈 / Bug report
+description: 复现步骤、设备与显示模式 / Steps, device and display mode
+body:
+  - type: markdown
+    attributes:
+      value: 请隐去书名、地址、账号及密钥。Remove private titles, URLs, accounts and credentials.
+  - type: input
+    id: version
+    attributes:
+      label: Minkon 版本 / Version
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 机型、固件与显示模式 / Device, firmware and display mode
+      placeholder: Air 3 Pro · SmartOS 4.1 · 黑白墨水屏
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 来源、操作步骤、预期与实际结果 / Source, steps, expected and actual result
+      description: 涉及断网时注明有无整卷下载。For connectivity issues, mention whether the volume was downloaded.
+    validations:
+      required: true
+  - type: textarea
+    id: panel
+    attributes:
+      label: 面板观察 / Panel observations
+      description: 残影、全刷或方向问题请描述实物屏幕表现。For ghosting, refresh or direction issues, describe what you saw on the physical screen.

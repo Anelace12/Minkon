@@ -30,6 +30,10 @@ app/.cxx/
 docs/*
 !docs/0.2.0-regression.md
 !docs/air3pro-optimization-plan.md
+!docs/roadmap.md
+!docs/releases/
+docs/releases/*
+!docs/releases/*.md
 !docs/ui-qa/
 sync_*_design.html
 

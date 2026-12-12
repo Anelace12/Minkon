@@ -1,47 +1,68 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon cat and book icon"></p>
 <h1 align="center">Minkon</h1>
-<p align="center">An Android comic reader for your Komga library, NAS and local files.</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk"><strong>Download reader 0.4.0</strong></a> · <a href="https://github.com/Anelace12/Minkon/releases/tag/v0.4.0">Release notes</a> · <a href="README.md">简体中文</a></p>
+<p align="center">An Android comic reader designed for E Ink, phones and tablets.</p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/latest"><strong>Download the latest stable release</strong></a> · <a href="release-notes/v0.5.0.md">What’s new in 0.5.0</a> · <a href="README.md">简体中文</a></p>
 
-## About Minkon
+Minkon grew out of reading a personal Komga library on an iReader Air 3 Pro. Browse the shelf one screen at a time and pick up your last book from Recent. Bring your own comics from a server, a NAS or a folder on your device. Local reading works without a server.
 
-Minkon grew out of reading a personal Komga library on an iReader Air 3 Pro. It builds on Komiho with a focus on page layout, shelf navigation and page turns on E Ink screens.
+<p align="center">
+  <img src=".github/readme-images/recent-050.png" width="29%" alt="Continue reading and source groups on Recent">
+  <img src=".github/readme-images/reader-050.png" width="29%" alt="Reader toolbar and page navigation">
+  <img src=".github/readme-images/eink-050.png" width="29%" alt="E Ink settings in the reader">
+</p>
 
-Komiho already provides native Komga libraries, progress sync, whole-book downloads, and local, SMB and WebDAV reading. The familiar Mihon-family controls for paged reading, spreads and webtoons are here too.
+## Install or upgrade
 
-**Devices**　One ARM64 / ARMv7 APK for Android 8.0 or later. Choose standard, monochrome E Ink or color E Ink on first launch. You can change it later in Settings → Appearance.
+**This branch contains the unpublished 0.5.0 release candidate.** To install Minkon now, use the [latest stable release](https://github.com/Anelace12/Minkon/releases/latest). This guide describes 0.5.0. The two links below will work once the [v0.5.0 release](https://github.com/Anelace12/Minkon/releases/tag/v0.5.0) is public.
+
+| File | What to install |
+| --- | --- |
+| [Minkon-0.5.0.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-0.5.0.apk) | The reader. One APK covers ARM64 and ARMv7 devices running Android 8.0 or later. |
+| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.0/Minkon-Settings-1.2.apk) | Optional [iReader Settings Entry](settings-entry/README.md). Open device information, developer options or system settings and check USB debugging status. |
+
+To upgrade from the official 0.4.0 release, back up important data and install the new reader APK over the existing app. If Android reports a signature mismatch, keep the installed app and check where the APK came from. Debug and release builds store their data separately.
+
+## Open your first book
+
+Choose **Monochrome E Ink**, **Color E Ink** or **Standard mode**. You can switch later in Settings → Appearance. Choose a source or tap **Skip to bookshelf** and add one later in **Manage sources**.
+
+| Where your comics are | How to connect |
+| --- | --- |
+| On your device | Tap **Read local comics**, choose a folder, grant access and tap **Done**. Folder access is enough to read the files inside it. |
+| Komga | Choose HTTP or HTTPS and enter the host, port and base path separately. For `https://books.example.org:8443/komga`, enter `books.example.org`, `8443` and `/komga`. Test with your username and password or API key, then save. |
+| SMB share | Enter the NAS host and account. Use `share/subfolder` for the path or leave it empty to browse shares. Use SMB 2 or 3. |
+| WebDAV | Enter the host, path and account. Preserve the case of the server path, such as `/dav/comics`. |
+
+Leave the port empty to use the default of 80 for HTTP, 443 for HTTPS or 445 for SMB. Rotating the screen keeps your form in memory and masks passwords and keys again. Unsaved entries disappear when you leave the form or the app process ends.
 
 ## Reading on E Ink
 
-**Make room for the page.** Tap the middle of the screen and open Header & footer. For example, put the clock at the top left, the page count at the bottom center and the battery at the bottom right. Each of the six slots can hold several items, and one item can appear in both bands. Adjust type, color, order and padding, then reserve space for the bands or overlay them on the page.
+- **Resume a book.** Recent puts the latest unfinished volume from your visible sources at the top. In a long series, the bottom bar shows the target volume and page. Tap **Locate** to find its cover. To reopen your last book at startup, choose Manage sources → Startup → Continue reading.
+- **Change one volume.** Tap the middle of the page and open Settings → Read. Set the reading mode and screen orientation independently for a book, a series or the global defaults. You can see the effective settings when a book inherits them. Choose left-to-right or right-to-left paging, spreads or webtoon scrolling.
+- **Tune the panel.** In Settings → E Ink inside the reader, monochrome screens default to 16 gray levels. Choose 4 or 8 levels or turn quantization off. Five curves are available with quantization. Turn grayscale off on color E Ink to keep the original colors. Compatible iReader SmartOS devices support three ripple speeds for horizontal paging. Hardware refresh is detected separately and falls back to a software flash.
+- **Arrange the page.** Open Header & footer from the toolbar to put the clock, battery and page count in six slots above and below the art or over it. By default the clock and battery update on page turns and other reader actions. Tap the current number on the progress slider to jump to a page.
+- **Compare CPU resampling.** Try Lanczos3 and Catmull–Rom on a sample in Settings → Reading or on the current page in the reader’s Image tab. Tap **Use** to apply your choice.
 
-**Match the controls to the panel.** Monochrome mode offers shades of gray for reading filters, text and backgrounds, and hides the reading-direction popup by default. Color E Ink keeps color covers and pages. The shelf can turn a screen at a time, with an outline around the selected book. Even the little cat peeking over a book was designed to read clearly at launcher size.
+## Common questions
 
-**Set the pace of a page turn.** On compatible iReader SmartOS firmware, native ripple turns follow reading direction and screen rotation. Choose slow, standard (the default) or fast. The Air 3 Pro is the physical device used for this adaptation.
+**Why is the next page still loading after Wi-Fi reconnects?** Your server may take longer to come back after the device wakes. Minkon retries a limited number of times in the foreground. You can also tap **Retry**. If a shelf refresh fails, browse saved history and retry just that source.
 
-## Back to your shelf
+**Can I read offline when I see a cover?** The cover and a few pages may be cached. Download the whole volume from the Komga series page and check for **Downloaded** before going offline. Komga can serve pages online even when the device cannot open the original file. Unencrypted CBZ works best for downloads. Encrypted archives, damaged images and page counts that differ from the server can fail validation.
 
-**Pick up where you were browsing.** Recent, Home and Library keep loaded entries and your shelf position. At startup, Minkon can show a saved catalogue snapshot. Tap refresh when you’ve just added a book; otherwise the active tab is checked periodically while the app is in the foreground. Library search stays within the selected library and clears its results when switching sources. Long series with more than 200 books can be browsed all the way to the last volume.
+**Which files can I open?** Local reading supports CBZ/ZIP, CBR/RAR, PDF and folders of images. Over SMB and WebDAV, ZIP/CBZ pages can be cached individually. RAR and 7z may require enough space to cache the whole archive first.
 
-**Set just this volume to read right to left.** The reader menu shows whether you’re editing a book, its series or the global default. Reading direction and screen orientation inherit independently. You can show Komga metadata or the original file name in the title bar. When a card already shows the series on a separate line, “Series Name Vol.2” becomes “Vol.2” while distinct subtitles are preserved.
+**What if two devices show different pages?** Komga opens at your local position first. **Keep local** uploads that position. **Use server** jumps to the server’s page. Choose **Later** to keep reading and review the difference from the toolbar.
 
-**Try the resamplers on your own device.** Lanczos3 and Catmull–Rom come from upstream. Minkon adds a timing comparison with a built-in sample in Settings → Reading or the current view in the reader’s Image tab. Tap Use to apply the setting you prefer. The public build uses CPU resampling. [Component and model details](THIRD_PARTY.md)
+## Storage and privacy
 
-<p align="center">
-  <img src=".github/readme-images/header-footer-editor.png" width="208" alt="Header and footer editor">
-  <img src=".github/readme-images/upscaling-benchmark.png" width="208" alt="CPU upscaling benchmark">
-</p>
+Choose a Minkon folder in Settings → Storage. Whole books, backups and saved pages go in `download/`, `backup/` and `pictures/`. Put local comics in `local/` or point the browser at an existing folder.
 
-## Keep your files together
+Backups can include reader preferences, header and footer layouts and source settings. **To move login credentials, include source settings and set a backup password.** New plain ZIP backups omit credentials but can still contain server addresses, paths and reading history. Keep the password for encrypted `.kmh` backups safe. Copy your original comics and downloaded books separately.
 
-Choose a Minkon folder in Settings → Storage. Whole books go in `download/`, backups in `backup/`, and pages saved from the reader in `pictures/`. Put local comics in `local/` or point the browser at an existing folder. You can include your custom header and footer layouts in a backup. Set a password to carry login credentials to another device.
-
-## Install and toolbox
-
-[**Install Minkon 0.4.0**](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-0.4.0.apk), select a display mode, then enter your Komga address and account or API key. For local comics, just choose your folder.
-
-[iReader Settings Entry 1.2](https://github.com/Anelace12/Minkon/releases/download/v0.4.0/Minkon-Settings-1.2.apk) is a small, optional companion. It opens device information, developer options and system settings on devices that hide those shortcuts, and shows USB debugging status. [Tool documentation](settings-entry/README.md)
+When [reporting an issue](https://github.com/Anelace12/Minkon/issues), include the app version, device, firmware, display mode, source type and steps to reproduce it. Remove private titles, addresses, account details and keys from logs and screenshots.
 
 ## Development and credits
 
-Minkon is developed with **OpenAI Codex** for implementation, code review and troubleshooting. **Antigravity** also assisted with development for this release. Thanks to Komiho, MihonSY, TachiyomiSY and Mihon for the code foundation. Koharia informed the shelf and loading design; Shihon and the iReader KOReader plugin informed SmartOS support. [Upstream projects and third-party notices](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)
+Minkon builds on Komiho’s Komga integration, progress sync, whole-book downloads and local and network reading. Thanks to the contributors to Komiho, MihonSY, TachiyomiSY and Mihon. Koharia informed the shelf and loading experience. Shihon and the iReader KOReader plugin informed SmartOS support.
+
+**OpenAI Codex** assisted with implementation, code review and troubleshooting. **Antigravity** also contributed to development. [Upstream projects and third-party notices](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)

@@ -1,4 +1,4 @@
-"""Synchronize the version block in the project handoff guide."""
+"""Synchronize only the two live handoff documents. Never rewrite archived evidence."""
 
 import argparse
 import re
@@ -20,9 +20,9 @@ def module_version(module: str) -> tuple[str, str]:
     return names[0], codes[0]
 
 
-def update_versions(guide: str) -> str:
+def update_versions(guide: str, relative_root: str = "") -> str:
     if guide.count(START) != 1 or guide.count(END) != 1 or guide.index(START) > guide.index(END):
-        raise ValueError("Expected one ordered project-versions block in AGENTS.md")
+        raise ValueError("Expected one ordered project-versions block")
 
     reader, reader_code = module_version("app")
     settings, settings_code = module_version("settings-entry")
@@ -32,7 +32,7 @@ def update_versions(guide: str) -> str:
         f"和系统设置入口 `{settings}`（`versionCode {settings_code}`）。"
     )
     if (ROOT / release_notes).is_file():
-        block += f" [v{reader} 版本说明]({release_notes.as_posix()})"
+        block += f" [v{reader} 版本说明]({relative_root}{release_notes.as_posix()})"
 
     return f"{guide[:guide.index(START)]}{START}\n{block}\n{guide[guide.index(END):]}"
 
@@ -42,17 +42,21 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="Check for drift without writing")
     args = parser.parse_args()
 
-    path = ROOT / "AGENTS.md"
-    try:
-        guide = path.read_text(encoding="utf-8")
-        updated = update_versions(guide)
-        if updated == guide:
-            return
-        if args.check:
-            parser.exit(1, "AGENTS.md is out of date. Run python3 tools/update_agents_doc.py.\n")
+    changes = {}
+    for name, prefix in (("AGENTS.md", ""), ("docs/air3pro-optimization-plan.md", "../")):
+        path = ROOT / name
+        try:
+            guide = path.read_text(encoding="utf-8")
+            updated = update_versions(guide, prefix)
+            if updated != guide:
+                changes[path] = updated
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"{name}: {error}\n")
+    if args.check and changes:
+        names = ", ".join(str(p.relative_to(ROOT)) for p in changes)
+        parser.exit(1, f"Out of date: {names}. Run python3 tools/update_agents_doc.py.\n")
+    for path, updated in changes.items():
         path.write_text(updated, encoding="utf-8")
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"{error}\n")
 
 
 if __name__ == "__main__":
