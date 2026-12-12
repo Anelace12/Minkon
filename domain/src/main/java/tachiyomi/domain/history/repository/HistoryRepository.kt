@@ -36,7 +36,11 @@ interface HistoryRepository {
 
     suspend fun getHistoryByMangaId(mangaId: Long): List<History>
 
+    suspend fun readTimesForChapters(sourceId: Long, chapterUrls: List<String>): Map<String, Long>
+
     suspend fun resetHistory(historyId: Long)
+
+    suspend fun resetSourceHistory(sourceId: Long, entries: List<LocalHistoryItem>)
 
     suspend fun resetHistoryByMangaId(mangaId: Long)
 

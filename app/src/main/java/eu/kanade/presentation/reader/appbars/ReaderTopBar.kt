@@ -1,19 +1,17 @@
 package eu.kanade.presentation.reader.appbars
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.SyncProblem
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -23,53 +21,62 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource as androidStringResource
-import eu.kanade.tachiyomi.R
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.tachiyomi.R
 
 @Composable
 fun ReaderTopBar(
     mangaTitle: String?,
     chapterTitle: String?,
     navigateUp: () -> Unit,
-    onEditHud: () -> Unit,
+    onEditHud: (() -> Unit)?,
+    pageCounter: String,
     bookmarked: Boolean,
     onToggleBookmarked: () -> Unit,
     // SY --> Komiho: 长按书签按钮弹出本书签列表（跳转 / 删除）。
     onOpenBookmarks: () -> Unit,
     // SY <--
     onFullRefresh: (() -> Unit)? = null,
-    onReviewProgress: (() -> Unit)? = null,
-    progressConflict: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     AppBar(
         modifier = modifier,
         backgroundColor = Color.Transparent,
-        title = mangaTitle,
-        subtitle = chapterTitle,
-        navigateUp = navigateUp,
-        actions = {
-            val compact = LocalConfiguration.current.screenWidthDp < 480
-            if (onReviewProgress != null) {
-                val label = androidStringResource(if (progressConflict) R.string.resume_review else R.string.resume_retry)
-                if (compact) {
-                    IconButton(onClick = onReviewProgress, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            imageVector = if (progressConflict) Icons.Outlined.SyncProblem else Icons.Outlined.Sync,
-                            contentDescription = label,
-                        )
-                    }
-                } else {
-                    TextButton(onClick = onReviewProgress, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(label, maxLines = 1)
+        titleContent = {
+            if (onEditHud != null) {
+                AppBarTitle(mangaTitle, subtitle = chapterTitle)
+            } else {
+                Column {
+                    Text(
+                        chapterTitle?.takeIf { it.isNotBlank() } ?: mangaTitle.orEmpty(),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(pageCounter, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        if (!chapterTitle.isNullOrBlank() && !mangaTitle.isNullOrBlank()) {
+                            Text(
+                                "  ·  $mangaTitle",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
+        },
+        navigateUp = navigateUp,
+        actions = {
             if (onFullRefresh != null) {
                 IconButton(onClick = onFullRefresh) {
                     Icon(
@@ -78,20 +85,8 @@ fun ReaderTopBar(
                     )
                 }
             }
-            val hudLabel = androidStringResource(R.string.reader_hud_title)
-            val hudIcon = painterResource(R.drawable.ic_reader_header_footer)
-            val showLabel = !compact && (onReviewProgress == null || LocalConfiguration.current.screenWidthDp >= 640) &&
-                LocalDensity.current.fontScale <= 1.3f
-            if (!showLabel) {
-                IconButton(onClick = onEditHud, modifier = Modifier.size(48.dp)) {
-                    Icon(hudIcon, contentDescription = hudLabel)
-                }
-            } else {
-                TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(hudIcon, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(hudLabel, maxLines = 1)
-                }
+            if (onEditHud != null) {
+                ReaderHudButton(onEditHud, showLabel = LocalDensity.current.fontScale <= 1.3f)
             }
             // SY --> Komiho: 单击=当前页加/取消书签；长按=打开书签列表。
             Box(
@@ -117,4 +112,21 @@ fun ReaderTopBar(
             // SY <--
         },
     )
+}
+
+@Composable
+internal fun ReaderHudButton(onEditHud: () -> Unit, showLabel: Boolean) {
+    val label = androidStringResource(R.string.reader_hud_title)
+    val icon = painterResource(R.drawable.ic_reader_header_footer)
+    if (showLabel) {
+        TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, maxLines = 1)
+        }
+    } else {
+        IconButton(onClick = onEditHud, modifier = Modifier.size(48.dp)) {
+            Icon(icon, contentDescription = label)
+        }
+    }
 }

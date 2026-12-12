@@ -65,6 +65,8 @@ Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以�
 
 ## 开发与致谢
 
+[0.5.2 真机体验复盘](docs/releases/v0.5.2-review.md) · [0.6–0.7 开发进展](release-notes/v0.7.0-dev.md) · [1.0 路线图](docs/roadmap.md)
+
 Minkon 基于 Komiho，继承了 Komga 接入、进度同步、整卷下载和本地与网络文件阅读。感谢 Komiho、MihonSY、TachiyomiSY 和 Mihon 的贡献者。Koharia 为书架与加载体验提供参考，Shihon 和 iReader KOReader 插件为掌阅适配提供参考。
 
 项目使用 **OpenAI Codex** 协作实现功能、审查代码和排查问题。**Antigravity** 也参与了开发。[项目来源与第三方许可](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)

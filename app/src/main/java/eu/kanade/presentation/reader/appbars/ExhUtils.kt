@@ -6,10 +6,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource as androidStringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import eu.kanade.tachiyomi.R
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -48,6 +54,10 @@ import tachiyomi.presentation.core.i18n.stringResource
 @Composable
 fun ExhUtils(
     isVisible: Boolean,
+    onOpenBookmarks: () -> Unit,
+    onEditHud: (() -> Unit)?,
+    progressLabel: String?,
+    onReviewProgress: (() -> Unit)?,
     onSetExhUtilsVisibility: (Boolean) -> Unit,
     backgroundColor: Color,
     isAutoScroll: Boolean,
@@ -192,19 +202,51 @@ fun ExhUtils(
             }
         }
 
-        IconButton(
-            onClick = { onSetExhUtilsVisibility(!isVisible) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                imageVector = if (isVisible) {
-                    Icons.Outlined.KeyboardArrowUp
-                } else {
-                    Icons.Outlined.KeyboardArrowDown
-                },
-                contentDescription = stringResource(if (isVisible) MR.strings.action_collapse else MR.strings.action_expand),
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val crowded = onEditHud != null && progressLabel != null
+            val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 320
+            Row(
+                modifier = Modifier.weight(if (crowded) 1.45f else 1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onEditHud != null) ReaderHudButton(onEditHud, showLabel = false)
+                if (progressLabel != null) {
+                    if (onReviewProgress == null) {
+                        Text(
+                            progressLabel,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    } else {
+                        ReaderMenuButton(progressLabel, onReviewProgress, narrow)
+                    }
+                }
+            }
+            IconButton(onClick = { onSetExhUtilsVisibility(!isVisible) }) {
+                Icon(
+                    imageVector = if (isVisible) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = stringResource(if (isVisible) MR.strings.action_collapse else MR.strings.action_expand),
+                )
+            }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                ReaderMenuButton(androidStringResource(R.string.reader_bookmark_list), onOpenBookmarks, narrow)
+            }
         }
+    }
+}
+
+@Composable
+private fun ReaderMenuButton(label: String, onClick: () -> Unit, narrow: Boolean) {
+    TextButton(
+        modifier = Modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = if (narrow) 4.dp else 8.dp),
+        onClick = onClick,
+    ) {
+        Text(
+            label,
+            style = if (narrow) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -246,6 +288,10 @@ private fun ExhUtilsPreview() {
     Surface {
         ExhUtils(
             isVisible = true,
+            onEditHud = null,
+            onOpenBookmarks = {},
+            progressLabel = null,
+            onReviewProgress = null,
             onSetExhUtilsVisibility = {},
             backgroundColor = Color.Black,
             isAutoScroll = true,

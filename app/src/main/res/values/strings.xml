@@ -58,10 +58,10 @@
     <string name="local_history_delete">删除记录</string>
     <string name="local_history_clear">清除历史</string>
     <string name="local_history_clear_range">清除时间范围</string>
-    <string name="local_history_clear_1d">24小时前</string>
-    <string name="local_history_clear_3d">3天前</string>
-    <string name="local_history_clear_1w">1周前</string>
-    <string name="local_history_clear_1m">1月前</string>
+    <string name="local_history_clear_1d">24 小时前</string>
+    <string name="local_history_clear_3d">3 天前</string>
+    <string name="local_history_clear_1w">7 天前</string>
+    <string name="local_history_clear_1m">30 天前</string>
     <string name="local_history_clear_all">全部</string>
     <string name="local_history_cancel">取消</string>
     <string name="local_bookmark_remove">取消书签</string>
@@ -456,7 +456,7 @@
     <string name="delete_series_title">删除整个系列？</string>
     <string name="delete_series_msg">将删除「%1$s」全部 %2$d 本已下载内容，且无法恢复。</string>
     <string name="downloads_empty">还没有下载的书</string>
-    <string name="downloads_empty_hint">在系列页点「下载整个系列」即可离线保存</string>
+    <string name="downloads_empty_hint">在系列页点单卷旁的下载箭头，即可离线阅读</string>
     <string name="download_progress">已下载 %1$d / %2$d</string>
 
     <string name="eink_screen_type">墨水屏类型</string>

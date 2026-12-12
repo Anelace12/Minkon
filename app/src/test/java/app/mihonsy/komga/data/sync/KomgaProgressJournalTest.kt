@@ -90,6 +90,7 @@ class KomgaProgressJournalTest {
 
         val prefs = mockk<SharedPreferences>()
         every { prefs.contains(any()) } answers { store.containsKey(firstArg()) }
+        every { prefs.getString(any(), null) } answers { store[firstArg<String>()] }
         every { prefs.edit() } returns editor
 
         val context = mockk<Context>()
@@ -99,6 +100,7 @@ class KomgaProgressJournalTest {
         journal.seedAll(
             mapOf(
                 "existing" to Position(5, false),
+                "unopened" to Position(),
                 "b1" to Position(1, false),
                 "b2" to Position(12, true),
             ),
@@ -107,6 +109,7 @@ class KomgaProgressJournalTest {
         verify(exactly = 1) { prefs.edit() }
         verify(exactly = 1) { editor.apply() }
         assertEquals("{}", store["existing"])
+        assertEquals(null, store["unopened"])
         assertTrue(store.containsKey("b1"))
         assertTrue(store.containsKey("b2"))
     }

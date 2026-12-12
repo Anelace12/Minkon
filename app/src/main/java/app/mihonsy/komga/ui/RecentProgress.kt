@@ -1,17 +1,21 @@
 package app.mihonsy.komga.ui
 
 import app.mihonsy.komga.data.sync.Position
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
-internal fun parseKomgaReadDate(raw: String?): Long {
-    val value = raw?.trim()?.takeIf(String::isNotEmpty) ?: return 0L
+internal fun parseKomgaReadDate(raw: String?): Long =
+    runCatching { komgaReadInstant(raw).toEpochMilli() }.getOrDefault(0L)
+
+internal fun komgaReadInstant(raw: String?): Instant {
+    val value = raw?.trim()?.takeIf(String::isNotEmpty) ?: return Instant.EPOCH
     return runCatching {
-        OffsetDateTime.parse(value).toInstant().toEpochMilli()
+        OffsetDateTime.parse(value).toInstant()
     }.recoverCatching {
-        LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    }.getOrDefault(0L)
+        LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant()
+    }.getOrDefault(Instant.EPOCH)
 }
 
 internal data class RecentPosition(val position: Position, val pending: Boolean, val readAt: Long)

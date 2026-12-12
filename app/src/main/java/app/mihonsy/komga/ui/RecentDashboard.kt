@@ -58,7 +58,7 @@ internal fun ResumeChapter.resumePage(visible: Boolean, position: Position? = nu
 }
 
 internal fun DashboardRecent.atOpeningPosition(position: Position?, remotePage: Int?): DashboardRecent {
-    val target = komgaOpeningPage(position, fromStart = false, cachedPage = page) ?: (totalPages - 1).coerceAtLeast(0)
+    val target = komgaOpeningPage(position, fromStart = false, cachedPage = page, totalPages = totalPages) ?: 0
     return copy(
         page = target,
         completed = position?.completed ?: completed,
@@ -84,3 +84,7 @@ internal fun offlineStatus(store: KomgaDownloadStore, id: String): Int = when {
     store.isDownloaded(id) -> R.string.dashboard_downloaded
     else -> R.string.dashboard_file_unavailable
 }
+
+/** Each Home belongs to a single Komga connection. Never fold auth errors into a retry. */
+internal fun combineHomeRetries(visibleFailures: Collection<Int>): Boolean =
+    visibleFailures.count { it == R.string.dashboard_server_unavailable } >= 2

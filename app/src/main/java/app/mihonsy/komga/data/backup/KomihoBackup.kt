@@ -8,6 +8,7 @@ import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.mihonsy.komga.data.DashboardPreferences
+import app.mihonsy.komga.data.KomgaAuthType
 import app.mihonsy.komga.data.KomgaConnection
 import app.mihonsy.komga.data.KomgaCredentialCrypto
 import app.mihonsy.komga.data.KomgaPreferences
@@ -15,12 +16,10 @@ import app.mihonsy.komga.data.SourceVisibilityStore
 import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.cloud115.Cloud115SyncConn
 import app.mihonsy.komga.data.smb.SmbConnectionStore
-import app.mihonsy.komga.data.webdav.WebDavConnection
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
 import app.mihonsy.komga.source.KomgaSource
 import mihon.core.common.archive.WebDavRandomAccessSource
-import okhttp3.OkHttpClient
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -84,8 +83,8 @@ object KomihoBackup {
      * 加密不在这里做，而是由 [writeBackupFile] 对「压缩后的 zip 字节」整体加一次密，
      * 这样才能先压缩再加密（密文不可压缩，反过来做体积会大 4~5 倍）。
      */
-    private suspend fun exportBackup(context: Context, includeCredentials: Boolean): String {
-        val payload = buildPayload(context, includeCredentials)
+    private suspend fun exportBackup(context: Context, includeCredentials: Boolean, content: Set<String>): String {
+        val payload = buildPayload(context, includeCredentials, content)
         val plain = json.encodeToString(payload)
         val ver = appVersion(context)
         return json.encodeToString(
@@ -98,10 +97,15 @@ object KomihoBackup {
 
     /** 导入：解析备份文本并恢复。password 在加密备份（KMH1 容器）时必须提供。返回恢复统计。 */
     suspend fun importBackup(context: Context, rawJson: String, password: String?): BackupSummary {
+        return restorePayload(context, decodePayload(rawJson), !password.isNullOrBlank(), KomihoSync.content())
+    }
+
+    internal class UnsupportedFormat : IOException()
+
+    internal fun decodePayload(rawJson: String, syncing: Boolean = false): BackupPayload {
         val envelope = json.decodeFromString<BackupEnvelope>(rawJson)
-        val payload = json.decodeFromString<BackupPayload>(envelope.data)
-        // New ZIPs explicitly omit credentials. Older unprotected backups may still contain them.
-        return restorePayload(context, payload, !password.isNullOrBlank())
+        if (syncing && (envelope.format != "komiho-backup" || envelope.version != 1)) throw UnsupportedFormat()
+        return json.decodeFromString<BackupPayload>(envelope.data)
     }
 
     // ---------------------------------------------------------------- 文件容器
@@ -121,8 +125,13 @@ object KomihoBackup {
      *  - 有密码 → `KMH1` 私有容器：压缩后的 zip 字节整体加密，密文同样只有压缩后的大小
      *    （对比「先加密再打包」的方案，密文不可压缩，体积会大 4~5 倍）
      */
-    suspend fun writeBackupFile(context: Context, password: String?, os: OutputStream) {
-        val text = exportBackup(context, includeCredentials = !password.isNullOrBlank())
+    suspend fun writeBackupFile(
+        context: Context,
+        password: String?,
+        os: OutputStream,
+        content: Set<String> = KomihoSync.content(),
+    ) {
+        val text = exportBackup(context, !password.isNullOrBlank(), content)
         writeEnvelope(text, password, os)
     }
 
@@ -172,93 +181,8 @@ object KomihoBackup {
         }.sortedWith(compareByDescending<UniFile> { it.lastModified() }.thenByDescending { it.name.orEmpty() })
     }
 
-    /**
-     * 推送备份到指定 WebDAV 连接（同步中心）：先按现有加密逻辑生成备份字节，
-     * 再在该连接 baseUrl 下 `<dirName>/backup/` 目录写 `komiho-<时间戳>.zip|.kmh`。
-     * 复用现有 [WebDavConnectionStore] 连接机制，只多了「写入」这一步。
-     */
-    suspend fun pushToWebDav(
-        context: Context,
-        conn: WebDavConnection,
-        dirName: String,
-        password: String?,
-        client: OkHttpClient = WebDavRandomAccessSource.sharedHttpClient(),
-    ) {
-        val os = ByteArrayOutputStream()
-        writeBackupFile(context, password, os)
-        val bytes = os.toByteArray()
-        val auth = WebDavRandomAccessSource.basicAuth(conn.user, WebDavCredentialCrypto.decryptStored(conn.passEnc))
-        val base = conn.baseUrl.trimEnd('/')
-        val dir = dirName.ifBlank { "komiho" }.trim('/')
-        WebDavRandomAccessSource.ensureDir(base, "$dir/backup", auth, client)
-        val ext = if (password.isNullOrBlank()) "zip" else "kmh"
-        val fileName = "komiho-${System.currentTimeMillis()}.$ext"
-        val backupDirUrl = "$base/$dir/backup"
-        WebDavRandomAccessSource.putFile("$backupDirUrl/$fileName", auth, bytes, client)
-        // 只保留最新一份备份，避免时间戳文件无限堆积。清理失败忽略，下次推送再清。
-        // 按 href 里的文件名重建 URL（服务器 href 方言各异，直接用会对不上路径）。
-        runCatching {
-            WebDavRandomAccessSource.propfind(backupDirUrl, auth, client)
-                .asSequence()
-                .map { hrefName(it) }
-                .filter { it != null && it.startsWith("komiho-") }
-                .mapNotNull { it }
-                .sortedByDescending {
-                    it.removePrefix("komiho-").substringBefore('.').toLongOrNull() ?: 0L
-                }
-                .drop(1)
-                .forEach { runCatching { WebDavRandomAccessSource.deleteFile("$backupDirUrl/$it", auth, client) } }
-        }
-    }
-
-    /**
-     * 从指定 WebDAV 连接拉取最新备份字节（同步引擎用）。
-     * 列 `<dirName>/backup/` 下所有 .zip/.kmh，按文件名（含时间戳）取最新一份。
-     * 语义：远端无备份（目录不存在 404 / 目录为空）返回 null；**其余网络失败直接抛出**——
-     * 同步引擎必须区分「无备份可合并」与「拉取失败」，后者中止同步，
-     * 防止不带合并的推送用旧快照回退他机进度。
-     * 内部做同步网络 IO，调用方应置于 Dispatchers.IO。
-     */
-    fun pullLatestFromWebDav(
-        conn: WebDavConnection,
-        dirName: String,
-        client: OkHttpClient = WebDavRandomAccessSource.sharedHttpClient(),
-    ): ByteArray? {
-        val auth = WebDavRandomAccessSource.basicAuth(conn.user, WebDavCredentialCrypto.decryptStored(conn.passEnc))
-        val base = conn.baseUrl.trimEnd('/')
-        val dir = dirName.ifBlank { "komiho" }.trim('/')
-        val dirUrl = "$base/$dir/backup"
-        val hrefs = try {
-            WebDavRandomAccessSource.propfind(dirUrl, auth, client)
-        } catch (e: IOException) {
-            // 首次推送时 <dir>/backup 目录尚不存在，PROPFIND 404 = 远端无备份，
-            // 返回 null 交由推送侧 ensureDir 建目录；其余错误照常抛出中止同步。
-            if (e.message?.contains("HTTP 404") == true) return null
-            throw e
-        }
-        // 只取 href 的文件名重建 URL：服务器 href 方言各异（绝对路径/裸名/完整 URL、
-        // 可能带编码），直接拼接会 GET 到错误路径 →「WebDAV 文件不存在」。
-        val latest = hrefs.asSequence()
-            .mapNotNull { hrefName(it) }
-            .filter { it.endsWith(".zip", true) || it.endsWith(".kmh", true) }
-            .maxOrNull() ?: return null
-        return WebDavRandomAccessSource.getFile("$dirUrl/$latest", auth, client)
-    }
-
     /** 该备份文件是否为加密容器（决定导入时是否要弹密码框）。 */
     fun isEncrypted(bytes: ByteArray): Boolean = startsWith(bytes, ENC_MAGIC)
-
-    /**
-     * 从 PROPFIND href 提取文件名：href 可能是绝对路径（`/dir/file`）、裸文件名或完整 URL，
-     * 且可能带 URL 编码——取末段并解码，URL 一律由调用方用已知的目录地址自行重建。
-     */
-    private fun hrefName(href: String): String? =
-        runCatching {
-            java.net.URLDecoder.decode(
-                href.trimEnd('/').substringAfterLast('/'),
-                "UTF-8",
-            )
-        }.getOrNull()
 
     /**
      * 读取备份文本，按文件头自动分流：
@@ -310,30 +234,81 @@ object KomihoBackup {
      * 导出与导入**共用这一个判据**：只在导出端过滤挡不住「远端旧快照把本地改回去」——
      * 旧备份里是带这些键的，导入端必须同样跳过。以后加分组只改这里。
      */
-    private fun includesInKomgaPrefs(key: String, prefStore: PreferenceStore): Boolean = when {
+    private fun includesInKomgaPrefs(key: String, content: Set<String>): Boolean = when {
         key in KomgaPreferences.NEVER_SYNC_PREF_KEYS -> false
         key in KomgaPreferences.DISPLAY_PREF_KEYS ->
-            KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_DISPLAY_PREFS)
+            KomihoSync.CONTENT_DISPLAY_PREFS in content
         key in KomgaPreferences.KOMGA_UI_PREF_KEYS ->
-            KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_KOMGA_HOME)
+            KomihoSync.CONTENT_KOMGA_HOME in content
         key in KomgaPreferences.READER_PREF_KEYS ->
-            KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)
-        else -> KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_SOURCE_CONFIG)
+            KomihoSync.CONTENT_READER_SETTINGS in content
+        else -> KomihoSync.CONTENT_SOURCE_CONFIG in content
     }
 
-    private suspend fun buildPayload(context: Context, includeCredentials: Boolean): BackupPayload {
+    // 115 与 WebDAV 共用一个历史开关。
+    private fun includesHistory(url: String, content: Set<String>): Boolean = when {
+        url.startsWith("smb://") -> KomihoSync.CONTENT_SMB_HISTORY in content
+        url.startsWith("webdav:") || url.startsWith("115://") -> KomihoSync.CONTENT_WEBDAV_HISTORY in content
+        else -> false
+    }
+
+    /** Apply the same selection in both directions, before touching the local database or issuing a PUT. */
+    private fun selectedForSync(remote: BackupPayload, content: Set<String>): BackupPayload {
+        val sources = KomihoSync.CONTENT_SOURCE_CONFIG in content
+        val reader = KomihoSync.CONTENT_READER_SETTINGS in content
+        val chapters = remote.localChapters.filter { includesHistory(it.url, content) }
+        // A DAV manga can use a plain HTTP directory URL. Its chapters identify the source.
+        val parents = chapters.mapTo(mutableSetOf()) { it.mangaUrl }
+        fun keepManga(url: String) = includesHistory(url, content) || url in parents
+        return remote.copy(
+            komgaPrefs = remote.komgaPrefs.filter { includesInKomgaPrefs(it.k, content) },
+            hudProfiles = if (reader) remote.hudProfiles else emptyMap(),
+            readerTitleUseMetadata = remote.readerTitleUseMetadata.takeIf { reader },
+            smbConnections = if (sources) remote.smbConnections else emptyList(),
+            webDavConnections = if (sources) remote.webDavConnections else emptyList(),
+            cloud115Connections = if (sources) remote.cloud115Connections else emptyList(),
+            sourceVisibility = remote.sourceVisibility.takeIf { sources },
+            localMangas = remote.localMangas.filter { keepManga(it.url) },
+            localChapters = chapters,
+            localHistory = remote.localHistory.filter { includesHistory(it.chapterUrl, content) },
+            localBookmarks = remote.localBookmarks.filter { includesHistory(it.chapterUrl, content) },
+            categoryLinks = remote.categoryLinks.filter { keepManga(it.mangaUrl) },
+        )
+    }
+
+    internal fun syncPlan(
+        remote: BackupPayload?,
+        push: Boolean,
+        content: Set<String>,
+        smb: List<SmbStored> = emptyList(),
+        dav: List<WebDavStored> = emptyList(),
+        cloud: List<Cloud115SyncConn> = emptyList(),
+    ): SyncPlan {
+        if (remote == null) return if (push) SyncPlan() else SyncPlan(problem = SyncProblem.NO_BACKUP)
+        val selected = selectedForSync(remote, content)
+        if (push && selected != remote) return SyncPlan(problem = SyncProblem.CONTENT_MISMATCH)
+        // The 115 store can also match a legacy device ID. Never let that fallback attach
+        // the credentials on this device to a different user ID.
+        val owners = (cloud + selected.cloud115Connections).groupBy { it.id }
+        if (owners.any { (_, profiles) -> profiles.map { it.userId }.distinct().size > 1 }) {
+            return SyncPlan(problem = SyncProblem.ACCOUNT_CONFLICT)
+        }
+        val safe = excludeUnmappedLogins(selected, smb, dav)
+        if (push && safe != selected) return SyncPlan(problem = SyncProblem.ACCOUNT_CONFLICT)
+        return SyncPlan(restore = safe)
+    }
+
+    internal fun planWithLocalAccounts(remote: BackupPayload?, push: Boolean, content: Set<String>): SyncPlan =
+        syncPlan(remote, push, content, readSmbConnections(), readWebDavConnections(), Cloud115ConnectionStore.exportForSync())
+
+    private suspend fun buildPayload(context: Context, includeCredentials: Boolean, content: Set<String>): BackupPayload {
         val prefStore = Injekt.get<PreferenceStore>()
 
         // Komiho: 同步内容选择（设置 → 同步 → 内容选择）。
         // 外观/主页/阅读 三项显示偏好缺省关（见 KomihoSync.DEFAULT_CONTENT），
         // 否则远端旧快照会把本地改回去。
-        val includeSourceConfig = KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_SOURCE_CONFIG)
-        val includeWebdavHistory = KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_WEBDAV_HISTORY)
-        val includeSmbHistory = KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_SMB_HISTORY)
-        // 115 与 WebDAV 同属「远程阅读历史」，共用同一个开关（不额外增加 UI 项）。
-        fun wantChapterUrl(url: String): Boolean =
-            (includeWebdavHistory && (url.startsWith("webdav:") || url.startsWith("115://"))) ||
-                (includeSmbHistory && url.startsWith("smb://"))
+        val includeSourceConfig = KomihoSync.CONTENT_SOURCE_CONFIG in content
+        fun wantChapterUrl(url: String) = includesHistory(url, content)
 
         // 1) Komga 设置（komga_connection 是个大杂烩：连接数据 + 各类偏好）。
         //    各内容开关各管一组键，互不牵连（见 [includesInKomgaPrefs]）。
@@ -341,7 +316,7 @@ object KomihoBackup {
         //    Only password-protected exports carry the authentication fields.
         KomgaPreferences(context).connections()
         val komgaPrefs = readRawPrefs(context, "komga_connection")
-            .filter { it.k !in legacyCredentialKeys && includesInKomgaPrefs(it.k, prefStore) }
+            .filter { it.k !in legacyCredentialKeys && includesInKomgaPrefs(it.k, content) }
             .let { exportKomgaConnections(it, includeCredentials) }
 
         // 2) SMB / WebDAV 连接（含凭据解密）
@@ -437,10 +412,10 @@ object KomihoBackup {
 
         return BackupPayload(
             credentialsOmitted = !includeCredentials,
-            readerTitleUseMetadata = if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
+            readerTitleUseMetadata = if (KomihoSync.CONTENT_READER_SETTINGS in content) {
                 prefStore.getBoolean(ReaderPreferences.READER_TITLE_USE_METADATA, true).get()
             } else null,
-            hudProfiles = if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
+            hudProfiles = if (KomihoSync.CONTENT_READER_SETTINGS in content) {
                 val all = prefStore.getAll()
                 ReaderPreferences.hudProfileKeys.mapNotNull { k -> (all[k] as? String)?.let { k to it } }.toMap()
             } else emptyMap(),
@@ -535,15 +510,48 @@ object KomihoBackup {
         }
     }
 
+    /** Sync is additive. Only the explicit file restore may replace all configured accounts.
+     * Inputs are decrypted for comparison only. The caller reuses the original encrypted records.
+     */
+    internal fun mergeSyncKomga(
+        existing: List<KomgaConnection>,
+        incoming: List<KomgaConnection>,
+        ids: MutableMap<String, String>,
+        omitted: Boolean = false,
+    ): List<KomgaConnection> {
+        val merged = existing.associateByTo(linkedMapOf()) { it.id }
+        for (item in incoming) {
+            val saved = if (omitted) item.copy(apiKey = "", username = "", password = "") else item
+            fun matches(old: KomgaConnection): Boolean {
+                if (old.baseUrl.trimEnd('/') != saved.baseUrl.trimEnd('/') || old.authType != saved.authType) return false
+                if (omitted) return true // No credentials to transfer or replace.
+                return when (old.authType) {
+                    KomgaAuthType.API_KEY -> old.apiKey == saved.apiKey
+                    KomgaAuthType.BASIC -> old.username == saved.username &&
+                        (old.username.isNotBlank() || old.password == saved.password)
+                }
+            }
+            // Never include a password or an API key in a generated identifier.
+            val alias = if (omitted) null else merged.values.singleOrNull(::matches)
+            val target = alias?.id ?: redactedTargetId(saved.id, listOf(saved.baseUrl, saved.authType.name)) { id ->
+                merged[id]?.let(::matches) ?: true
+            }
+            ids[saved.id] = target
+            if (target !in merged) merged[target] = saved.copy(id = target)
+        }
+        return merged.values.toList()
+    }
+
     private fun restoreKomgaConnections(
         context: Context,
         entries: List<PrefEntry>,
         fileEncrypted: Boolean,
         omitted: Boolean,
         ids: MutableMap<String, String>,
+        syncing: Boolean,
     ): List<PrefEntry> {
         // Migrate any flat, device-local legacy profile before comparing incoming source identities.
-        KomgaPreferences(context).connections()
+        val local = KomgaPreferences(context).connections()
         val prefs = context.getSharedPreferences("komga_connection", Context.MODE_PRIVATE)
         val stored = json.decodeFromString<List<KomgaConnection>>(prefs.getString(KOMGA_CONNECTIONS_KEY, null) ?: "[]")
         val structured = entries.firstOrNull { it.k == KOMGA_CONNECTIONS_KEY }
@@ -565,29 +573,43 @@ object KomihoBackup {
                 password = raw[KomgaPreferences.KEY_PASSWORD].orEmpty(),
             ))
         }
-        val merged: LinkedHashMap<String, KomgaConnection> =
-            if (omitted) stored.associateByTo(linkedMapOf()) { it.id } else linkedMapOf()
-        for (c in incoming) {
-            val restored = if (omitted) {
-                val target = redactedTargetId(c.id, listOf(c.baseUrl, c.authType.name)) { candidate ->
-                    val old = merged[candidate]
-                    old == null || (old.baseUrl == c.baseUrl && old.authType == c.authType)
+        fun protect(c: KomgaConnection) = c.copy(
+            apiKey = protectLegacy(c.apiKey, fileEncrypted, KomgaCredentialCrypto::encrypt),
+            username = protectLegacy(c.username, fileEncrypted, KomgaCredentialCrypto::encrypt),
+            password = protectLegacy(c.password, fileEncrypted, KomgaCredentialCrypto::encrypt),
+        )
+        val restored = when {
+            syncing -> {
+                val sealed = stored.associateBy { it.id }
+                mergeSyncKomga(local, incoming, ids, omitted).map { sealed[it.id] ?: protect(it) }
+            }
+            omitted -> {
+                val merged = stored.associateByTo(linkedMapOf()) { it.id }
+                for (c in incoming) {
+                    val target = redactedTargetId(c.id, listOf(c.baseUrl, c.authType.name)) { candidate ->
+                        val old = merged[candidate]
+                        old == null || (old.baseUrl == c.baseUrl && old.authType == c.authType)
+                    }
+                    val old = merged[target]
+                    ids[c.id] = target
+                    merged[target] = c.copy(
+                        id = target, apiKey = old?.apiKey.orEmpty(),
+                        username = old?.username.orEmpty(), password = old?.password.orEmpty(),
+                    )
                 }
-                val old = merged[target]
-                ids[c.id] = target
-                c.copy(id = target, apiKey = old?.apiKey.orEmpty(), username = old?.username.orEmpty(), password = old?.password.orEmpty())
-            } else c.copy(
-                apiKey = protectLegacy(c.apiKey, fileEncrypted, KomgaCredentialCrypto::encrypt),
-                username = protectLegacy(c.username, fileEncrypted, KomgaCredentialCrypto::encrypt),
-                password = protectLegacy(c.password, fileEncrypted, KomgaCredentialCrypto::encrypt),
-            )
-            merged[restored.id] = restored
+                merged.values.toList()
+            }
+            else -> incoming.associateBy { it.id }.values.map(::protect)
         }
-        val result = entries.filterNot { it.k in legacyCredentialKeys || it.k == KOMGA_CONNECTIONS_KEY }.map { entry ->
+        val keepActive = syncing && stored.isNotEmpty()
+        val result = entries.filterNot {
+            it.k in legacyCredentialKeys || it.k == KOMGA_CONNECTIONS_KEY ||
+                (keepActive && it.k == KomgaPreferences.KEY_ACTIVE_CONNECTION_ID)
+        }.map { entry ->
             if (entry.k == KomgaPreferences.KEY_ACTIVE_CONNECTION_ID) entry.copy(v = ids[entry.v] ?: entry.v) else entry
         }.toMutableList()
-        result += PrefEntry(KOMGA_CONNECTIONS_KEY, 0, json.encodeToString(merged.values.toList()))
-        if (structured == null && KomgaPreferences.KEY_ACTIVE_CONNECTION_ID !in raw) {
+        result += PrefEntry(KOMGA_CONNECTIONS_KEY, 0, json.encodeToString(restored))
+        if (!keepActive && structured == null && KomgaPreferences.KEY_ACTIVE_CONNECTION_ID !in raw) {
             result += PrefEntry(KomgaPreferences.KEY_ACTIVE_CONNECTION_ID, 0, incoming.single().id)
         }
         return result
@@ -623,19 +645,25 @@ object KomihoBackup {
 
     // ---------------------------------------------------------------- 导入
 
-    private suspend fun restorePayload(context: Context, payload: BackupPayload, fileEncrypted: Boolean): BackupSummary {
+    internal suspend fun restorePayload(
+        context: Context,
+        payload: BackupPayload,
+        fileEncrypted: Boolean,
+        content: Set<String>,
+        syncing: Boolean = false,
+    ): BackupSummary {
         // 1) Komga 设置
         //    **导入端必须按同一判据过滤**：旧备份（以及远端已存在的快照）里带着显示偏好键，
         //    只在导出端过滤挡不住「远端旧快照把本地改回去」——那正是主题每次回跳默认的根因。
         // Credential-bearing imports encrypt incoming plaintext for the destination device.
         // Redacted snapshots can update settings without erasing a matching local sign-in.
         val prefStore = Injekt.get<PreferenceStore>()
-        val komgaPrefs = payload.komgaPrefs.filter { includesInKomgaPrefs(it.k, prefStore) }
+        val komgaPrefs = payload.komgaPrefs.filter { includesInKomgaPrefs(it.k, content) }
         val komgaIdRemap = mutableMapOf<String, String>()
         restoreRawPrefs(context, "komga_connection", restoreKomgaConnections(
-            context, komgaPrefs, fileEncrypted, payload.credentialsOmitted, komgaIdRemap,
+            context, komgaPrefs, fileEncrypted, payload.credentialsOmitted, komgaIdRemap, syncing,
         ))
-        if (KomihoSync.contentEnabled(prefStore, KomihoSync.CONTENT_READER_SETTINGS)) {
+        if (KomihoSync.CONTENT_READER_SETTINGS in content) {
             payload.readerTitleUseMetadata?.let { prefStore.getBoolean(ReaderPreferences.READER_TITLE_USE_METADATA, true).set(it) }
             for (key in ReaderPreferences.hudProfileKeys) {
                 payload.hudProfiles[key]?.let { prefStore.getString(key, "").set(it) }
@@ -649,16 +677,23 @@ object KomihoBackup {
         // 供第 5 步改写备份里内嵌旧 id 的章节/历史/书签 URL。
         val smb = readSmbConnections()
         val dav = readWebDavConnections()
-        val smbIdRemap = restoreSmbConnections(smb, payload.smbConnections, fileEncrypted, payload.credentialsOmitted)
-        val webdavIdRemap = restoreWebDavConnections(dav, payload.webDavConnections, fileEncrypted, payload.credentialsOmitted)
+        val smbIdRemap = restoreSmbConnections(smb, payload.smbConnections, fileEncrypted, payload.credentialsOmitted, syncing)
+        val webdavIdRemap = restoreWebDavConnections(dav, payload.webDavConnections, fileEncrypted, payload.credentialsOmitted, syncing)
         // Komiho: 115 连接（只含 userId / 名称 / 根目录，**不含令牌**）。
         // 章节 URL 的主键本来就是 userId，所以这里不需要像 SMB/WebDAV 那样改写 connId。
         Cloud115ConnectionStore.mergeFromSync(payload.cloud115Connections)
 
         // 3) 来源显隐 / 排序
-        val ids = SourceRemap(smbIdRemap, webdavIdRemap, komgaIdRemap)
+        val cloudIds = if (syncing && payload.cloud115Connections.isNotEmpty()) {
+            val local = Cloud115ConnectionStore.exportForSync()
+            payload.cloud115Connections.associate { c ->
+                val target = local.firstOrNull { c.userId.isNotBlank() && it.userId == c.userId }
+                c.id to (target?.id ?: c.id)
+            }
+        } else emptyMap()
+        val ids = SourceRemap(smbIdRemap, webdavIdRemap, komgaIdRemap, cloudIds)
         val imported = buildSet {
-            payload.cloud115Connections.forEach { add("115:${it.id}") }
+            payload.cloud115Connections.forEach { add(ids.source("115:${it.id}")) }
             komgaPrefs.firstOrNull { it.k == KOMGA_CONNECTIONS_KEY }?.let { saved ->
                 json.decodeFromString<List<KomgaConnection>>(saved.v).forEach { add(ids.source("komga:${it.id}")) }
             }
@@ -743,6 +778,7 @@ object KomihoBackup {
         conns: List<SmbConn>,
         payloadIsEncrypted: Boolean,
         omitted: Boolean,
+        syncing: Boolean,
     ): Map<String, String> {
         if (conns.isEmpty()) return emptyMap()
         val idRemap = mutableMapOf<String, String>()
@@ -753,34 +789,42 @@ object KomihoBackup {
                 passEnc = if (omitted) "" else protectLegacy(c.password, payloadIsEncrypted, WebDavCredentialCrypto::encrypt),
             )
         }
-        val merged = mergeSmbConnections(existing, backupList, omitted, idRemap)
+        val merged = mergeSmbConnections(existing, backupList, omitted, idRemap, syncing)
         val prefStore = Injekt.get<PreferenceStore>()
         prefStore.getString(Preference.appStateKey("smb_connections_v1"), "[]")
             .set(json.encodeToString(merged))
         return idRemap
     }
 
+    // With an empty user name the password can be the only distinguishing credential.
+    private fun nasPrincipal(user: String, secret: String, syncing: Boolean): String =
+        if (syncing && user.isEmpty()) WebDavCredentialCrypto.decryptStored(secret) else ""
+
     internal fun mergeSmbConnections(
         existing: List<SmbStored>,
         incoming: List<SmbStored>,
         omitted: Boolean,
         idRemap: MutableMap<String, String>,
+        syncing: Boolean = false,
     ): List<SmbStored> {
         fun identity(s: SmbStored) = listOf(
             s.host.lowercase(), s.port.toString(), s.share.lowercase(), s.path, s.domain.lowercase(), s.user,
+            nasPrincipal(s.user, s.passEnc, syncing),
         )
         val merged = existing.associateByTo(linkedMapOf()) { it.id }
         val counts = incoming.groupingBy(::identity).eachCount()
         for (saved in incoming) {
             val key = identity(saved)
             val sameAccount = if (!omitted && counts[key] == 1) merged.values.singleOrNull { identity(it) == key } else null
-            val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key) { id ->
+            val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key.dropLast(1)) { id ->
                 val old = merged[id]
                 old == null || (identity(old) == key && (!omitted ||
                     (old.awaitsLogin && old.user.isEmpty() && old.passEnc.isEmpty())))
             }
             if (targetId != saved.id) idRemap[saved.id] = targetId
-            if (!omitted || targetId !in merged) merged[targetId] = saved.copy(id = targetId, awaitsLogin = omitted)
+            if ((!omitted && !syncing) || targetId !in merged) {
+                merged[targetId] = saved.copy(id = targetId, awaitsLogin = omitted)
+            }
         }
         return merged.values.toList()
     }
@@ -794,6 +838,7 @@ object KomihoBackup {
         conns: List<WebDavConn>,
         payloadIsEncrypted: Boolean,
         omitted: Boolean,
+        syncing: Boolean,
     ): Map<String, String> {
         if (conns.isEmpty()) return emptyMap()
         val idRemap = mutableMapOf<String, String>()
@@ -804,7 +849,7 @@ object KomihoBackup {
                 insecureTls = c.insecureTls,
             )
         }
-        val merged = mergeWebDavConnections(existing, backupList, omitted, idRemap)
+        val merged = mergeWebDavConnections(existing, backupList, omitted, idRemap, syncing)
         val prefStore = Injekt.get<PreferenceStore>()
         prefStore.getString(Preference.appStateKey("webdav_connections_v1"), "[]")
             .set(json.encodeToString(merged))
@@ -816,12 +861,13 @@ object KomihoBackup {
         incoming: List<WebDavStored>,
         omitted: Boolean,
         idRemap: MutableMap<String, String>,
+        syncing: Boolean = false,
     ): List<WebDavStored> {
         // The host is case-insensitive, but DAV paths and user names need not be.
         fun identity(c: WebDavStored): List<String> {
             val url = c.baseUrl.trim().trimEnd('/')
             val normalized = runCatching { WebDavRandomAccessSource.normalizeUrl(url) }.getOrDefault(url)
-            return listOf(normalized, c.user)
+            return listOf(normalized, c.user, nasPrincipal(c.user, c.passEnc, syncing))
         }
 
         val merged = existing.associateByTo(linkedMapOf()) { it.id }
@@ -839,11 +885,11 @@ object KomihoBackup {
             }
             val key = identity(saved)
             val sameAccount = if (counts[key] == 1) merged.values.singleOrNull { identity(it) == key } else null
-            val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key) { id ->
+            val targetId = sameAccount?.id ?: redactedTargetId(saved.id, key.dropLast(1)) { id ->
                 merged[id]?.let { identity(it) == key } ?: true
             }
             if (targetId != saved.id) idRemap[saved.id] = targetId
-            merged[targetId] = saved.copy(id = targetId)
+            if (!syncing || targetId !in merged) merged[targetId] = saved.copy(id = targetId)
         }
         return merged.values.toList()
     }
@@ -853,8 +899,10 @@ object KomihoBackup {
         private val smb: Map<String, String>,
         private val dav: Map<String, String>,
         private val komga: Map<String, String> = emptyMap(),
+        private val cloud: Map<String, String> = emptyMap(),
     ) {
         fun source(id: String): String = when {
+            id.startsWith("115:") -> cloud[id.substringAfter(':')]?.let { "115:$it" } ?: id
             id.startsWith("komga:") -> komga[id.substringAfter(':')]?.let { "komga:$it" } ?: id
             id.startsWith("smb:") -> smb[id.substringAfter(':')]?.let { "smb:$it" } ?: id
             id.startsWith("webdav:") -> dav[id.substringAfter(':')]?.let { "webdav:$it" } ?: id

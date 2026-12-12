@@ -24,8 +24,8 @@ class KomgaSeriesSearchTest {
         val outside = SeriesDto("s2", "Hit Beta")
         coEvery { client.getSeries(libraryId = "alpha", search = "Hit", size = 100) } returns PageableDto(listOf(inside))
         coEvery { client.getSeries(search = "Hit", size = 100) } returns PageableDto(listOf(inside, outside))
-        assertEquals(listOf(inside), KomgaSearchScope("account-A", "alpha").find(client, "Hit", emptyList(), emptyList()))
-        assertEquals(listOf(inside, outside), KomgaSearchScope("account-A", null).find(client, "Hit", emptyList(), emptyList()))
+        assertEquals(listOf(inside), KomgaSearchScope("account-A", "alpha").find(client, "Hit", emptyList(), emptyList()).content)
+        assertEquals(listOf(inside, outside), KomgaSearchScope("account-A", null).find(client, "Hit", emptyList(), emptyList()).content)
     }
 
     @Test

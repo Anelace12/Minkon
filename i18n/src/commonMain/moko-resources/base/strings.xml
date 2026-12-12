@@ -1193,6 +1193,12 @@
     <string name="komiho_sync_result_fail">failed (%1$s)</string>
     <string name="komiho_sync_push_ok">Synced to WebDAV</string>
     <string name="komiho_sync_pull_ok">Restored from WebDAV</string>
+    <string name="komiho_sync_no_backup">No backup found. Check the WebDAV folder.</string>
+    <string name="komiho_sync_content_mismatch">Upload stopped to protect unselected data. Match the sync content on both devices or use another folder.</string>
+    <string name="komiho_sync_account_conflict">Some records could not be matched to an account. Upload stopped. Check source settings or use another folder.</string>
+    <string name="komiho_sync_remote_changed">The remote backup changed. Sync again.</string>
+    <string name="komiho_sync_verify_failed">The uploaded backup failed verification. Older backups were kept.</string>
+    <string name="komiho_sync_unsupported_format">Unsupported backup format. Update Minkon or check the sync folder.</string>
     <string name="komiho_sync_fail_prefix">Sync failed: %1$s</string>
     <string name="komiho_sync_merge_fail">Merge failed: %1$s</string>
     <string name="komiho_sync_busy">A sync is already running</string>

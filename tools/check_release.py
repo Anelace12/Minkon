@@ -21,17 +21,41 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def check_copy(version, reader_name, settings_name):
+def check_changelogs(version):
+    """Return the public version that owns the download links in both READMEs."""
+    development = version.endswith("-dev")
+    counts = []
+    published = set()
+    for folder in ("raw", "raw-zh-rTW", "raw-en"):
+        entries = ET.parse(ROOT / "app/src/main/res" / folder / "changelog_release.xml").findall("changelogversion")
+        require(len(entries) > int(development) and entries[0].get("versionName") == version, f"Check {folder} changelog")
+        current = entries[:1 + int(development)]
+        for entry in current:
+            items = entry.findall("changelogtext")
+            require(items and all((item.text or "").strip() for item in items), f"Empty entry in {folder}")
+        counts.append(tuple(len(entry.findall("changelogtext")) for entry in current))
+        published.add(current[-1].get("versionName", ""))
+    require(len(set(counts)) == 1, "Translation counts differ")
+    require(len(published) == 1, "Changelogs disagree on the public version")
+    stable = published.pop()
+    require(re.fullmatch(r"\d+\.\d+\.\d+", stable), "Missing stable release after the development entry")
+    return stable
+
+
+def check_copy(version, settings_name):
+    stable = check_changelogs(version)
+    if version != stable:
+        draft = (ROOT / f"release-notes/v{version}.md").read_text()
+        require(f"Minkon {version}" in draft and "未发布" in draft and "English" in draft and
+                "unreleased" in draft.lower(), "Mark development notes as unreleased in both languages")
+        for path in ("README.md", "README.en.md", f"release-notes/v{version}.md"):
+            text = (ROOT / path).read_text()
+            require(not re.search(r"releases/(?:download|tag)/v[^/\s)]*-dev", text),
+                    f"Unpublished release link in {path}")
+    version = stable
+    reader_name = f"Minkon-{version}.apk"
     notes = (ROOT / f"release-notes/v{version}.md").read_text()
     require(f"Minkon {version}" in notes and reader_name in notes and "English" in notes, "Check bilingual release notes")
-    item_counts = []
-    for folder in ("raw", "raw-zh-rTW", "raw-en"):
-        first = ET.parse(ROOT / "app/src/main/res" / folder / "changelog_release.xml").find("changelogversion")
-        require(first is not None and first.get("versionName") == version and first.findall("changelogtext"),
-                f"Check {folder} changelog")
-        item_counts.append(len(first.findall("changelogtext")))
-        require(all((item.text or "").strip() for item in first.findall("changelogtext")), f"Empty entry in {folder}")
-    require(len(set(item_counts)) == 1, "Translation counts differ")
     for file in ("README.md", "README.en.md", f"release-notes/v{version}.md"):
         text = (ROOT / file).read_text()
         require(f"Anelace12/Minkon/releases/tag/v{version}" in text, f"Check release tag in {file}")
@@ -43,6 +67,7 @@ def check_copy(version, reader_name, settings_name):
             require((ROOT / ref).is_file(), f"Missing screenshot in {file}: {ref}")
         for name in (reader_name, settings_name, "SHA256SUMS.txt"):
             require(f"Anelace12/Minkon/releases/download/v{version}/{name}" in text, f"Check {name} link in {file}")
+    return stable
 
 
 def check_package(path, package, version, code):
@@ -90,7 +115,8 @@ if __name__ == "__main__":
     reader, code = module_version("app")
     settings, settings_code = module_version("settings-entry")
     names = (f"Minkon-{reader}.apk", f"Minkon-Settings-{settings}.apk")
-    check_copy(reader, *names)
+    require(not (args.artifacts and reader.endswith("-dev")), "Cannot publish development builds")
+    stable = check_copy(reader, names[1])
     if args.artifacts:
         checks = []
         packages = []
@@ -105,4 +131,4 @@ if __name__ == "__main__":
         require(sorted(checks) == sorted(manifest), "SHA256SUMS.txt must match exactly both verified APKs")
         print(json.dumps(packages, indent=2))
         raise SystemExit(0)
-    print(f"Minkon {reader} ({code}) and Settings {settings} ({settings_code}) checks passed")
+    print(f"Minkon {reader} ({code}), public links v{stable} and Settings {settings} ({settings_code}) checks passed")

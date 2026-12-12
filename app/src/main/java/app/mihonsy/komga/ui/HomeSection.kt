@@ -36,7 +36,8 @@ internal suspend fun recentLocalBooks(context: Context, client: KomgaApiClient, 
     val positions = mutableMapOf<String, RecentPosition>()
     val books = history.asSequence().filter { it.chapterUrl.startsWith(prefix) }.mapNotNull { row ->
         val progress = journal.read(row.chapterUrl)
-        val position = progress.pending ?: progress.baseline ?: return@mapNotNull null
+        val position = progress.openingPosition
+            ?: app.mihonsy.komga.data.sync.Position(row.lastPageRead.toInt() + 1, row.completed)
         val id = row.chapterUrl.removePrefix(prefix)
         positions[id] = RecentPosition(position, progress.pending != null, row.readAt?.time ?: 0L)
         if (position.completed || position.page <= 0) return@mapNotNull null

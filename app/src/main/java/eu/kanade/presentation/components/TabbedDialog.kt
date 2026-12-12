@@ -1,6 +1,7 @@
 package eu.kanade.presentation.components
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -50,10 +51,12 @@ fun TabbedDialog(
     pagerState: PagerState = rememberPagerState { tabTitles.size },
     animateTabChanges: Boolean = true,
     compactLabels: Boolean = false,
+    border: BorderStroke? = null,
     content: @Composable (Int) -> Unit,
 ) {
     AdaptiveSheet(
         modifier = modifier,
+        border = border,
         onDismissRequest = onDismissRequest,
     ) {
         val scope = rememberCoroutineScope()

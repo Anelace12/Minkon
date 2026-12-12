@@ -56,10 +56,10 @@
     <string name="local_history_cancel">取消</string>
     <string name="local_history_clear">清除歷史</string>
     <string name="local_history_clear_range">清除時間範圍</string>
-    <string name="local_history_clear_1d">24小時前</string>
-    <string name="local_history_clear_3d">3天前</string>
-    <string name="local_history_clear_1w">1週前</string>
-    <string name="local_history_clear_1m">1月前</string>
+    <string name="local_history_clear_1d">24 小時前</string>
+    <string name="local_history_clear_3d">3 天前</string>
+    <string name="local_history_clear_1w">7 天前</string>
+    <string name="local_history_clear_1m">30 天前</string>
     <string name="local_history_clear_all">全部</string>
     <string name="local_bookmark_remove">取消書籤</string>
     <string name="local_open_file_location">開啟檔案位置</string>
@@ -428,7 +428,7 @@
     <string name="delete_series_title">刪除整個系列？</string>
     <string name="delete_series_msg">將刪除「%1$s」全部 %2$d 本已下載內容，且無法復原。</string>
     <string name="downloads_empty">還沒有下載的書</string>
-    <string name="downloads_empty_hint">在系列頁點「下載整個系列」即可離線保存</string>
+    <string name="downloads_empty_hint">在系列頁點單卷旁的下載箭頭，即可離線閱讀</string>
     <string name="download_progress">已下載 %1$d / %2$d</string>
     <!-- SY: Komiho 閱讀器內分頁書籤與增強角標 -->
     <string name="reader_bookmarks_title">書籤</string>

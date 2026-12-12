@@ -37,6 +37,22 @@ object KomgaDbBridge {
     private val mangaRepository: MangaRepository by lazy { Injekt.get() }
     private val chapterRepository: ChapterRepository by lazy { Injekt.get() }
 
+    /** Only the cached chapters of this specific account can have a stale local journal. */
+    internal suspend fun cachedSeriesMarks(
+        client: KomgaApiClient,
+        seriesId: String,
+        completed: Boolean,
+    ): Map<String, Position> {
+        val manga = mangaRepository.getMangaByUrlAndSourceId(client.seriesUrl(seriesId), KomgaSource.ID)
+            ?: return emptyMap()
+        val prefix = client.bookUrl("")
+        return chapterRepository.getChapterByMangaId(manga.id)
+            .filter { it.url.startsWith(prefix) }
+            .associate { chapter ->
+                chapter.url to if (completed) Position(KomgaNameCache.pageCount(chapter.memo), true) else Position()
+            }
+    }
+
     /**
      * Returns the DB manga for a Komga series, inserting it on first visit.
      *

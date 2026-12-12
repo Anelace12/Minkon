@@ -1038,6 +1038,12 @@
     <string name="komiho_sync_result_fail">失敗（%1$s）</string>
     <string name="komiho_sync_push_ok">已同步到 WebDAV</string>
     <string name="komiho_sync_pull_ok">已從 WebDAV 恢復</string>
+    <string name="komiho_sync_no_backup">找不到備份，請檢查 WebDAV 同步目錄。</string>
+    <string name="komiho_sync_content_mismatch">遠端有未勾選的內容，已停止推送。請統一各裝置的內容選擇，或改用其他目錄。</string>
+    <string name="komiho_sync_account_conflict">部分記錄無法確認所屬帳號，已停止推送。請核對來源設定，或改用其他目錄。</string>
+    <string name="komiho_sync_remote_changed">遠端備份已變更，請重新同步。</string>
+    <string name="komiho_sync_verify_failed">上傳的備份驗證失敗，已保留原有備份。</string>
+    <string name="komiho_sync_unsupported_format">無法辨識備份格式，請更新 Minkon 或檢查同步目錄。</string>
     <string name="komiho_sync_fail_prefix">同步失敗：%1$s</string>
     <string name="komiho_sync_merge_fail">合併失敗：%1$s</string>
     <string name="komiho_sync_busy">已有同步進行中</string>

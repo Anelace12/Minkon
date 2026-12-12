@@ -1,6 +1,13 @@
 package eu.kanade.presentation.reader.settings
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -17,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.reader.ScopeSelector
 import eu.kanade.presentation.reader.rememberReaderTitles
@@ -27,6 +33,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerConfig
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.CheckboxItem
@@ -47,7 +54,6 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
-    ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
     val viewer by screenModel.viewerFlow.collectAsState()
     val defaultMode by screenModel.preferences.defaultReadingMode.collectAsState()
     val defaultOrientation by screenModel.preferences.defaultOrientationType.collectAsState()
@@ -62,48 +68,6 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
     }
     // The global tab shows the defaults; inherited values include automatic Webtoon detection.
     val effectiveMode = if (readingMode == ReadingMode.DEFAULT) inheritedMode else readingMode
-    val effectiveOrientation = if (orientation == ReaderOrientation.DEFAULT) inheritedOrientation else orientation
-    Text(
-        androidStringResource(
-            R.string.ui_scope_effective,
-            stringResource(effectiveMode.stringRes),
-            stringResource(effectiveOrientation.stringRes),
-        ),
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-    )
-    ReaderOptionRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
-        ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.forEach { mode ->
-            ReaderOption(
-                selected = mode == readingMode,
-                onClick = { screenModel.setModeAt(scope, mode) },
-                label = {
-                    Text(if (mode == ReadingMode.DEFAULT) {
-                        inheritanceLabel(scope, inheritedMode.stringRes.takeIf { mode == readingMode })
-                    } else {
-                        stringResource(mode.stringRes)
-                    })
-                },
-            )
-        }
-    }
-
-    ReaderOptionRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
-        ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.forEach { option ->
-            ReaderOption(
-                selected = option == orientation,
-                onClick = { screenModel.setOrientationAt(scope, option) },
-                label = {
-                    Text(if (option == ReaderOrientation.DEFAULT) {
-                        inheritanceLabel(scope, inheritedOrientation.stringRes.takeIf { option == orientation })
-                    } else {
-                        stringResource(option.stringRes)
-                    })
-                },
-            )
-        }
-    }
-
     // The active book may override the series or global mode shown above. Use the viewer only
     // as a readiness signal so a temporary null during recreation cannot erase a manual choice.
     val readyMode = effectiveMode.takeIf { viewer != null && it.type != null }
@@ -118,28 +82,91 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
             }
         }
         val selectedSettings = choice.resolve(viewerSettingsForMode(readyMode))
-        ReaderOptionRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
-            ViewerSettingsShortcut.entries.forEach { option ->
-                ReaderOption(
-                    selected = option == selectedSettings,
-                    onClick = { savedChoice = toggleViewerSettingsShortcut(selectedSettings, option) },
-                    label = { Text(androidStringResource(option.label)) },
-                )
+        // Keep scrolling labels clear of the sheet's rounded bottom corners.
+        LazyColumn(Modifier.fillMaxSize().padding(bottom = 12.dp)) {
+            item {
+                Column {
+                    ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
+                    ReaderOptionRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
+                        ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.forEach { mode ->
+                            ReaderOption(
+                                selected = mode == readingMode,
+                                onClick = { screenModel.setModeAt(scope, mode) },
+                                label = {
+                                    Text(if (mode == ReadingMode.DEFAULT) {
+                                        inheritanceLabel(scope, readingModeLabel(inheritedMode).takeIf { mode == readingMode })
+                                    } else {
+                                        readingModeLabel(mode)
+                                    })
+                                },
+                            )
+                        }
+                    }
+
+                    ReaderOptionRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
+                        ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.forEach { option ->
+                            ReaderOption(
+                                selected = option == orientation,
+                                onClick = { screenModel.setOrientationAt(scope, option) },
+                                label = {
+                                    Text(if (option == ReaderOrientation.DEFAULT) {
+                                        inheritanceLabel(scope, stringResource(inheritedOrientation.stringRes).takeIf { option == orientation })
+                                    } else {
+                                        stringResource(option.stringRes)
+                                    })
+                                },
+                            )
+                        }
+                    }
+                }
             }
-        }
-        when (selectedSettings) {
-            ViewerSettingsShortcut.PAGER -> PagerViewerSettings(screenModel)
-            ViewerSettingsShortcut.WEBTOON -> {
-                WebtoonViewerSettings(screenModel)
-                WebtoonWithGapsViewerSettings(screenModel)
+            stickyHeader {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Text(
+                            stringResource(SYMR.strings.reader_scope_global_settings),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
+                        )
+                    }
+                }
             }
-            null -> Unit
+            item {
+                Column {
+                    ReaderOptionRow(modifier = Modifier.selectableGroup()) {
+                        ViewerSettingsShortcut.entries.forEach { option ->
+                            ReaderOption(
+                                selected = option == selectedSettings,
+                                onClick = { savedChoice = toggleViewerSettingsShortcut(selectedSettings, option) },
+                                label = { Text(androidStringResource(option.label)) },
+                            )
+                        }
+                    }
+                    when (selectedSettings) {
+                        ViewerSettingsShortcut.PAGER -> PagerViewerSettings(screenModel)
+                        ViewerSettingsShortcut.WEBTOON -> {
+                            WebtoonViewerSettings(screenModel)
+                            WebtoonWithGapsViewerSettings(screenModel)
+                        }
+                        null -> Unit
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun inheritanceLabel(scope: ReaderSettingScope, effectiveValue: StringResource?): String {
+private fun readingModeLabel(mode: ReadingMode): String = when (mode) {
+    ReadingMode.LEFT_TO_RIGHT -> androidStringResource(R.string.reader_settings_ltr)
+    ReadingMode.RIGHT_TO_LEFT -> androidStringResource(R.string.reader_settings_rtl)
+    ReadingMode.VERTICAL -> androidStringResource(R.string.reader_settings_vertical)
+    else -> stringResource(mode.stringRes)
+}
+
+@Composable
+private fun inheritanceLabel(scope: ReaderSettingScope, effectiveValue: String?): String {
     val label = stringResource(
         if (scope == ReaderSettingScope.BOOK) {
             SYMR.strings.reader_scope_follow_series
@@ -150,7 +177,7 @@ private fun inheritanceLabel(scope: ReaderSettingScope, effectiveValue: StringRe
     return if (effectiveValue == null) {
         label
     } else {
-        stringResource(SYMR.strings.reader_scope_inherited_value, label, stringResource(effectiveValue))
+        stringResource(SYMR.strings.reader_scope_inherited_value, label, effectiveValue)
     }
 }
 
@@ -205,7 +232,23 @@ private fun einkAnimationOff(): Boolean {
 
 @Composable
 private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenModel) {
-    HeadingItem(MR.strings.pager_viewer)
+    val pageLayout by screenModel.preferences.pageLayout.collectAsState()
+    ReaderOptionRow(SYMR.strings.page_layout, Modifier.selectableGroup()) {
+        ReaderPreferences.PageLayouts.forEachIndexed { index, title ->
+            ReaderOption(
+                selected = pageLayout == index,
+                onClick = { screenModel.preferences.pageLayout.set(index) },
+                label = {
+                    val label = if (index == PagerConfig.PageLayout.AUTOMATIC) {
+                        androidStringResource(R.string.reader_settings_auto_layout)
+                    } else {
+                        stringResource(title)
+                    }
+                    Text(label)
+                },
+            )
+        }
+    }
 
     val navigationModePager by screenModel.preferences.navigationModePager.collectAsState()
     val pagerNavInverted by screenModel.preferences.pagerNavInverted.collectAsState()
@@ -244,17 +287,6 @@ private fun ColumnScope.PagerViewerSettings(screenModel: ReaderSettingsScreenMod
     }
 
     // SY -->
-    val pageLayout by screenModel.preferences.pageLayout.collectAsState()
-    ReaderOptionRow(SYMR.strings.page_layout) {
-        ReaderPreferences.PageLayouts.mapIndexed { index, it ->
-            ReaderOption(
-                selected = pageLayout == index,
-                onClick = { screenModel.preferences.pageLayout.set(index) },
-                label = { Text(stringResource(it)) },
-            )
-        }
-    }
-
     // Komiho (2026-10-25): 「预载页数」已移除 —— 离屏缓冲固定 1 页。
     // 增强开启时引擎单槽串行，多留几页只会让它们抢同一把锁（队列变长、可见页被抢占）；
     // 关闭增强时现代机型解码 50~100ms，调大只多占内存。见 PagerConfig.offscreenPageLimit。

@@ -58,10 +58,10 @@
     <string name="local_history_cancel">Cancel</string>
     <string name="local_history_clear">Clear history</string>
     <string name="local_history_clear_range">Clear time range</string>
-    <string name="local_history_clear_1d">24 hours ago</string>
-    <string name="local_history_clear_3d">3 days ago</string>
-    <string name="local_history_clear_1w">1 week ago</string>
-    <string name="local_history_clear_1m">1 month ago</string>
+    <string name="local_history_clear_1d">Older than 24 hours</string>
+    <string name="local_history_clear_3d">Older than 3 days</string>
+    <string name="local_history_clear_1w">Older than 7 days</string>
+    <string name="local_history_clear_1m">Older than 30 days</string>
     <string name="local_history_clear_all">All</string>
     <string name="local_bookmark_remove">Remove bookmark</string>
     <string name="local_open_file_location">Open file location</string>
@@ -259,13 +259,13 @@
     <string name="mark_unread">Mark unread</string>
     <string name="download">Download</string>
     <string name="download_selected">Download %1$d selected</string>
-    <string name="download_started">Started downloading %1$d books</string>
+    <string name="download_started">Downloads started · %1$d</string>
     <string name="download_started_single">Started downloading: %1$s</string>
     <string name="download_complete">Download complete</string>
     <string name="download_failed">Download failed: %1$s</string>
     <string name="select">Select</string>
     <string name="add_to_readlist">Add to readlist</string>
-    <string name="batch_marked">Marked %1$d books</string>
+    <string name="batch_marked">Books updated · %1$d</string>
     <string name="operation_failed">Operation failed: %1$s</string>
     <string name="added_to_readlist">Added to readlist</string>
     <string name="add_failed">Failed to add: %1$s</string>
@@ -445,7 +445,7 @@
     <string name="delete_series_title">Delete whole series?</string>
     <string name="delete_series_msg">This deletes all %2$d downloaded items of \"%1$s\" and cannot be undone.</string>
     <string name="downloads_empty">Nothing downloaded yet</string>
-    <string name="downloads_empty_hint">Tap \"Download whole series\" on a series page to save offline</string>
+    <string name="downloads_empty_hint">Tap the download arrow next to a volume on its series page to read offline.</string>
     <string name="download_progress">Downloaded %1$d / %2$d</string>
     <!-- SY: Komiho reader in-page bookmarks & enhancement badge -->
     <string name="reader_bookmarks_title">Bookmarks</string>

@@ -35,7 +35,10 @@ class BookProgressTest {
         val edit = BookProgress(baseline, local)
         assertEquals(edit, edit.review(baseline))
         assertEquals(BookProgress(local), edit.review(local))
-        assertEquals(BookProgress(remote), BookProgress().review(remote))
+        val unopened = BookProgress().review(remote)
+        assertEquals(remote, unopened.openingPosition)
+        assertEquals(null, unopened.localPosition)
+        assertEquals(null, unopened.conflict)
     }
 
     @Test

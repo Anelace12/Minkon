@@ -99,8 +99,7 @@ internal fun ReaderHud(
     layout: ReaderHudLayout,
     series: String,
     book: String,
-    page: Int,
-    total: Int,
+    pages: ReaderPageDisplay,
     fullscreen: Boolean,
     drawUnderCutout: Boolean,
     show: Boolean,
@@ -125,8 +124,9 @@ internal fun ReaderHud(
     val hudState = remember { HudState() }
     hudState.series = series
     hudState.book = book
-    hudState.pageText = if (page > 0 && total > 0) "$page / $total" else "—"
-    hudState.percentText = if (page > 0 && total > 0) "${(page.toLong() * 100 / total).coerceIn(0L, 100L)}%" else "—"
+    val page = pages.first
+    hudState.pageText = pages.counter
+    hudState.percentText = pages.percent
 
     LaunchedEffect(lifecycle, context, clock, battery, liveUpdates) {
         if (!liveUpdates || (!clock && !battery)) return@LaunchedEffect

@@ -17,7 +17,11 @@ jobs:
       - name: Check handoff version information
         run: python3 tools/update_agents_doc.py --check
       - name: Check release notes, download links and changelogs
-        run: python3 tools/check_release.py
+        run: |
+          python3 tools/test_release_copy.py
+          python3 tools/check_release.py
+      - name: Verify file history clearing with isolated SQLite data
+        run: python3 tools/test_history_scope.py
 
   android:
     runs-on: ubuntu-latest

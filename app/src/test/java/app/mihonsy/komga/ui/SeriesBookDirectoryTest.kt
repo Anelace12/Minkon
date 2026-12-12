@@ -4,6 +4,8 @@ import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.PageableDto
 import app.mihonsy.komga.data.model.ReadProgressDto
+import app.mihonsy.komga.data.sync.BookProgress
+import app.mihonsy.komga.data.sync.Position
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -17,6 +19,29 @@ class SeriesBookDirectoryTest {
     private val client = mockk<KomgaApiClient>()
     private val sort = "metadata.numberSort,desc"
     private val books = (205 downTo 1).map { BookDto("b$it", "Book $it", number = it) }
+
+    @Test
+    fun recentOfflineVolumeUsesScopedLocalTimeAndPositionsWithoutWritingAnythingBack() = runBlocking {
+        val older = books[0].copy(readProgress = ReadProgressDto(5, false, "2026-05-02T12:00:00Z"))
+        val offline = books[1]
+        val entries = listOf(older, offline)
+        val scoped = "komga://book/this-account/"
+        val projected = projectSeriesProgress(entries, { scoped + it }, { url ->
+            if (url == scoped + offline.id) BookProgress(pending = Position(17))
+            else BookProgress(baseline = Position(8))
+        }) { urls ->
+            assertEquals(listOf(scoped + offline.id), urls)
+            mapOf(urls.single() to java.time.Instant.parse("2026-05-02T12:01:00Z").toEpochMilli())
+        }
+        assertEquals(offline.id, seriesResumeBook(projected)?.id)
+        assertEquals(17, projected.last().readProgress?.page)
+        assertEquals(8, projected.first().readProgress?.page)
+        assertEquals(null, offline.readProgress)
+        assertEquals(5, older.readProgress?.page)
+        assertEquals(entries, projectSeriesProgress(entries, { scoped + it }, { BookProgress() }) {
+            error("Do not query history for a clean series")
+        })
+    }
 
     @Test
     fun filteredDirectoryUsesTheSameSortOnEveryPageAndRetriesWithoutPublishingAPartialResult() {
@@ -62,6 +87,17 @@ class SeriesBookDirectoryTest {
         val volumes = listOf(older, books[0], current)
         assertEquals(current, seriesResumeBook(volumes))
         assertEquals(current, seriesResumeBook(volumes.reversed()))
+    }
+
+    @Test
+    fun resumeRespectsSubMillisecondOrderAndIsStableForTies() {
+        // The long-title fixture creates both records within the same millisecond.
+        val first = BookDto("1-1", "Volume 1", number = 1, readProgress = ReadProgressDto(3, false, "2026-12-12T15:57:35.553548Z"))
+        val latest = BookDto("1-12", "Volume 12", number = 12, readProgress = ReadProgressDto(31, false, "2026-12-12T23:57:35.553551+08:00"))
+        assertEquals(latest, seriesResumeBook(listOf(first, latest)))
+        assertEquals(latest, seriesResumeBook(listOf(latest, first)))
+        val tied = first.copy(readProgress = latest.readProgress)
+        assertEquals(seriesResumeBook(listOf(tied, latest)), seriesResumeBook(listOf(latest, tied)))
     }
 
     @Test

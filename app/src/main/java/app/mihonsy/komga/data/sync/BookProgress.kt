@@ -17,9 +17,13 @@ import app.mihonsy.komga.data.KomgaException
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.readerScope
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
@@ -27,10 +31,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLException
 
 @Serializable
 data class Position(val page: Int = 0, val completed: Boolean = false) {
@@ -51,7 +55,17 @@ data class BookProgress(
     val pending: Position? = null,
     val conflict: Position? = null,
     val sending: Position? = null,
+    // Loading a series also caches its unopened neighbours. That is not a local reading event.
+    val catalogOnly: Boolean = false,
 ) {
+    internal val localPosition: Position?
+        get() = pending ?: baseline?.takeIf { !catalogOnly && (it.page > 0 || it.completed) }
+
+    // A successful "mark unread" also leaves a zero-page catalogue hint. It deliberately
+    // suppresses older chapter history until a new catalogue result or rendered page arrives.
+    internal val openingPosition: Position?
+        get() = localPosition ?: baseline?.takeIf { catalogOnly }
+
     internal val syncStatus: KomgaProgressSyncStatus?
         get() = when {
             pending == null -> null
@@ -72,7 +86,7 @@ data class BookProgress(
     // A read gives us evidence for a choice. It cannot replace a rendered local position,
     // even when it happens to equal the last acknowledged server position.
     internal fun review(remote: Position): BookProgress {
-        val local = pending ?: baseline ?: return BookProgress(baseline = remote)
+        val local = localPosition ?: return BookProgress(baseline = remote, catalogOnly = true)
         if (sending == null && !local.matchesProgress(remote) &&
             (conflict != null || pending == null || pending.matchesProgress(baseline))
         ) {
@@ -144,15 +158,23 @@ class ProgressJournal(private val context: Context) {
         if (!prefs.contains(key)) put(key, BookProgress(baseline = position))
     }
 
-    /** Batch-seed multiple chapters in a single SharedPreferences transaction. */
+    /** Refresh catalogue hints without overwriting a rendered page, conflict or in-flight upload. */
     fun seedAll(entries: Map<String, Position>) = synchronized(lock) {
         if (entries.isEmpty()) return@synchronized
         var editor: SharedPreferences.Editor? = null
         for ((key, position) in entries) {
-            if (!prefs.contains(key)) {
-                val e = editor ?: prefs.edit().also { editor = it }
-                e.putString(key, json.encodeToString(BookProgress(baseline = position)))
+            if (prefs.contains(key)) {
+                val previous = read(key)
+                // Old versions stored page zero for an unread neighbour. Page one is a real page.
+                if (previous.baseline == null || previous.localPosition != null || previous.conflict != null ||
+                    previous.sending != null || previous.baseline == position
+                ) continue
+            } else if (position.page == 0 && !position.completed) {
+                // An absent hint already means unread. Avoid writing thousands of empty rows.
+                continue
             }
+            val e = editor ?: prefs.edit().also { editor = it }
+            e.putString(key, json.encodeToString(BookProgress(baseline = position, catalogOnly = true)))
         }
         editor?.apply()
     }
@@ -166,14 +188,46 @@ class ProgressJournal(private val context: Context) {
     fun record(key: String, position: Position, scheduleNow: Boolean = true) = synchronized(lock) {
         val before = read(key)
         if ((before.pending ?: before.baseline)?.matchesProgress(position) == true) {
+            if (before.catalogOnly) put(key, before.copy(catalogOnly = false))
             if (scheduleNow && before.pending != null && before.conflict == null) {
                 schedule(key, ExistingWorkPolicy.KEEP)
             }
             return@synchronized
         }
-        put(key, before.copy(pending = position))
+        // A second catalogue load can finish between selecting page 6 and actually seeing it.
+        // A new hint (e.g. 18) is not permission to overwrite 18 with 6. Reconcile by GET.
+        val pending = if (before.catalogOnly) BookProgress(pending = position)
+            else before.copy(pending = position)
+        put(key, pending)
         if (scheduleNow && before.conflict == null) {
             schedule(key, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+    }
+
+    /** A menu command may replace an acknowledged position, never an in-flight reader edit.
+     * Commit only after HTTP success and compare again because a different activity can render
+     * another page while the request is running. Do not hold the preferences lock across IO.
+     */
+    internal suspend fun mark(
+        targets: Map<String, Position>,
+        send: suspend () -> Unit,
+    ): Boolean = markLock.withLock {
+        val before = synchronized(lock) { targets.keys.associateWith(::read) }
+        if (before.values.any { it.pending != null || it.conflict != null || it.sending != null }) return@withLock false
+        send()
+        synchronized(lock) {
+            var unchanged = true
+            var editor: SharedPreferences.Editor? = null
+            for ((key, position) in targets) {
+                if (read(key) != before[key]) {
+                    unchanged = false
+                    continue
+                }
+                val edit = editor ?: prefs.edit().also { editor = it }
+                edit.putString(key, json.encodeToString(BookProgress(baseline = position, catalogOnly = true)))
+            }
+            editor?.apply()
+            unchanged
         }
     }
 
@@ -241,6 +295,7 @@ class ProgressJournal(private val context: Context) {
     companion object {
         private const val SENDING_PREFIX = "sending/"
         private val lock = Any()
+        private val markLock = Mutex()
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
@@ -274,19 +329,33 @@ class KomgaProgressWorker(context: Context, params: WorkerParameters) : Coroutin
     }
 }
 
-internal suspend fun syncKomgaProgress(key: String, journal: ProgressJournal, client: KomgaApiClient): Boolean {
+// A manual retry bypasses WorkManager backoff, but must never race a worker's GET/PATCH.
+// Fixed stripes keep memory bounded as the reader moves through a large library.
+private val deliveryLocks = Array(32) { Mutex() }
+
+internal suspend fun syncKomgaProgress(
+    key: String,
+    journal: ProgressJournal,
+    client: KomgaApiClient,
+    stillCurrent: () -> Boolean = { true },
+): Boolean = deliveryLocks[key.hashCode().and(Int.MAX_VALUE) % deliveryLocks.size].withLock {
     val id = key.substringAfterLast('/')
     for (attempt in 1..2) {
+        currentCoroutineContext().ensureActive()
+        if (!stillCurrent()) return@withLock false
         val before = journal.read(key)
-        if (before.pending == null || before.conflict != null) return true
+        if (before.pending == null || before.conflict != null) return@withLock true
         val book = client.getBook(id, cancelThroughBody = true)
+        currentCoroutineContext().ensureActive()
+        if (!stillCurrent()) return@withLock false
         check(book.id == id)
         val merged = journal.review(key, before, Position.from(book)) ?: continue
-        val page = merged.pending ?: return true
-        if (merged.conflict != null) return true
+        val page = merged.pending ?: return@withLock true
+        if (merged.conflict != null) return@withLock true
+        currentCoroutineContext().ensureActive()
         if (!journal.beginSend(key, merged)) continue
         client.updateReadProgress(id, page.page, page.completed)
         journal.sent(key, page)
     }
-    return journal.read(key).syncStatus != KomgaProgressSyncStatus.Pending
+    journal.read(key).syncStatus != KomgaProgressSyncStatus.Pending
 }

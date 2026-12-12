@@ -2,19 +2,59 @@ package app.mihonsy.komga.ui
 
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.model.AuthorDto
+import app.mihonsy.komga.data.model.PageableDto
 import app.mihonsy.komga.data.model.SeriesDto
+import java.io.IOException
+
+private const val SEARCH_SIZE = 100
+
+/** A snapshot belongs to one query only. Publish it only after a complete page is available. */
+internal data class SearchBatches(
+    val items: List<SeriesDto> = emptyList(),
+    val nextPage: Int? = 0,
+    val total: Long = 0L,
+) {
+    fun append(response: PageableDto<SeriesDto>): SearchBatches {
+        val requested = checkNotNull(nextPage)
+        val merged = (items + response.content).distinctBy { it.id }
+        val next = requested + 1
+        val more = when {
+            response.totalPages > 0 -> next < response.totalPages
+            response.totalElements > 0 -> merged.size < response.totalElements
+            else -> response.content.size >= (response.size.takeIf { it > 0 } ?: SEARCH_SIZE)
+        }
+        if (!more && response.totalElements > merged.size) {
+            throw IOException("Search ended before all distinct series arrived")
+        }
+        if (merged.size == items.size && (more || response.content.isNotEmpty())) {
+            throw IOException("Search results did not advance")
+        }
+        return SearchBatches(
+            items = merged,
+            nextPage = next.takeIf { more },
+            total = if (more) maxOf(response.totalElements, merged.size.toLong()) else merged.size.toLong(),
+        )
+    }
+}
 
 /** Global search within a connection has no library id; a library search always supplies one. */
 internal data class KomgaSearchScope(val account: String, val libraryId: String?) {
-    suspend fun find(client: KomgaApiClient, text: String, tags: List<String>, authors: List<AuthorDto>): List<SeriesDto> {
+    suspend fun find(
+        client: KomgaApiClient,
+        text: String,
+        tags: List<String>,
+        authors: List<AuthorDto>,
+        page: Int = 0,
+    ): PageableDto<SeriesDto> {
         require(client.readerScope == account) { "Komga search connection changed" }
         return client.getSeries(
             libraryId = libraryId,
             search = text.trim().ifEmpty { null },
             tag = tags.ifEmpty { null },
             author = authors.map { if (it.role.isNullOrBlank()) it.name else "${it.name},${it.role}" }.ifEmpty { null },
-            size = 100,
-        ).content
+            page = page,
+            size = SEARCH_SIZE,
+        )
     }
 }
 

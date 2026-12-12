@@ -230,12 +230,50 @@ internal class SourceDraft : ViewModel() {
     private val flags = mutableMapOf<String, MutableState<Boolean>>()
     private var auth: MutableState<KomgaAuthType>? = null
 
-    fun field(key: String, initial: String) = text.getOrPut(key) { mutableStateOf(initial) }
-    fun flag(key: String, initial: Boolean) = flags.getOrPut(key) { mutableStateOf(initial) }
-    fun authType(initial: KomgaAuthType) = auth ?: mutableStateOf(initial).also { auth = it }
+    // Only an opaque attempt token travels with the callback. Editing and then reverting a field
+    // must not make an older success valid again.
+    private var pending by mutableStateOf<Any?>(null)
+    val testing: Boolean get() = pending != null
+    var testMessage by mutableStateOf<String?>(null)
+        private set
+
+    fun beginTest(): Any {
+        testMessage = null
+        return Any().also { pending = it }
+    }
+
+    fun finishTest(attempt: Any, message: String) {
+        if (pending === attempt) invalidateTest(message)
+    }
+
+    fun invalidateTest(message: String? = null) {
+        pending = null
+        testMessage = message
+    }
+
+    private fun <T> connectionField(initial: T): MutableState<T> {
+        val state = mutableStateOf(initial)
+        return object : MutableState<T> by state {
+            override var value: T
+                get() = state.value
+                set(value) {
+                    if (value != state.value) {
+                        invalidateTest()
+                        state.value = value
+                    }
+                }
+        }
+    }
+
+    fun field(key: String, initial: String) = text.getOrPut(key) {
+        if (key == "name") mutableStateOf(initial) else connectionField(initial)
+    }
+    fun flag(key: String, initial: Boolean) = flags.getOrPut(key) { connectionField(initial) }
+    fun authType(initial: KomgaAuthType) = auth ?: connectionField(initial).also { auth = it }
 
     fun open(target: AddSourceScreen) {
         if (target == screen) return
+        invalidateTest()
         text.clear()
         flags.clear()
         auth = null
@@ -283,6 +321,7 @@ internal fun AddSourceFlow(
     val activity = LocalActivity.current
     androidx.compose.runtime.DisposableEffect(activity, draft) {
         onDispose {
+            draft.invalidateTest()
             // A rail tab can close this overlay without invoking its own Back handler.
             if (activity?.isChangingConfigurations != true) draft.open(AddSourceScreen.TypeSelect)
         }
@@ -938,8 +977,7 @@ private fun WebDavFormPage(
     var showPass by remember(LocalConfiguration.current.orientation) { mutableStateOf(false) }
     // 忽略 HTTPS 证书校验（自签名/缺中间证书的服务器）；用户显式开启，风险自付。
     var insecureTls by draft.flag("insecureTls", existing?.insecureTls ?: false)
-    var testing by remember { mutableStateOf(false) }
-    var testMsg by remember { mutableStateOf<String?>(null) }
+    val testing = draft.testing
 
     fun buildBaseUrl(): String {
         val scheme = if (useHttps) "https" else "http"
@@ -972,7 +1010,6 @@ private fun WebDavFormPage(
                     selected = !useHttps,
                     onClick = {
                         useHttps = false
-                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(0, 2),
                     icon = {},
@@ -981,7 +1018,6 @@ private fun WebDavFormPage(
                     selected = useHttps,
                     onClick = {
                         useHttps = true
-                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                     icon = {},
@@ -999,7 +1035,6 @@ private fun WebDavFormPage(
 
         SourcePortField(port, if (useHttps) "443" else "80") {
             port = it
-            testMsg = null
         }
 
         FieldLabel(composeStringResource(R.string.addsrc_path))
@@ -1084,16 +1119,15 @@ private fun WebDavFormPage(
                     passEnc = pass.ifBlank { existing?.passEnc.orEmpty() },
                     insecureTls = insecureTls,
                 )
-                testing = true
-                testMsg = null
+                val attempt = draft.beginTest()
                 scope.launch {
-                    testMsg = try {
+                    val result = try {
                         WebDavPropfind.list(temp, temp.baseUrl)
                         okMsg
                     } catch (e: Throwable) {
                         e.message ?: failMsg
                     }
-                    testing = false
+                    draft.finishTest(attempt, result)
                 }
             },
             enabled = host.isNotBlank() && validSourcePort(port) && !testing,
@@ -1105,7 +1139,7 @@ private fun WebDavFormPage(
             }
             Text(composeStringResource(if (testing) R.string.ui_testing else R.string.addsrc_test))
         }
-        testMsg?.let {
+        draft.testMessage?.let {
             Text(
                 it,
                 style = MaterialTheme.typography.bodySmall,
@@ -1172,8 +1206,7 @@ private fun SmbFormPage(
     var user by draft.field("user", existing?.user.orEmpty())
     var pass by draft.field("pass", "")
     var showPass by remember(LocalConfiguration.current.orientation) { mutableStateOf(false) }
-    var testing by remember { mutableStateOf(false) }
-    var testMsg by remember { mutableStateOf<String?>(null) }
+    val testing = draft.testing
 
     // 「共享名/子目录」→ (share, path)。留空 = 不指定共享（浏览根 = 列出服务器全部共享）。
     fun splitFullPath(): Pair<String, String> {
@@ -1270,7 +1303,6 @@ private fun SmbFormPage(
 
         SourcePortField(port, SmbConnection.DEFAULT_PORT.toString()) {
             port = it
-            testMsg = null
         }
 
         // SY: 单路径字段——第一段为共享名，其余为共享内子目录。
@@ -1355,10 +1387,9 @@ private fun SmbFormPage(
                     // 编辑留空 = 沿用旧密码：直接带旧密文（decryptStored 兼容明文/密文两种形态）。
                     pass = pass.ifBlank { existing?.passEnc.orEmpty() },
                 )
-                testing = true
-                testMsg = null
+                val attempt = draft.beginTest()
                 scope.launch {
-                    testMsg = try {
+                    val result = try {
                         // SY: 未填共享 = 枚举全部共享（srvsvc RPC）；填了 = 列该共享/起始目录。
                         if (temp.share.isBlank()) {
                             SmbBrowse.listShares(temp, WebDavCredentialCrypto.decryptStored(temp.passEnc))
@@ -1369,7 +1400,7 @@ private fun SmbFormPage(
                     } catch (e: Throwable) {
                         if (smbIsConnectionReset(e)) resetMsg else (e.message ?: failMsg)
                     }
-                    testing = false
+                    draft.finishTest(attempt, result)
                 }
             },
             enabled = host.isNotBlank() && validSourcePort(port) && !testing,
@@ -1381,7 +1412,7 @@ private fun SmbFormPage(
             }
             Text(composeStringResource(if (testing) R.string.ui_testing else R.string.addsrc_test))
         }
-        testMsg?.let {
+        draft.testMessage?.let {
             Text(
                 it,
                 style = MaterialTheme.typography.bodySmall,
@@ -1411,7 +1442,7 @@ private fun SmbFormPage(
                     } else {
                         SmbConnectionStore.update(connId, name, host, number, share, path, domain, user, pass)
                     }
-                    if (id == null) testMsg = missingSource else onSaved(SOURCE_ID_SMB_PREFIX + id)
+                    if (id == null) draft.invalidateTest(missingSource) else onSaved(SOURCE_ID_SMB_PREFIX + id)
                 },
                 enabled = host.isNotBlank() && validSourcePort(port),
             ) { Text(composeStringResource(R.string.action_save)) }
@@ -1446,8 +1477,7 @@ private fun KomgaFormPage(
     var showPassword by remember(LocalConfiguration.current.orientation, authType) { mutableStateOf(false) }
     var showApiKey by remember(LocalConfiguration.current.orientation, authType) { mutableStateOf(false) }
     var apiKey by draft.field("apiKey", existing?.apiKey.orEmpty())
-    var testing by remember { mutableStateOf(false) }
-    var testMsg by remember { mutableStateOf<String?>(null) }
+    val testing = draft.testing
 
     fun buildConn(): KomgaConnection {
         val scheme = if (useHttps) "https" else "http"
@@ -1484,7 +1514,6 @@ private fun KomgaFormPage(
                     selected = !useHttps,
                     onClick = {
                         useHttps = false
-                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(0, 2),
                     icon = {},
@@ -1493,7 +1522,6 @@ private fun KomgaFormPage(
                     selected = useHttps,
                     onClick = {
                         useHttps = true
-                        testMsg = null
                     },
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                     icon = {},
@@ -1511,7 +1539,6 @@ private fun KomgaFormPage(
 
         SourcePortField(port, if (useHttps) "443" else "80") {
             port = it
-            testMsg = null
         }
 
         OutlinedTextField(
@@ -1599,15 +1626,13 @@ private fun KomgaFormPage(
         OutlinedButton(
             onClick = {
                 val conn = buildConn()
-                testing = true
-                testMsg = null
+                val attempt = draft.beginTest()
                 scope.launch {
                     val result = KomgaApiClient(conn).testConnection()
-                    testing = false
-                    testMsg = result.fold(
+                    draft.finishTest(attempt, result.fold(
                         onSuccess = { okMsg },
                         onFailure = { it.message ?: failMsg },
-                    )
+                    ))
                 }
             },
             enabled = host.isNotBlank() && validSourcePort(port) && !testing,
@@ -1619,7 +1644,7 @@ private fun KomgaFormPage(
             }
             Text(composeStringResource(if (testing) R.string.ui_testing else R.string.addsrc_test))
         }
-        testMsg?.let {
+        draft.testMessage?.let {
             Text(
                 it,
                 style = MaterialTheme.typography.bodySmall,

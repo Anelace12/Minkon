@@ -1,0 +1,9 @@
+<resources>
+    <string name="series_detail_total">%1$d 本</string>
+    <string name="series_detail_counts">%1$d 已读 · %2$d 在读 · %3$d 未读</string>
+    <string name="series_detail_position">目录 %1$d/%2$d</string>
+    <string name="series_detail_current">当前卷</string>
+    <string name="series_detail_first">起始卷</string>
+    <string name="series_detail_queued">排队中</string>
+    <string name="series_detail_failed">下载失败</string>
+</resources>

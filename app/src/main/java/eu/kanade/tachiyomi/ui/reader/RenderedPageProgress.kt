@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader
 
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import java.util.WeakHashMap
@@ -18,13 +19,23 @@ internal fun restoredPageIndex(saved: LongArray?, chapterId: Long?, incognito: B
     return saved[1].toInt().takeIf { it >= 0 }
 }
 
+/** Only preserve a known anchor. A preview cannot advance the journal to an unseen page. */
+internal fun Position.preservingAnchor(secondNumber: Int?, previous: BookProgress?): Position {
+    if (completed || secondNumber == null || secondNumber != page + 1) return this
+    val anchor = previous?.pending ?: previous?.baseline
+    return anchor?.takeIf { !it.completed && it.page == secondNumber } ?: this
+}
+
 /** Selection and decoding can arrive in either order. Only the visible, decoded spread counts. */
-internal class RenderedPageProgress {
+internal class RenderedPageProgress(
+    private val onSpreadChanged: (ReaderPage, Int) -> Unit = { _, _ -> },
+) {
     private val rendered = WeakHashMap<ReaderPage, Int>()
     private var selected: ReaderPage? = null
     private var selectedSecond: ReaderPage? = null
     private var lastPage: ReaderPage? = null
     private var lastPosition: Position? = null
+    private var lastEnd = -1
     private var jump: Pair<ReaderPage, BookProgress>? = null
 
     /** The journal stays untouched until a matching visible image reaches the write queue. */
@@ -49,6 +60,19 @@ internal class RenderedPageProgress {
 
     fun displayedSecond(page: ReaderPage): ReaderPage? =
         selectedSecond?.takeIf { page === selected && rendered[page] == it.index && it.chapter === page.chapter }
+
+    // A slow second page may still be loading when the first page draws. Keep its
+    // existing resume anchor, but never use this candidate for the HUD or completion.
+    fun anchorSecondNumber(page: ReaderPage): Int? {
+        displayedSecond(page)?.let { return it.number }
+        val second = selectedSecond ?: return null
+        if (selected !== page || rendered[page] != page.index || second is InsertPage ||
+            second.chapter !== page.chapter || second.index != page.index + 1 ||
+            page.chapter.pages?.getOrNull(second.index) !== second ||
+            page.fullPage || page.isolatedPage || second.fullPage
+        ) return null
+        return second.number
+    }
 
     fun select(page: ReaderPage, second: ReaderPage?): Position? {
         val target = jump?.first
@@ -89,11 +113,20 @@ internal class RenderedPageProgress {
 
     private fun progress(page: ReaderPage): Position? {
         val position = visiblePosition(page) ?: return null
+        val end = displayedSecond(page)?.number ?: page.number
         val target = jump?.first
         if (target != null) {
             // The temporary first half of a spread must not replace the previous local page.
             if (!displays(page, target)) return null
-        } else if (lastPage === page && lastPosition == position) return null
+        } else if (lastPage === page && lastPosition == position) {
+            // A late second image changes the counter but must not enqueue another write.
+            if (end != lastEnd) {
+                lastEnd = end
+                onSpreadChanged(page, end)
+            }
+            return null
+        }
+        lastEnd = end
         lastPage = page
         lastPosition = position
         return position

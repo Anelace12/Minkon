@@ -6,6 +6,14 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.0-dev" changeDate="December 12,2026">
+        <changelogtext>Search beyond the first 100 matches. E Ink search uses the same paged shelf as the library. Series names and volumes have separate lines.</changelogtext>
+        <changelogtext>See read, in-progress and unread counts, locate the current volume, and retry a connection once for multiple Home sections.</changelogtext>
+        <changelogtext>Spreads show both page numbers. Open the reader menu to find bookmarks or retry pending Komga progress.</changelogtext>
+        <changelogtext>Reading settings clarify which books are affected. Undo hiding or clearing an item in the header and footer editor.</changelogtext>
+        <changelogtext>Review the number of file history entries before clearing. Komga history is kept. WebDAV sync reports missing backups and checks excluded data before uploading.</changelogtext>
+        <changelogtext>Caching a series no longer makes an unopened volume appear to be on page one. Batch read and unread changes check local progress. Downloaded volumes are skipped when queuing downloads.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>When the server is temporarily unavailable, Recent, Home and Library keep existing books in place and show a small icon and Retry in the header.</changelogtext>
         <changelogtext>Tap Retry to reload the affected source or section. Full messages still appear when there is nothing to show, or when you need to sign in or restore access.</changelogtext>

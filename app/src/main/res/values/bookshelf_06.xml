@@ -1,0 +1,14 @@
+<resources>
+    <string name="shelf_progress_busy">部分书目有待同步或刚更新的进度，请核对后再标记</string>
+    <string name="file_history_scope">仅清除这份列表里的本地和网络文件历史。保留阅读进度和 Komga 历史。同步或恢复备份后，旧记录可能再次出现。</string>
+    <string name="file_history_confirm">清除 %1$d 条记录</string>
+    <string name="file_history_failed">未能清除历史，请重试</string>
+    <string name="shelf_match_count">已加载 %1$d / %2$d 个系列</string>
+    <string name="shelf_more">加载更多</string>
+    <string name="shelf_loading">正在加载…</string>
+    <string name="shelf_retry_more">加载失败，重试</string>
+    <string name="shelf_retry_connection">重试连接</string>
+    <string name="shelf_read_counts">%1$d 本 · %2$d 已读 · %3$d 在读 · %4$d 未读</string>
+    <string name="shelf_add_source">添加书库</string>
+    <string name="tab_bookmarks_compact">书签</string>
+</resources>

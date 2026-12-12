@@ -1042,7 +1042,6 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     fun onPageSelected(
         page: ReaderPage,
-        currentPageText: String,
         extraPage: ReaderPage? = null,
     ) {
         // InsertPage doesn't change page progress
@@ -1051,7 +1050,6 @@ class ReaderViewModel @JvmOverloads constructor(
         }
 
         // SY -->
-        selectedPageText = currentPageText
         // Komiho: 记录本次会话的起始页（只在第一次上报时写），供「远端进度跟随」判断用户是否已开始阅读。
         if (sessionStartPage < 0) sessionStartPage = page.index
         // SY <--
@@ -1525,7 +1523,7 @@ class ReaderViewModel @JvmOverloads constructor(
         readerChapter: ReaderChapter,
         page: Page,
         rendered: Position,
-        secondIndex: Int?,
+        anchorSecondNumber: Int?,
         serverChoice: BookProgress?,
     ) {
         val bookUrl = readerChapter.chapter.url
@@ -1535,11 +1533,9 @@ class ReaderViewModel @JvmOverloads constructor(
         if (serverChoice != null && (page.status is Page.State.Error ||
                 journal?.resolve(bookUrl, serverChoice, useLocal = false) != true)
         ) return
-        // Keep a server anchor on the second half of a non-final spread, including after rotation.
-        val anchor = if (secondIndex != null && !rendered.completed) {
-            journal?.read(bookUrl)?.let { it.pending ?: it.baseline }
-        } else null
-        val position = anchor?.takeIf { !it.completed && it.page == secondIndex?.plus(1) } ?: rendered
+        val position = if (anchorSecondNumber != null && !rendered.completed) {
+            rendered.preservingAnchor(anchorSecondNumber, journal?.read(bookUrl))
+        } else rendered
 
         if (!incognitoMode && page.status !is Page.State.Error) {
             readerChapter.chapter.last_page_read = position.page - 1
@@ -2333,10 +2329,16 @@ class ReaderViewModel @JvmOverloads constructor(
         class Error(val error: Throwable) : SaveImageResult
     }
 
-    private val renderedProgress = RenderedPageProgress()
+    private val renderedProgress = RenderedPageProgress { page, end ->
+        // If the preview has not drawn yet, persistDrawnPage will read the latest spread.
+        mutableState.update { current ->
+            if (current.currentChapter === page.chapter && current.currentPage == page.number) {
+                current.copy(currentPageEnd = end)
+            } else current
+        }
+    }
     private val progressWrites = ReaderProgressWrites(viewModelScope)
     private var progressDraw: OneShotPreDrawListener? = null
-    private var selectedPageText = ""
     private var waitingForDraw: Pair<ReaderPage, Position>? = null
     private var closingReader = false
     @Volatile private var directoryRequested = false
@@ -2397,21 +2399,22 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun persistDrawnPage(page: ReaderPage, position: Position) {
         // Take the lock in selection order before dispatching disk IO.
         val choice = renderedProgress.confirmServer(page)
-        val second = renderedProgress.displayedSecond(page)?.index
+        val second = renderedProgress.displayedSecond(page)
+        val anchorSecondNumber = renderedProgress.anchorSecondNumber(page)
         displayedChapterId = page.chapter.chapter.id
         page.chapter.requestedPage = page.index
         chapterPageIndex = page.index
         mutableState.update { current ->
             current.copy(
                 currentPage = page.number,
-                currentPageText = if (second != null) selectedPageText else page.number.toString(),
+                currentPageEnd = second?.number ?: page.number,
                 bookmarkPage = page.chapter.chapter.id?.let { id -> BookmarkPage(id, page.index) },
             )
         }
         if (!incognitoMode) displayedChapterId?.let { id ->
             savedState["rendered_chapter_page"] = longArrayOf(id, (position.page - 1).toLong())
         }
-        progressWrites.submit { updateChapterProgress(page.chapter, page, position, second, choice) }
+        progressWrites.submit { updateChapterProgress(page.chapter, page, position, anchorSecondNumber, choice) }
         val m = manga ?: return
         if (directoryRequested || page.chapter.pageLoader !is KomgaPageLoader) return
         directoryRequested = true
@@ -2497,7 +2500,7 @@ class ReaderViewModel @JvmOverloads constructor(
         @IntRange(from = -100, to = 100) val brightnessOverlayValue: Int = 0,
 
         // SY -->
-        val currentPageText: String = "",
+        val currentPageEnd: Int = currentPage,
         val ehUtilsVisible: Boolean = false,
         val doublePages: Boolean = false,
         val dateRelativeTime: Boolean = true,

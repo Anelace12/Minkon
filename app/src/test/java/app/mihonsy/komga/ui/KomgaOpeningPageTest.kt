@@ -24,6 +24,14 @@ class KomgaOpeningPageTest {
     }
 
     @Test
+    fun explicitReadAndUnreadMarksTakePrecedenceOverAnOldChapterPosition() {
+        assertEquals(63, komgaOpeningPage(Position(64, true), false, 12, 64))
+        assertEquals(63, komgaOpeningPage(Position(1, true), false, 12, 64))
+        assertEquals(0, komgaOpeningPage(Position(), false, 12, 64))
+        assertEquals(0, komgaOpeningPage(Position(64, true), true, 12, 64))
+    }
+
+    @Test
     fun cachedRecentPageCanBeUsedOfflineWithNoSavedPosition() {
         assertEquals(2, komgaOpeningPage(null, fromStart = false, cachedPage = 2))
     }

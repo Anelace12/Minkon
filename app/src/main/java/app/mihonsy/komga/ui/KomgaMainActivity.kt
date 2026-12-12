@@ -210,6 +210,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.window.Dialog
@@ -283,7 +285,6 @@ import app.mihonsy.komga.data.model.CollectionDto
 import app.mihonsy.komga.data.model.LibraryDto
 import app.mihonsy.komga.data.model.ReadingListDto
 import app.mihonsy.komga.data.model.SeriesDto
-import app.mihonsy.komga.data.model.AuthorDto
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.more.settings.screen.SettingsReaderScreen
 import eu.kanade.tachiyomi.R
@@ -1111,6 +1112,11 @@ private fun KomgaMainScreen(
     // Disk snapshots are the initial catalogue for this account. Manual refreshes,
     // timed refreshes and returns from the reader still request fresh server data.
     val homeRevision = revision(MainTab.Home)
+    val homeErrors = remember(homeCache, client.readerScope, homeSectionLimit, homeRevision) {
+        mutableStateMapOf<HomeSection, Int>()
+    }
+    val homeSections = visibleHomeSections(prefs.homeSectionOrder)
+    val retryHome = combineHomeRetries(homeSections.mapNotNull { homeErrors[it] })
     val directoryRevision = revision(MainTab.Library)
     val initialHomeRevision = remember(connectionOwner) { homeRevision }
     val initialLibraryRevision = remember(connectionOwner) { directoryRevision }
@@ -1342,7 +1348,9 @@ private fun KomgaMainScreen(
                     }
                 },
                 actions = {
-                    if (isCatalogueTab(currentTabEnum)) {
+                    if (currentTabEnum == MainTab.Home && !searchOpen && retryHome) {
+                        ServerRetryAction(label = R.string.shelf_retry_connection) { refreshTab(MainTab.Home) }
+                    } else if (isCatalogueTab(currentTabEnum) && !searchOpen) {
                         IconButton(onClick = { refreshTab(currentTabEnum) }) {
                             Icon(Icons.Filled.Refresh, contentDescription = composeStringResource(R.string.tab_refresh))
                         }
@@ -1484,6 +1492,7 @@ private fun KomgaMainScreen(
             // SY: 平板且选了左/右 rail 时不再渲染底部栏（导航交给 KomgaNavRail）。
             if (!showAddSource && !useNavRail) {
                 val showLabels = Injekt.get<UiPreferences>().isEinkModeActive
+                val compactLabels = configuration.screenWidthDp / visibleTabs.size / LocalDensity.current.fontScale < 76f
                 NavigationBar(height = if (showLabels) 72.dp else 60.dp) {
                     // SY --> Komiho P0: 只渲染当前来源下可见的 tab。
                     visibleTabs.forEach { tab ->
@@ -1492,7 +1501,18 @@ private fun KomgaMainScreen(
                             onClick = { onNavTabClick(tab) },
                             icon = { Icon(tab.icon, contentDescription = if (showLabels) null else tab.labelText()) },
                             label = if (showLabels) {
-                                { Text(tab.labelText(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                {
+                                    val full = tab.labelText()
+                                    val label = if (compactLabels && tab == MainTab.Bookmarks) {
+                                        composeStringResource(R.string.tab_bookmarks_compact)
+                                    } else full
+                                    Text(
+                                        label,
+                                        modifier = Modifier.clearAndSetSemantics { contentDescription = full },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             } else null,
                         )
                     }
@@ -1522,7 +1542,22 @@ private fun KomgaMainScreen(
                 if (!currentIsFileSource && komgaConnected && !showAddSource) {
                     if (visitedHome || safeTab == MainTab.Home) CataloguePane(visible = safeTab == MainTab.Home && !searchOpen) {
                         homeScroll.SaveableStateProvider(client.readerScope) {
-                            HomeTab(safeTab == MainTab.Home && !searchOpen, { showAddSource = true }, client, homeCache, tabDisk, homeRevision, homeRevision == initialHomeRevision, homeLayout, homeGridColumns, homeSectionLimit, homeDisplayMode) { seriesId ->
+                            HomeTab(
+                                active = safeTab == MainTab.Home && !searchOpen,
+                                onManageSources = { showAddSource = true },
+                                client = client,
+                                cache = homeCache,
+                                disk = tabDisk,
+                                refreshTick = homeRevision,
+                                useStartupSnapshot = homeRevision == initialHomeRevision,
+                                homeLayout = homeLayout,
+                                homeGridColumns = homeGridColumns,
+                                homeSectionLimit = homeSectionLimit,
+                                homeDisplayMode = homeDisplayMode,
+                                order = homeSections,
+                                errors = homeErrors,
+                                retryHome = retryHome,
+                            ) { seriesId ->
                                 context.startActivity(Intent(context, KomgaSeriesActivity::class.java).putExtra("seriesId", seriesId))
                             }
                         }
@@ -1866,7 +1901,7 @@ private fun KomgaMainScreen(
             prefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
             if (seen != 0) {
                 showChangelogDialog = readChangelog(context).changelogs.any {
-                    it.versionName == BuildConfig.VERSION_NAME.substringBefore('-') && it.text.isNotEmpty()
+                    it.versionName == BuildConfig.VERSION_NAME.removeSuffix("-${BuildConfig.COMMIT_COUNT}") && it.text.isNotEmpty()
                 }
             }
         }
@@ -1931,15 +1966,15 @@ private fun HomeTab(
     homeGridColumns: Int,
     homeSectionLimit: Int,
     homeDisplayMode: String,
+    order: List<HomeSection>,
+    errors: MutableMap<HomeSection, Int>,
+    retryHome: Boolean,
     onSeriesClick: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { KomgaPreferences(context.applicationContext) }
-    val order = visibleHomeSections(prefs.homeSectionOrder)
     val partition = client.readerScope
     val sections = remember(cache, partition, homeSectionLimit) { mutableStateMapOf<HomeSection, HomeSectionContent>() }
-    val errors = remember(cache, partition, homeSectionLimit) { mutableStateMapOf<HomeSection, Int>() }
     val retries = remember(cache, partition) { mutableStateMapOf<HomeSection, Int>() }
 
     fun displayed(section: HomeSection): HomeSectionContent? {
@@ -1979,7 +2014,7 @@ private fun HomeTab(
                             val positions = localRows.positions.toMutableMap()
                             for (id in localRows.positions.keys + remote?.books.orEmpty().map { it.id }) {
                                 val entry = journal.read(client.bookUrl(id))
-                                val position = entry.pending ?: entry.baseline ?: continue
+                                val position = entry.localPosition ?: continue
                                 positions[id] = RecentPosition(position, entry.pending != null, positions[id]?.readAt ?: 0L)
                             }
                             val result = reconcileRecents(
@@ -2022,21 +2057,26 @@ private fun HomeTab(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(composeStringResource(R.string.no_series)) }
         return
     }
+    val offline = R.string.dashboard_server_unavailable
+    val noCache = retryHome && order.none { displayed(it)?.isEmpty == false }
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
+        if (noCache) item { DashboardHint(offline) }
         order.forEach { section ->
             val data = displayed(section)
             val error = errors[section]
+            val sharedRetry = retryHome && error == offline
+            if (sharedRetry && data?.isEmpty != false) return@forEach
             if (data?.isEmpty == true && error == null) return@forEach
             item(key = section.name) {
                 Column {
                     val retry: () -> Unit = { retries[section] = (retries[section] ?: 0) + 1 }
-                    val headerRetry = useHeaderRetry(error, hasContent = data?.isEmpty == false)
+                    val headerRetry = !sharedRetry && useHeaderRetry(error, hasContent = data?.isEmpty == false)
                     HomeSectionHeader(section.labelText(), retry.takeIf { headerRetry }) {
                         context.startActivity(
                             Intent(context, KomgaSectionListActivity::class.java).putExtra("section", section.name),
                         )
                     }
-                    if (error != null && !headerRetry) {
+                    if (error != null && !headerRetry && !sharedRetry) {
                         val invalid = error == R.string.dashboard_connection_invalid
                         DashboardRetry(
                             error,
@@ -2064,13 +2104,6 @@ private fun HomeTab(
             }
         }
     }
-}
-
-/** Horizontal scrollable row of book covers (used on the Home tab). */
-@Composable
-private fun homeBookLabel(book: BookDto): String {
-    val metadata = KomgaTitles.current()
-    return remember(book, metadata) { KomgaTitles.seriesVolumeLabel(book.seriesTitle.orEmpty(), book, metadata) }
 }
 
 @Composable
@@ -2182,24 +2215,13 @@ private fun HomeBookCard(client: KomgaApiClient, b: BookDto, modifier: Modifier 
                         )
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = homeBookLabel(b),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    ShelfBookTitle(b, overlay = true)
                 }
             }
         }
         if (!compact) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = homeBookLabel(b),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            ShelfBookTitle(b)
         }
     }
 }
@@ -2227,12 +2249,7 @@ private fun HomeBookListItem(client: KomgaApiClient, b: BookDto, onClick: () -> 
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = homeBookLabel(b),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            ShelfBookTitle(b, list = true)
         }
     }
 }
@@ -2306,13 +2323,7 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
                         )
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = homeBookLabel(b),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    ShelfBookTitle(b, overlay = true)
                 }
             }
         }
@@ -2332,12 +2343,7 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
             )
         }
         if (!compact) {
-            Text(
-                text = homeBookLabel(b),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            ShelfBookTitle(b)
         }
     }
 }
@@ -2365,12 +2371,7 @@ private fun HomeContinueReadingListItem(client: KomgaApiClient, b: BookDto, onCl
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = homeBookLabel(b),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            ShelfBookTitle(b, list = true)
             val rp = b.readProgress
         rp?.let {
             val caption = if (b.media.pagesCount > 0) "${it.page} / ${b.media.pagesCount}" else "${it.page}"
@@ -2410,7 +2411,7 @@ private fun HomeSectionHeader(title: String, onRetry: (() -> Unit)?, onClick: ()
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        if (onRetry != null) ServerRetryAction(onRetry)
+        if (onRetry != null) ServerRetryAction(onRetry = onRetry)
         Text(
             text = composeStringResource(R.string.section_all),
             style = MaterialTheme.typography.labelMedium,
@@ -2497,23 +2498,19 @@ private fun HomeSeriesCard(
                         )
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = KomgaTitles.series(s),
+                    ShelfSeriesTitle(
+                        name = KomgaTitles.series(s),
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
         if (!compact) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = KomgaTitles.series(s),
+            ShelfSeriesTitle(
+                name = KomgaTitles.series(s),
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (showProgress && s.booksCount > 0) {
                 // Thin progress bar: read / total.
@@ -2558,11 +2555,9 @@ private fun HomeSeriesListItem(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = KomgaTitles.series(s),
+            ShelfSeriesTitle(
+                name = KomgaTitles.series(s),
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (showProgress && s.booksCount > 0) {
                 val fraction = (s.booksReadCount.toFloat() / s.booksCount).coerceIn(0f, 1f)
@@ -2780,6 +2775,7 @@ private fun LibraryTab(
     // 独立的选择模式状态：长按 item 进入选择时置 true，点取消(X)才置 false。
     // 不再用 selectedIds.isNotEmpty() 推导，否则全选后反选=空集会误退选择栏。
     var selectionMode by remember(cache, queryKey) { mutableStateOf(false) }
+    var markingSeries by remember(cache, queryKey) { mutableStateOf(false) }
     val inSelection = selectionMode && snapshot != null
     val selectedSeries = remember(selectedIds, series) {
         if (selectedIds.isEmpty()) emptyList() else series.filter { it.id in selectedIds }
@@ -2795,6 +2791,7 @@ private fun LibraryTab(
     BackHandler(active && inSelection) { exitSeriesSelection() }
 
     fun markSeriesBatch(completed: Boolean) {
+        if (markingSeries) return
         // 用与界面一致的交集（series ∩ selectedIds），不用裸 selectedIds：
         // 万一还有残留的旧 id，也不能把列表里看不见的系列改掉。
         val snapshot = selectedSeries.map { it.id }
@@ -2808,10 +2805,18 @@ private fun LibraryTab(
             exitSeriesSelection()
             return
         }
+        markingSeries = true
         scope.launch {
             try {
-                snapshot.forEach { sid ->
-                    if (completed) client.markSeriesRead(sid) else client.markSeriesUnread(sid)
+                withContext(Dispatchers.IO) {
+                    val journal = ProgressJournal(context.applicationContext)
+                    snapshot.forEach { sid ->
+                        val targets = KomgaDbBridge.cachedSeriesMarks(client, sid, completed)
+                        val applied = journal.mark(targets) {
+                            if (completed) client.markSeriesRead(sid) else client.markSeriesUnread(sid)
+                        }
+                        check(applied) { context.getString(R.string.shelf_progress_busy) }
+                    }
                 }
                 android.widget.Toast.makeText(
                     context,
@@ -2824,6 +2829,7 @@ private fun LibraryTab(
             } catch (e: Exception) {
                 android.widget.Toast.makeText(context, context.getString(R.string.operation_failed, e.message), android.widget.Toast.LENGTH_LONG).show()
             } finally {
+                markingSeries = false
                 // Some writes may already have reached the server even when a later write fails.
                 onDataChanged()
             }
@@ -2942,7 +2948,7 @@ private fun LibraryTab(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (headerRetry) {
-                    ServerRetryAction(onFailureAction)
+                    ServerRetryAction(onRetry = onFailureAction)
                 } else if (error != null) {
                     OutlinedButton(onClick = onFailureAction) { Text(composeStringResource(failureAction)) }
                 }
@@ -3035,7 +3041,6 @@ private fun LibraryTab(
 
         // ── Mihon-style selection bottom bar: 收藏 / 阅读列表 / 已读 / 未读 ──
         if (inSelection) {
-            val selectedIdsSnapshot = selectedSeries.map { it.id }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth(),
@@ -3049,21 +3054,25 @@ private fun LibraryTab(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     SelectionActionItem(
+                        enabled = !markingSeries && selectedSeries.isNotEmpty(),
                         icon = Icons.Outlined.Bookmark,
                         label = composeStringResource(R.string.add_to_collection),
                         onClick = { showCollectionPicker = true },
                     )
                     SelectionActionItem(
+                        enabled = !markingSeries && selectedSeries.isNotEmpty(),
                         icon = Icons.Outlined.BookmarkAdd,
                         label = composeStringResource(R.string.add_to_readlist),
                         onClick = { showReadlistPicker = true },
                     )
                     SelectionActionItem(
+                        enabled = !markingSeries && selectedSeries.isNotEmpty(),
                         icon = Icons.Outlined.DoneAll,
                         label = composeStringResource(R.string.mark_read),
                         onClick = { markSeriesBatch(true) },
                     )
                     SelectionActionItem(
+                        enabled = !markingSeries && selectedSeries.isNotEmpty(),
                         icon = Icons.Outlined.RemoveDone,
                         label = composeStringResource(R.string.mark_unread),
                         onClick = { markSeriesBatch(false) },
@@ -3187,7 +3196,7 @@ fun LibrarySeriesListRow(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(KomgaTitles.series(series), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                ShelfSeriesTitle(KomgaTitles.series(series), style = MaterialTheme.typography.bodyLarge)
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
@@ -3198,7 +3207,7 @@ fun LibrarySeriesListRow(
                     )
                 }
                 Text(
-                    text = composeStringResource(R.string.series_books_summary, series.booksCount, series.booksReadCount, series.booksUnreadCount),
+                    text = seriesSummary(series),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -3296,12 +3305,10 @@ fun LibrarySeriesCard(
                             )
                             .padding(horizontal = 6.dp, vertical = 5.dp),
                     ) {
-                        Text(
-                            text = KomgaTitles.series(series),
+                        ShelfSeriesTitle(
+                            name = KomgaTitles.series(series),
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                         )
                         if (subtitle != null) {
                             Text(
@@ -3316,11 +3323,9 @@ fun LibrarySeriesCard(
                 }
             }
             if (!titleInside) {
-                Text(
-                    text = KomgaTitles.series(series),
+                ShelfSeriesTitle(
+                    name = KomgaTitles.series(series),
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
                 )
                 if (subtitle != null) {
@@ -3865,274 +3870,6 @@ private fun ListsTab(
                 }
             },
         )
-    }
-}
-
-// ---------- Search tab ----------
-
-private val SearchAuthorsSaver = androidx.compose.runtime.saveable.listSaver<List<AuthorDto>, String>(
-    save = { authors -> authors.flatMap { listOf(it.name, it.role.orEmpty()) } },
-    restore = { values -> values.chunked(2).map { AuthorDto(it[0], it[1].ifEmpty { null }) } },
-)
-
-@Composable
-private fun SearchSeriesSubtitle.displayText(): String? = when {
-    ordinal == null -> label
-    label == null -> composeStringResource(R.string.komga_search_result_number, ordinal)
-    else -> composeStringResource(R.string.komga_search_result_number_and_folder, ordinal, label)
-}
-
-/** Search owns this tab body until Back or Close restores the browsing state. */
-@Composable
-private fun EmbeddedSearch(
-    client: KomgaApiClient,
-    modifier: Modifier = Modifier,
-    displayMode: LibraryDisplayMode,
-    columns: Int,
-    searchScope: KomgaSearchScope,
-    requestFocus: Boolean,
-    onFocusRequested: () -> Unit,
-    onSeriesClick: (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val searchFocus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(requestFocus) {
-        if (requestFocus) {
-            searchFocus.requestFocus()
-            onFocusRequested()
-        }
-    }
-    fun openSeries(id: String) {
-        focusManager.clearFocus()
-        keyboard?.hide()
-        onSeriesClick(id)
-    }
-    var query by rememberSaveable { mutableStateOf("") }
-    // ── Komelia-style filter panel state (Tags / Authors) ──
-    var selTags by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var selAuthors by rememberSaveable(stateSaver = SearchAuthorsSaver) { mutableStateOf<List<AuthorDto>>(emptyList()) }
-    var allTags by remember { mutableStateOf<List<String>>(emptyList()) }
-    var allAuthors by remember { mutableStateOf<List<AuthorDto>>(emptyList()) }
-    var tagsOpen by remember { mutableStateOf(false) }
-    var authorsOpen by remember { mutableStateOf(false) }
-
-    val hasFilter = selTags.isNotEmpty() || selAuthors.isNotEmpty()
-    val hasCriteria = query.isNotBlank() || hasFilter
-    var results by remember(query, selTags, selAuthors) { mutableStateOf<List<SeriesDto>?>(null) }
-    val useMetadata = KomgaTitles.current()
-    val subtitles = remember(results, useMetadata) { searchSeriesSubtitles(results.orEmpty(), useMetadata) }
-    var error by remember(query, selTags, selAuthors) { mutableStateOf<String?>(null) }
-    var fetching by remember(query, selTags, selAuthors) { mutableStateOf(false) }
-    var submit by remember { mutableIntStateOf(0) }
-    var immediate by remember { mutableStateOf(false) }
-    val listState = androidx.compose.runtime.key(query, selTags, selAuthors) { rememberLazyListState() }
-    val gridState = androidx.compose.runtime.key(query, selTags, selAuthors) { rememberLazyGridState() }
-
-    LaunchedEffect(client, searchScope, query, selTags, selAuthors, submit) {
-        if (!hasCriteria) return@LaunchedEffect
-        val skipDelay = immediate
-        immediate = false
-        if (!skipDelay) delay(300)
-        error = null
-        fetching = true
-        try {
-            results = searchScope.find(client, query, selTags, selAuthors)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (ex: Exception) {
-            error = context.getString(R.string.search_failed, ex.message)
-        } finally {
-            fetching = false
-        }
-    }
-
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(composeStringResource(R.string.search_series_hint)) },
-                singleLine = true,
-                modifier = Modifier.weight(1f).focusRequester(searchFocus),
-            )
-            TextButton(
-                onClick = { immediate = true; submit++ },
-                enabled = hasCriteria && !fetching,
-            ) { Text(composeStringResource(R.string.search_action)) }
-        }
-
-        // ── Filter buttons row (Komelia parity): Tags / Genres / Authors ──
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box {
-                FilterChip(
-                    selected = tagsOpen,
-                    onClick = {
-                        tagsOpen = true
-                        if (allTags.isEmpty()) {
-                            scope.launch { allTags = runCatching { client.getSeriesTags(searchScope.libraryId) }.getOrDefault(emptyList()) }
-                        }
-                    },
-                    label = { Text(composeStringResource(R.string.filter_tags) + if (selTags.isNotEmpty()) " (${selTags.size})" else "") },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                )
-                DropdownMenu(expanded = tagsOpen, onDismissRequest = { tagsOpen = false }) {
-                    if (allTags.isEmpty()) {
-                        DropdownMenuItem(text = { Text(composeStringResource(R.string.no_match_results)) }, onClick = { tagsOpen = false })
-                    }
-                    allTags.forEach { t ->
-                        val checked = selTags.contains(t)
-                        DropdownMenuItem(
-                            text = { Text(t) },
-                            trailingIcon = { if (checked) Icon(Icons.Filled.Check, contentDescription = null) },
-                            onClick = { selTags = if (checked) selTags - t else selTags + t },
-                        )
-                    }
-                }
-            }
-
-            Box {
-                FilterChip(
-                    selected = authorsOpen,
-                    onClick = {
-                        authorsOpen = true
-                        if (allAuthors.isEmpty()) {
-                            scope.launch { allAuthors = runCatching { client.getSeriesAuthors(searchScope.libraryId) }.getOrDefault(emptyList()) }
-                        }
-                    },
-                    label = { Text(composeStringResource(R.string.filter_authors) + if (selAuthors.isNotEmpty()) " (${selAuthors.size})" else "") },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                )
-                DropdownMenu(expanded = authorsOpen, onDismissRequest = { authorsOpen = false }) {
-                    if (allAuthors.isEmpty()) {
-                        DropdownMenuItem(text = { Text(composeStringResource(R.string.no_match_results)) }, onClick = { authorsOpen = false })
-                    }
-                    allAuthors.forEach { a ->
-                        val checked = selAuthors.contains(a)
-                        DropdownMenuItem(
-                            text = { Text(if (a.role.isNullOrBlank()) a.name else "${a.name} (${a.role})") },
-                            trailingIcon = { if (checked) Icon(Icons.Filled.Check, contentDescription = null) },
-                            onClick = { selAuthors = if (checked) selAuthors - a else selAuthors + a },
-                        )
-                    }
-                }
-            }
-        }
-
-        // ── Selected filter chips (removable) ──
-        if (hasFilter) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                selTags.forEach { t ->
-                    FilterChip(
-                        selected = true,
-                        onClick = { selTags = selTags - t },
-                        label = { Text(t) },
-                        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.clear)) },
-                    )
-                }
-                selAuthors.forEach { a ->
-                    FilterChip(
-                        selected = true,
-                        onClick = { selAuthors = selAuthors - a },
-                        label = { Text(if (a.role.isNullOrBlank()) a.name else "${a.name} (${a.role})") },
-                        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.clear)) },
-                    )
-                }
-                TextButton(onClick = {
-                    selTags = emptyList(); selAuthors = emptyList()
-                }) { Text(composeStringResource(R.string.filter_clear)) }
-            }
-        }
-
-        when {
-            hasCriteria && results == null && error == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
-            }
-            error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(error ?: "", color = MaterialTheme.colorScheme.error)
-            }
-            hasCriteria && results.isNullOrEmpty() -> Box(
-                Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(composeStringResource(R.string.no_match_results), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (query.isNotBlank()) {
-                        Text(
-                            text = composeStringResource(R.string.komga_search_try_full_title),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-            hasCriteria -> if (displayMode == LibraryDisplayMode.List) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(results.orEmpty(), key = { it.id }) { s ->
-                        LibrarySeriesListRow(
-                            client,
-                            s,
-                            onClick = { openSeries(s.id) },
-                            subtitle = subtitles[s.id]?.displayText(),
-                        )
-                    }
-                }
-            } else {
-                // 与库 tab 完全一致的显示模式：compact/comfortable 间距 + 自适应或固定列数
-                val isCompact = displayMode == LibraryDisplayMode.CompactGrid
-                // 松散网格用 128.dp：手机窄屏至少 2 列（168.dp 窄屏只够 1 列）。
-                val adaptiveMin = if (isCompact) 96.dp else 128.dp
-                val hSpace = if (isCompact) 4.dp else 8.dp
-                val vSpace = if (isCompact) 6.dp else 12.dp
-                val cells = if (columns > 0) {
-                    GridCells.Fixed(columns)
-                } else {
-                    GridCells.Adaptive(minSize = adaptiveMin)
-                }
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = cells,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(hSpace),
-                    verticalArrangement = Arrangement.spacedBy(vSpace),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(results.orEmpty(), key = { it.id }) { s ->
-                        LibrarySeriesCard(
-                            client,
-                            s,
-                            onClick = { openSeries(s.id) },
-                            titleInside = isCompact,
-                            subtitle = subtitles[s.id]?.displayText(),
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -10672,7 +10409,7 @@ private suspend fun dashboardLocal(
         positions[key] = recentHistory.mapNotNull { row ->
             val id = row.chapterUrl.substringAfterLast('/')
             val entry = if (row.chapterUrl == client.bookUrl(id)) journal.read(row.chapterUrl) else null
-            val position = entry?.pending ?: entry?.baseline
+            val position = entry?.openingPosition
                 ?: app.mihonsy.komga.data.sync.Position(row.lastPageRead.toInt() + 1, row.completed)
             id to RecentPosition(position, entry?.pending != null, row.readAt?.time ?: 0L)
         }.toMap()
@@ -10753,7 +10490,7 @@ private suspend fun dashboardRemote(
             chapterUrl = chapter.url,
             coverModel = dashboardBookCover(client, chapter.mangaId, book.id),
             bookSummary = book,
-            openingPosition = if (chapter.url == client.bookUrl(book.id)) journal.read(chapter.url).let { it.pending ?: it.baseline } else null,
+            openingPosition = if (chapter.url == client.bookUrl(book.id)) journal.read(chapter.url).localPosition else null,
         )
     }
     if (books.isNotEmpty() && skipped == books.size) error("Could not resolve recent Komga books")
@@ -10797,7 +10534,7 @@ private suspend fun restoreRemoteSnapshot(
                     readAt = if (saved.offsetAwareTimestamps) item.readAt else 0L,
                     chapterUrl = url,
                     coverModel = dashboardBookCover(client, chapter.mangaId, item.bookId),
-                    openingPosition = journal.read(url).let { it.pending ?: it.baseline },
+                    openingPosition = journal.read(url).localPosition,
                 )
             }
         }
@@ -11066,6 +10803,26 @@ private fun SourceDashboardPane(
         )
     }
 
+    val localOnly = sections.singleOrNull()?.takeIf {
+        it.source.kind == SourceKind.Local && it.rows.items?.isEmpty() == true &&
+            !localFailed && connections.isEmpty() && entries.size == 1
+    }
+    if (localOnly != null) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scrollState).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(composeStringResource(R.string.dashboard_no_history), style = MaterialTheme.typography.titleMedium)
+            Button(onClick = { onOpenSource(localOnly.source) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(composeStringResource(R.string.ui_source_local))
+            }
+            OutlinedButton(onClick = onManageSources, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(composeStringResource(R.string.shelf_add_source))
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(vertical = 8.dp),
     ) {
@@ -11145,7 +10902,7 @@ private fun SourceDashboardPane(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (headerRetry != null) ServerRetryAction(headerRetry)
+                    if (headerRetry != null) ServerRetryAction(onRetry = headerRetry)
                     if (typeLabel != null && !typeLabel.equals(entry.name, ignoreCase = true)) {
                         Text(typeLabel, style = MaterialTheme.typography.labelMedium)
                     }
@@ -11186,13 +10943,13 @@ private fun DashboardHint(message: Int) {
 }
 
 @Composable
-private fun ServerRetryAction(onRetry: () -> Unit) {
+private fun ServerRetryAction(@StringRes label: Int = R.string.retry, onRetry: () -> Unit) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .clickable(
                 role = androidx.compose.ui.semantics.Role.Button,
-                onClickLabel = composeStringResource(R.string.retry),
+                onClickLabel = composeStringResource(label),
                 onClick = onRetry,
             )
             .heightIn(min = 48.dp)
@@ -11207,7 +10964,7 @@ private fun ServerRetryAction(onRetry: () -> Unit) {
             tint = tint,
             modifier = Modifier.size(16.dp),
         )
-        Text(composeStringResource(R.string.retry), style = MaterialTheme.typography.labelMedium, color = tint)
+        Text(composeStringResource(label), style = MaterialTheme.typography.labelMedium, color = tint)
     }
 }
 
@@ -11280,10 +11037,11 @@ private fun DashboardRecentRow(
     } else {
         composeStringResource(R.string.dashboard_recent_page, page)
     }
-    val ago = if (item.readAt > 0) {
-        DateUtils.getRelativeTimeSpanString(item.readAt).toString()
-    } else {
-        null
+    val ago = when {
+        item.readAt <= 0 -> null
+        kotlin.math.abs(System.currentTimeMillis() - item.readAt) < DateUtils.MINUTE_IN_MILLIS ->
+            stringResource(MR.strings.updates_last_update_info_just_now)
+        else -> DateUtils.getRelativeTimeSpanString(item.readAt).toString()
     }
     var menuExpanded by remember(item.chapterId) { mutableStateOf(false) }
 
@@ -11335,11 +11093,10 @@ private fun DashboardRecentRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = item.title,
-                    style = if (featured) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                    maxLines = if (featured) 3 else 2,
-                    overflow = TextOverflow.Ellipsis,
+                RecentShelfTitle(
+                    title = item.title,
+                    featured = featured,
+                    compact = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 460,
                     modifier = Modifier.weight(1f),
                 )
                 Box {
@@ -11485,6 +11242,18 @@ private fun HistoryTabLocal(
         historyRepo.getHistoryBySourceDetailed(LocalSource.ID)
     }.collectAsState(emptyList())
 
+    fun removeHistory(entries: List<LocalHistoryItem>) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { historyRepo.resetSourceHistory(LocalSource.ID, entries) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.file_history_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     // SY: 来源名称（WebDAV 连接名）快照——WebDavConnectionStore.all() 读偏好 + JSON 解析，
     // 走 IO 线程取一次给整列表用，避免每行重复读盘。
     val webDavConns by produceState(emptyList<WebDavConnection>(), refreshTick, queryTick) {
@@ -11512,6 +11281,10 @@ private fun HistoryTabLocal(
     }
 
     if (merged.isEmpty() && items.isEmpty()) {
+        if (clearOpen) LaunchedEffect(Unit) {
+            onClearOpenChange(false)
+            Toast.makeText(context, R.string.local_history_empty, Toast.LENGTH_SHORT).show()
+        }
         LocalEmptyHint(Icons.Filled.History, composeStringResource(R.string.local_history_empty))
         return
     }
@@ -11585,12 +11358,7 @@ private fun HistoryTabLocal(
                         text = { Text(composeStringResource(R.string.local_history_delete)) },
                         onClick = {
                             dismiss()
-                            scope.launch {
-                                // 只删本卷的全部历史（多次阅读会话），而非整系列。
-                                withContext(Dispatchers.IO) {
-                                    book.all.forEach { historyRepo.resetHistory(it.id) }
-                                }
-                            }
+                            removeHistory(book.all)
                         },
                     )
                     DropdownMenuItem(
@@ -11608,78 +11376,15 @@ private fun HistoryTabLocal(
     }
 
     if (clearOpen) {
-        ClearHistoryDialog(
+        FileHistoryClearDialog(
+            items = items,
             onDismiss = { onClearOpenChange(false) },
-            onConfirm = { range ->
+            onConfirm = { entries ->
                 onClearOpenChange(false)
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        if (range == ClearRange.ALL) {
-                            historyRepo.deleteAllHistory()
-                        } else {
-                            // SY: 语义 = 保留最近 [range] 的记录，清除更早的（readAt < cutoff）。
-                            // 之前写成 >= cutoff，删的正好是要保留的「最近一段」，选 24 小时前
-                            // 会把最近一天的记录全删光（历史本来都很新 → 看着像被全部清空）。
-                            // readAt 缺失视为「很早」，一并清除。
-                            val cutoff = System.currentTimeMillis() - range.millis
-                            items.filter { (it.readAt?.time ?: 0L) < cutoff }
-                                .forEach { historyRepo.resetHistory(it.id) }
-                        }
-                    }
-                }
+                removeHistory(entries)
             },
         )
     }
-}
-
-/** 清除历史的时间范围（选项语义：清除该时间点**之前**的记录，保留最近一段）。
- *  millis = 从「现在」向前回溯的毫秒数；ALL 表示不限时间（清空全部）。 */
-private enum class ClearRange(val millis: Long) {
-    DAY(24L * 60 * 60 * 1000),
-    THREE_DAYS(3L * 24 * 60 * 60 * 1000),
-    WEEK(7L * 24 * 60 * 60 * 1000),
-    MONTH(30L * 24 * 60 * 60 * 1000),
-    ALL(0L),
-}
-
-/** 清除历史对话框：时间范围选项竖排。 */
-@Composable
-private fun ClearHistoryDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (ClearRange) -> Unit,
-) {
-    val options = listOf(
-        R.string.local_history_clear_1d to ClearRange.DAY,
-        R.string.local_history_clear_3d to ClearRange.THREE_DAYS,
-        R.string.local_history_clear_1w to ClearRange.WEEK,
-        R.string.local_history_clear_1m to ClearRange.MONTH,
-        R.string.local_history_clear_all to ClearRange.ALL,
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(composeStringResource(R.string.local_history_clear_range)) },
-        text = {
-            Column {
-                options.forEach { (labelRes, range) ->
-                    TextButton(
-                        onClick = { onConfirm(range) },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = composeStringResource(labelRes),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(composeStringResource(R.string.local_history_cancel))
-            }
-        },
-    )
 }
 
 /** 书签列表进程内缓存：让书签 tab 再次进入时先用上次结果即时上屏、随后后台刷新，避免每次进入都转圈。

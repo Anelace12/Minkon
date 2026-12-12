@@ -227,6 +227,17 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun showHeldStatus(page: ReaderPage, onRetry: (() -> Unit)? = null) {
+        if (onRetry == null) {
+            val spread = adapter.joinedItems.getOrNull(pager.currentItem)
+            val first = spread?.first as? ReaderPage
+            val last = spread?.second as? ReaderPage
+            if (first != null && last != null && (page === first || page === last) &&
+                first.chapter === last.chapter && last.number == first.number + 1
+            ) {
+                heldStatus?.show(activity.getString(R.string.komga_reader_loading_spread, first.number, last.number), null)
+                return
+            }
+        }
         val message = when {
             onRetry == null -> R.string.komga_reader_loading_page
             activity.viewModel.isKomgaNetworkConnected -> R.string.komga_reader_failed_page
@@ -656,7 +667,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private fun onReaderPageSelected(page: ReaderPage, allowPreload: Boolean, forward: Boolean, extraPage: ReaderPage?) {
         val pages = page.chapter.pages ?: return
         logcat { "onReaderPageSelected: ${page.number}/${pages.size}" }
-        activity.onPageSelected(page, extraPage != null, extraPage)
+        activity.onPageSelected(page, extraPage)
 
         // Notify holder of page change
         getPageHolder(page)?.onPageSelected(forward)
@@ -980,7 +991,6 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 val joinedItem = adapter.joinedItems.firstOrNull { it.first == page || it.second == page }
                 activity.onPageSelected(
                     joinedItem?.first as? ReaderPage ?: page,
-                    joinedItem?.second != null,
                     joinedItem?.second as? ReaderPage,
                 )
             }

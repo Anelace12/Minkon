@@ -5,6 +5,14 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.0-dev" changeDate="December 12,2026">
+        <changelogtext>搜尋結果可繼續載入，電子紙可以逐頁翻到最後一套。書架保留標題尾端，將系列和冊名分行顯示。</changelogtext>
+        <changelogtext>系列頁顯示已讀、閱讀中、未讀數量，可直接定位續讀冊。首頁同一來源多欄暫時離線時，只需重試一次。</changelogtext>
+        <changelogtext>雙頁閱讀顯示起訖頁。展開閱讀選單可開啟書籤清單，也可以檢查並重試待同步的 Komga 進度。</changelogtext>
+        <changelogtext>閱讀設定區分本冊、系列和全域。編輯頁首與頁尾時可以復原隱藏或清空操作。</changelogtext>
+        <changelogtext>清除檔案歷史前顯示紀錄數量，保留 Komga 歷史。WebDAV 拉取時會提示沒有備份，推送前檢查未選取的資料。</changelogtext>
+        <changelogtext>預載目錄不再把尚未開啟的冊數當成本機第 1 頁。批次標記已讀或未讀時會核對本機進度，已下載的書籍不會重複加入佇列。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>「最近」、首頁和書庫已有書目時，若暫時無法連上伺服器，標題列只會顯示小圖示和「重試」，書目留在原位。</changelogtext>
         <changelogtext>點選「重試」可重新載入對應來源或分區。沒有可顯示的記錄、登入失效或權限遺失時，仍會顯示完整提示。</changelogtext>

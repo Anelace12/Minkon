@@ -65,6 +65,8 @@ When [reporting an issue](https://github.com/Anelace12/Minkon/issues), include t
 
 ## Development and credits
 
+[0.5.2 device review](docs/releases/v0.5.2-review.md) · [0.6–0.7 development notes](release-notes/v0.7.0-dev.md) · [Road to 1.0](docs/roadmap.md)
+
 Minkon builds on Komiho’s Komga integration, progress sync, whole-book downloads and local and network reading. Thanks to the contributors to Komiho, MihonSY, TachiyomiSY and Mihon. Koharia informed the shelf and loading experience. Shihon and the iReader KOReader plugin informed SmartOS support.
 
 **OpenAI Codex** assisted with implementation, code review and troubleshooting. **Antigravity** also contributed to development. [Upstream projects and third-party notices](THIRD_PARTY.md) · [Apache License 2.0](LICENSE)

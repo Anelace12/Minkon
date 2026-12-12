@@ -7,6 +7,8 @@
     python3 tools/qa_komga.py --control --page 1-1:8 --delay-ms 500
     python3 tools/qa_komga.py --control --offline 1
     python3 tools/qa_komga.py --control --offline 0 --delay-ms 0
+    python3 tools/qa_komga.py --control --delay-page 1-1:6:3000
+    python3 tools/qa_komga.py --control --delay-page off
     python3 tools/qa_komga.py --control
 
 Book IDs are SERIES-VOLUME, both one-based. Page 0 clears progress. The last
@@ -99,6 +101,15 @@ def mark(book, page, completed=False):
 
 
 def configure(update):
+    if "delay_page" in update:
+        item = update["delay_page"]
+        if item == "off":
+            state["delay_page"] = None
+        else:
+            book, page, milliseconds = item.split(":")
+            if book not in books or not 1 <= int(page) <= args.pages or not 0 <= int(milliseconds) <= 120000:
+                raise ValueError("invalid delay target")
+            state["delay_page"] = (book, int(page), int(milliseconds))
     if "page" in update:
         book, page = update["page"].split(":")
         mark(book, int(page))
@@ -119,12 +130,20 @@ def status(book):
 
 
 def title(series):
+    if args.long_titles:
+        names = ("北港列车与消失的第七站 · 第一部", "北港列车与消失的第七站 · 第二部",
+                 "北港列车与消失的第七站 · 番外集", "雨夜食堂", "光线事务所", "雾之城")
+        index = int(series) - 1
+        return names[index] if index < len(names) else f"绘本档案 · 第{int(series):03}辑"
     return f"{args.label}-SERIES-{int(series):03}"
 
 
 def book_data(book):
     series, volume = book.split("-")
     name = f"{args.label}-VOL-{int(series):03}-{volume}"
+    if args.long_titles:
+        subtitles = ("回到灯塔的路", "沉没的月台", "向海而行的最后一班车")
+        name = f"第{int(volume):02}卷 · {subtitles[int(volume) % len(subtitles)]}"
     return dict(id=book, name=name + ".cbz", number=int(volume), libraryId="1",
                 seriesId=series, seriesTitle=title(series), readProgress=progress.get(book),
                 metadata=dict(title=name, number=volume),
@@ -217,6 +236,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             offline = state["offline"]
             mode = state["file_mode"]
             disconnect = state["disconnect"]
+            delay_page = state.get("delay_page")
         if disconnect:
             self.log_request("DROP")
             self.close_connection = True
@@ -290,6 +310,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send([dict(number=p, fileName=f"{p:03}.png", mediaType="image/png",
                                    width=768, height=1024) for p in range(1, args.pages + 1)])
         elif tail[0] == "pages" and 1 <= int(tail[1]) <= args.pages:
+            if delay_page and delay_page[:2] == (book, int(tail[1])) and tail[-1] != "thumbnail":
+                time.sleep(delay_page[2] / 1000)
             return self.send(png(book, int(tail[1]), tail[-1] == "thumbnail"), "image/png")
         return self.send({}, code=404)
 
@@ -298,17 +320,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=25600)
     parser.add_argument("--label", default="A")
+    parser.add_argument("--long-titles", action="store_true", help="Chinese series with identical prefixes and numbered volumes")
     parser.add_argument("--series", type=int, default=2)
     parser.add_argument("--books", type=int, default=3, help="volumes per series")
     parser.add_argument("--pages", type=int, default=24)
     parser.add_argument("--control", action="store_true", help="change running fixture and report current state")
     parser.add_argument("--page", metavar="SERIES-VOLUME:PAGE")
     parser.add_argument("--delay-ms", type=int)
+    parser.add_argument("--delay-page", metavar="SERIES-VOLUME:PAGE:MS|off",
+                        help="delay only the selected full page to test partial spreads")
     parser.add_argument("--offline", type=int, choices=(0, 1))
     parser.add_argument("--disconnect", type=int, choices=(0, 1))
     parser.add_argument("--file-mode", choices=("valid", "error", "empty", "corrupt", "truncated"))
     args = parser.parse_args()
-    update = {k: v for k, v in vars(args).items() if k in ("page", "delay_ms", "offline", "disconnect", "file_mode") and v is not None}
+    settings = ("page", "delay_ms", "delay_page", "offline", "disconnect", "file_mode")
+    update = {k: v for k, v in vars(args).items() if k in settings and v is not None}
     if args.control:
         client = http.client.HTTPConnection("127.0.0.1", args.port, timeout=5)
         client.request("POST", "/_qa", json.dumps(update))

@@ -79,11 +79,37 @@ class HistoryRepositoryImpl(
             .awaitAsList()
     }
 
+    override suspend fun readTimesForChapters(sourceId: Long, chapterUrls: List<String>): Map<String, Long> {
+        val dates = mutableMapOf<String, Long>()
+        // Bound the SQLite parameter count, even after a very long offline session.
+        for (batch in chapterUrls.chunked(500)) {
+            val rows = database.historyQueries.readTimesForChapters(sourceId, batch).awaitAsList()
+            for (row in rows) {
+                val time = row.last_read?.time ?: continue
+                if (time > (dates[row.url] ?: 0L)) dates[row.url] = time
+            }
+        }
+        return dates
+    }
+
     override suspend fun resetHistory(historyId: Long) {
         try {
             database.historyQueries.resetHistoryById(historyId)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, throwable = e)
+        }
+    }
+
+    override suspend fun resetSourceHistory(sourceId: Long, entries: List<LocalHistoryItem>) {
+        database.transaction {
+            for (entry in entries) {
+                database.historyQueries.resetSourceHistoryEntry(
+                    historyId = entry.id,
+                    chapterId = entry.chapterId,
+                    expectedLastRead = entry.readAt ?: continue,
+                    sourceId = sourceId,
+                )
+            }
         }
     }
 

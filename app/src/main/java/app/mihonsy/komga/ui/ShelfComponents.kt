@@ -4,7 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +48,10 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import app.mihonsy.komga.data.download.DownloadUiState
+import app.mihonsy.komga.data.sync.Position
+import app.mihonsy.komga.data.sync.ProgressJournal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.outlined.FlipToBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -351,13 +360,14 @@ fun BookShelf(
     onBookLongClick: ((String) -> Unit)? = null,
     onDataChanged: () -> Unit = {},
     showDownload: Boolean = false,
-    downloadState: (String) -> DownloadUiState = { DownloadUiState.NONE },
+    downloadState: (String) -> DownloadUiState? = { DownloadUiState.NONE },
     onDownloadClick: ((String) -> Unit)? = null,
     // Komiho: 滚动状态由调用方持有（同 [SeriesShelf]：避免「加载中」把列表移出组合时丢位置）。
     listState: LazyListState = rememberLazyListState(),
     gridState: LazyGridState = rememberLazyGridState(),
     // 可选头部（如系列详情的简介区）：手机端作为列表首个 item 随书籍一起滚动。
     header: @Composable (() -> Unit)? = null,
+    markerFor: (String) -> String? = { null },
     // 选择模式变化上报宿主：宿主据此隐藏右下角 FAB。否则 FAB 会压住底部选择栏
     // 最右侧的「下载所选」（issue #1：「下载按键会被继续阅读按键遮挡」）。
     onSelectionModeChange: (Boolean) -> Unit = {},
@@ -372,6 +382,7 @@ fun BookShelf(
     var selectionMode by remember { mutableStateOf(false) }
     val inSelection = selectionMode
     val selectedBooks = remember(selectedIds, books) { books.filter { it.id in selectedIds } }
+    var marking by remember { mutableStateOf(false) }
 
     val setSelect: (String, Boolean) -> Unit = { id, value ->
         selectedIds = if (value) selectedIds + id else selectedIds - id
@@ -388,6 +399,7 @@ fun BookShelf(
     LaunchedEffect(inSelection) { onSelectionModeChange(inSelection) }
 
     fun performBatchUpdate(completed: Boolean) {
+        if (marking) return
         val snapshot = selectedBooks
         if (snapshot.isEmpty()) {
             // 列表换过之后旧的选中 id 可能已无对应行：空集合不发请求，也不弹「成功」。
@@ -399,21 +411,30 @@ fun BookShelf(
             exitSelection()
             return
         }
+        marking = true
         scope.launch {
-            runCatching {
-                snapshot.forEach { b ->
-                    if (completed) {
-                        client.updateReadProgress(b.id, b.media.pagesCount.coerceAtLeast(1), true)
-                    } else {
-                        client.deleteReadProgress(b.id)
+            try {
+                withContext(Dispatchers.IO) {
+                    val journal = ProgressJournal(context.applicationContext)
+                    snapshot.forEach { b ->
+                        val target = if (completed) Position(b.media.pagesCount.coerceAtLeast(1), true) else Position()
+                        val applied = journal.mark(mapOf(client.bookUrl(b.id) to target)) {
+                            if (completed) client.updateReadProgress(b.id, target.page, true)
+                            else client.deleteReadProgress(b.id)
+                        }
+                        check(applied) { context.getString(R.string.shelf_progress_busy) }
                     }
                 }
-            }.onSuccess {
                 android.widget.Toast.makeText(context, context.getString(R.string.batch_marked, snapshot.size), android.widget.Toast.LENGTH_SHORT).show()
                 exitSelection()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.widget.Toast.makeText(context, context.getString(R.string.operation_failed, error.message), android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                marking = false
+                // Earlier volumes may have been accepted even if a later request failed.
                 onDataChanged()
-            }.onFailure {
-                android.widget.Toast.makeText(context, context.getString(R.string.operation_failed, it.message), android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -483,12 +504,14 @@ fun BookShelf(
                         book = b,
                         seriesContext = seriesContext,
                         selected = b.id in selectedIds,
+                        marker = markerFor(b.id),
+                        selecting = inSelection,
                         onClick = { itemOnClick(b) },
                         onLongClick = {
                             if (!inSelection && onBookLongClick != null) onBookLongClick.invoke(b.id)
                             else { selectionMode = true; toggleSelect(b.id) }
                         },
-                        showDownload = !inSelection && showDownload && onDownloadClick != null,
+                        showDownload = showDownload && onDownloadClick != null,
                         downloadState = downloadState,
                         onDownloadClick = { onDownloadClick?.invoke(b.id) },
                     )
@@ -501,7 +524,11 @@ fun BookShelf(
             // 松散网格用 128.dp：手机窄屏至少 2 列（168.dp 窄屏只够 1 列）。
             val minSize = if (isCompact) 96.dp else 128.dp
             val hSpace = if (isCompact) 4.dp else 8.dp
-            val vSpace = if (isCompact) 6.dp else 12.dp
+            val vSpace = when {
+                isCompact -> 6.dp
+                showDownload -> 8.dp
+                else -> 12.dp
+            }
             val cells = if (columns > 0) GridCells.Fixed(columns) else GridCells.Adaptive(minSize = minSize)
             LazyVerticalGrid(
                 state = gridState,
@@ -523,12 +550,14 @@ fun BookShelf(
                         // grid keeps the title below the cover.
                         titleInside = mode == LibraryDisplayMode.CompactGrid,
                         selected = b.id in selectedIds,
+                        marker = markerFor(b.id),
+                        selecting = inSelection,
                         onClick = { itemOnClick(b) },
                         onLongClick = {
                             if (!inSelection && onBookLongClick != null) onBookLongClick.invoke(b.id)
                             else { selectionMode = true; toggleSelect(b.id) }
                         },
-                        showDownload = !inSelection && showDownload && onDownloadClick != null,
+                        showDownload = showDownload && onDownloadClick != null,
                         downloadState = downloadState(b.id),
                         onDownloadClick = { onDownloadClick?.invoke(b.id) },
                     )
@@ -551,27 +580,33 @@ fun BookShelf(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     SelectionActionItem(
+                        enabled = !marking && selectedBooks.isNotEmpty(),
                         icon = Icons.Outlined.BookmarkAdd,
                         label = composeStringResource(R.string.add_to_readlist),
                         onClick = { showReadlistPicker = true },
                     )
                     SelectionActionItem(
+                        enabled = !marking && selectedBooks.isNotEmpty(),
                         icon = Icons.Outlined.DoneAll,
                         label = composeStringResource(R.string.mark_read),
                         onClick = { performBatchUpdate(true) },
                     )
                     SelectionActionItem(
+                        enabled = !marking && selectedBooks.isNotEmpty(),
                         icon = Icons.Outlined.RemoveDone,
                         label = composeStringResource(R.string.mark_unread),
                         onClick = { performBatchUpdate(false) },
                     )
-                    if (onDownloadClick != null && selectedBooks.isNotEmpty()) {
-                        val downloadStartedText = composeStringResource(R.string.download_started, selectedBooks.size)
+                    if (onDownloadClick != null) {
+                        val candidates = selectedBooks.filter { canStartDownload(downloadState(it.id)) }
+                        val downloadStartedText = composeStringResource(R.string.download_started, candidates.size)
                         SelectionActionItem(
+                            enabled = !marking && candidates.isNotEmpty(),
                             icon = Icons.Filled.Download,
-                            label = composeStringResource(R.string.download_selected, selectedBooks.size),
+                            label = if (candidates.isEmpty()) composeStringResource(R.string.download)
+                            else composeStringResource(R.string.download_selected, candidates.size),
                             onClick = {
-                                selectedBooks.forEach { onDownloadClick(it.id) }
+                                candidates.forEach { onDownloadClick(it.id) }
                                 android.widget.Toast.makeText(
                                     context,
                                     downloadStartedText,
@@ -587,24 +622,33 @@ fun BookShelf(
     }
 }
 
+internal fun canStartDownload(state: DownloadUiState?) =
+    state == DownloadUiState.NONE || state == DownloadUiState.ERROR
+
 /** A single icon + label button in the Mihon-style selection bottom bar. */
 @Composable
 fun RowScope.SelectionActionItem(
     icon: ImageVector,
     label: String,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .weight(1f)
-            .combinedClickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
-        Icon(icon, contentDescription = label)
+        Icon(icon, contentDescription = null, tint = color)
         Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(
+            label, style = MaterialTheme.typography.labelSmall, color = color, textAlign = TextAlign.Center,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -734,7 +778,18 @@ fun BookDto.titledWithNumber(
     val title = bookLabelInSeries(this, seriesContext, useMetadata)
     val n = displayNumber ?: return title
     val normalizedNumber = if ('.' in n) n.trimEnd('0').trimEnd('.') else n
-    if (useMetadata && KomgaTitles.containsVolume(title, normalizedNumber)) return title
+    if (useMetadata && KomgaTitles.containsVolume(title, normalizedNumber)) {
+        // If a distinct trailing volume is the only identifier, move it before the subtitle.
+        val divider = title.lastIndexOf(" · ")
+        if (divider > 0) {
+            val tail = title.substring(divider + 3)
+            val main = title.take(divider)
+            if (KomgaTitles.containsVolume(tail, normalizedNumber) && !KomgaTitles.containsVolume(main, normalizedNumber)) {
+                return "$tail · $main"
+            }
+        }
+        return title
+    }
     return "$n · $title"
 }
 
@@ -749,6 +804,18 @@ internal fun bookProgressLabel(book: BookDto): String {
     }
 }
 
+/** The card handles selection, so the indicator replaces the download target without a second action. */
+@Composable
+internal fun BookSelectionIndicator(selected: Boolean) {
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.Checkbox(
+            checked = selected,
+            onCheckedChange = null,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
+}
+
 /** List-mode book row — cover thumbnail + title + series + read state. */
 @Composable
 fun BookShelfListRow(
@@ -759,13 +826,19 @@ fun BookShelfListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     showDownload: Boolean = false,
-    downloadState: (String) -> DownloadUiState = { DownloadUiState.NONE },
+    downloadState: (String) -> DownloadUiState? = { DownloadUiState.NONE },
     onDownloadClick: () -> Unit = {},
+    marker: String? = null,
+    selecting: Boolean = false,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent,
-        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        border = when {
+            selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            marker != null && !selecting -> BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface)
+            else -> null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .semantics { this.selected = selected }
@@ -782,6 +855,7 @@ fun BookShelfListRow(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
+                if (marker != null) SeriesVolumeMarker(marker)
                 Text(
                     text = book.titledWithNumber(seriesContext ?: book.seriesTitle),
                     style = MaterialTheme.typography.bodyMedium,
@@ -806,7 +880,7 @@ fun BookShelfListRow(
             )
             if (showDownload) {
                 Spacer(Modifier.width(8.dp))
-                DownloadBadge(
+                if (selecting) BookSelectionIndicator(selected) else DownloadBadge(
                     state = downloadState(book.id),
                     onDownloadClick = onDownloadClick,
                     modifier = Modifier.size(48.dp),
@@ -819,11 +893,12 @@ fun BookShelfListRow(
 /** 书籍下载状态徽标：未下载=↓，下载中=进度圈，已下载=✓，失败=⚠可重试。 */
 @Composable
 fun DownloadBadge(
-    state: DownloadUiState,
+    state: DownloadUiState?,
     onDownloadClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (state) {
+        null -> Spacer(modifier) // Reserve the control while the local file index is being read.
         DownloadUiState.NONE -> IconButton(onClick = onDownloadClick, modifier = modifier) {
             Icon(Icons.Filled.Download, contentDescription = stringResource(MR.strings.desc_download), tint = MaterialTheme.colorScheme.onSurface)
         }

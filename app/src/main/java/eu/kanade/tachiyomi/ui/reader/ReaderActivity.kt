@@ -87,6 +87,7 @@ import eu.kanade.presentation.reader.ReaderContentOverlay
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.tachiyomi.ui.reader.setting.grayFilter
 import eu.kanade.presentation.reader.ReaderHud
+import eu.kanade.presentation.reader.ReaderPageDisplay
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.settings.ReaderHudEditor
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
@@ -542,6 +543,9 @@ class ReaderActivity : BaseActivity() {
         }
         val chapter = state.currentChapter?.chapter
         val names = eu.kanade.presentation.reader.rememberReaderTitles(manga, chapter?.name, chapter?.url, chapter?.memo, useMetadata)
+        val pageDisplay = remember(state.currentPage, state.currentPageEnd, state.totalPages) {
+            ReaderPageDisplay(state.currentPage, state.currentPageEnd, state.totalPages)
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             ReaderHud(
                 layout = hudLayout,
@@ -549,11 +553,12 @@ class ReaderActivity : BaseActivity() {
                 book = if (manga?.source == KomgaSource.ID && hudLayout.items.any { it.visible && it.field == eu.kanade.tachiyomi.ui.reader.setting.HudField.SERIES }) {
                     app.mihonsy.komga.ui.bookLabelInSeries(names.book.orEmpty(), names.series, useMetadata)
                 } else names.book.orEmpty(),
-                page = state.currentPage,
-                total = state.totalPages,
+                pages = pageDisplay,
                 fullscreen = fullscreen,
                 drawUnderCutout = drawUnderCutout,
-                show = !state.menuVisible && state.currentPage > 0,
+                // Dialogs can bring back the system bars. Keep the page inset, but don't draw
+                // a second clock or put the page counter under the navigation gesture handle.
+                show = !state.menuVisible && state.dialog == null && !hudEditorOpen && state.currentPage > 0,
                 eink = einkMode,
                 liveUpdatesOnEink = liveUpdatesOnEink,
                 refreshTrigger = hudRefreshTrigger,
@@ -568,13 +573,18 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(
-                state = state,
-                names = names,
-                einkMode = einkMode,
-                bookmarked = bookmarks.any { it.page == bookmarkTarget?.index },
-                onEditHud = { hudEditorOpen = true },
-            )
+            // The editor has a solid white sheet on E Ink. A half-exposed toolbar behind its
+            // upper edge looks actionable even though the modal already handles input.
+            if (!hudEditorOpen) {
+                AppBars(
+                    state = state,
+                    names = names,
+                    pageDisplay = pageDisplay,
+                    einkMode = einkMode,
+                    bookmarked = bookmarks.any { it.page == bookmarkTarget?.index },
+                    onEditHud = { hudEditorOpen = true },
+                )
+            }
         }
 
         if (hudEditorOpen) {
@@ -1082,6 +1092,7 @@ class ReaderActivity : BaseActivity() {
     private fun AppBars(
         state: ReaderViewModel.State,
         names: KomgaNameCache.ReaderTitles,
+        pageDisplay: ReaderPageDisplay,
         einkMode: Boolean,
         bookmarked: Boolean,
         onEditHud: () -> Unit,
@@ -1188,26 +1199,25 @@ class ReaderActivity : BaseActivity() {
             false
         }
 
-        val resume = viewModel.komgaResume
-        val conflictKey by resume.conflictKey.collectAsState()
-        val failedCheck by resume.failedCheck.collectAsState()
-        val resumeAction: (() -> Unit)? = when {
-            bookUrl == null -> null
-            bookUrl == conflictKey -> ({
+        val sync = menuSync(state)
+        val resumeAction: (() -> Unit)? = if (bookUrl == null || sync?.enabled != true) null else fun() {
+            val current = viewModel.state.value
+            if (!current.menuVisible || current.currentChapter?.chapter?.url != bookUrl ||
+                current.isLoadingAdjacentChapter || viewModel.komgaResumeBook.value != bookUrl
+            ) return
+            val session = viewModel.komgaResume
+            if (sync == ReaderMenuSync.Review) {
                 viewModel.cancelServerPage()
-                resume.reopen(bookUrl)
+                session.reopen(bookUrl)
                 hideMenu()
-            })
-            bookUrl == failedCheck -> ({
-                resume.retry.value++
-                hideMenu()
-            })
-            else -> null
+            } else if (viewModel.isKomgaNetworkConnected && session.retrying.value == null) {
+                session.retry.value = KomgaResumeSession.Retry(bookUrl, upload = sync != ReaderMenuSync.RetryCheck)
+            }
         }
         ReaderAppBars(
             visible = state.menuVisible,
             onReviewProgress = resumeAction,
-            progressConflict = conflictKey != null && conflictKey == bookUrl,
+            progressLabel = sync?.let { getString(it.label) },
 
             mangaTitle = names.series,
             chapterTitle = names.book,
@@ -1240,8 +1250,7 @@ class ReaderActivity : BaseActivity() {
             enabledNext = state.viewerChapters?.nextChapter != null,
             onPreviousChapter = ::loadPreviousChapter,
             enabledPrevious = state.viewerChapters?.prevChapter != null,
-            currentPage = state.currentPage,
-            totalPages = state.totalPages,
+            pageDisplay = pageDisplay,
             onPageIndexChange = {
                 isScrollingThroughPages = true
                 moveToPageIndex(it)
@@ -1280,7 +1289,6 @@ class ReaderActivity : BaseActivity() {
             onClickRetryAllHelp = viewModel::openRetryAllHelp,
             onClickBoostPage = ::exhBoostPage.takeIf { canBoostPage },
             onClickBoostPageHelp = viewModel::openBoostPageHelp,
-            currentPageText = state.currentPageText,
             // SY --> Komiho: 缩略图条数量（0–5，0 = 关闭）
             thumbnailCount = thumbnailCount,
             // SY <--
@@ -1858,23 +1866,8 @@ class ReaderActivity : BaseActivity() {
      * Called from the viewer whenever a [page] is marked as active. It updates the values of the
      * bottom menu and delegates the change to the presenter.
      */
-    @SuppressLint("SetTextI18n")
-    fun onPageSelected(page: ReaderPage, hasExtraPage: Boolean = false, extraPage: ReaderPage? = null) {
-        // SY -->
-        val currentPageText = if (hasExtraPage) {
-            val invertDoublePage = (viewModel.state.value.viewer as? PagerViewer)?.config?.invertDoublePages ?: false
-            if ((resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_LTR) xor
-                invertDoublePage
-            ) {
-                "${page.number}-${page.number + 1}"
-            } else {
-                "${page.number + 1}-${page.number}"
-            }
-        } else {
-            "${page.number}"
-        }
-        viewModel.onPageSelected(page, currentPageText, extraPage)
-        // SY <--
+    fun onPageSelected(page: ReaderPage, extraPage: ReaderPage? = null) {
+        viewModel.onPageSelected(page, extraPage)
     }
 
     // MihonSY -->

@@ -1,6 +1,9 @@
 package eu.kanade.presentation.reader.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +35,10 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 @Composable
+internal fun readerSheetBorder(eink: Boolean): BorderStroke? =
+    if (eink) BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface) else null
+
+@Composable
 fun ReaderSettingsDialog(
     onDismissRequest: () -> Unit,
     onMenuVisibilityChange: (Boolean) -> Unit,
@@ -55,6 +62,7 @@ fun ReaderSettingsDialog(
         pagerState = pagerState,
         animateTabChanges = !einkMode,
         compactLabels = true,
+        border = readerSheetBorder(einkMode),
     ) { page ->
         // Only the selected page controls the shared dialog window. Keep the E Ink
         // backdrop steady so switching tabs doesn't repaint the manga underneath.
@@ -71,7 +79,7 @@ fun ReaderSettingsDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(vertical = TabbedDialogPaddings.Vertical)
-                .verticalScroll(rememberScrollState()),
+                .then(if (page == 0) Modifier else Modifier.verticalScroll(rememberScrollState())),
         ) {
             when (page) {
                 0 -> ReadingModePage(screenModel)

@@ -68,10 +68,10 @@ object KomgaReaderLauncher {
         val local = requested ?: chapters.getChapterByUrl(key).firstOrNull()
         val legacy = local != null && local.url != key
         val saved = if (legacy) null else journal.read(key)
-        val position = saved?.pending ?: saved?.baseline
+        val position = saved?.localPosition
         if (startup != null) {
             check(local != null && local.id == startup.chapterId && local.mangaId == startup.mangaId && !local.read)
-            check(startup.resumePage(visible = true, position = position) != null)
+            check(startup.resumePage(visible = true, position = saved?.openingPosition) != null)
         }
         // A local chapter needs neither a SAF download probe nor a catalogue request.
         // ChapterLoader validates the selected account's download when routing the book.
@@ -124,12 +124,19 @@ object KomgaReaderLauncher {
         }
         // An old chapter owns its own position until it has actually rendered under
         // the new scope. A stale journal from another row cannot take it over.
-        val resolved = if (legacy) null else position ?: journal.read(key).let { it.pending ?: it.baseline }
+        val resolved = if (legacy) null else position ?: journal.read(key).openingPosition
         val cachedPage = if (local?.read != true) {
             local?.lastPageRead?.takeIf { it > 0 || legacy }?.toInt() ?: recent?.page
                 ?: matchingSummary?.readProgress?.takeUnless { it.completed }?.let { (it.page - 1).coerceAtLeast(0) }
         } else null
-        val page = komgaOpeningPage(resolved, recent?.fromStart == true, cachedPage)
+        // A user may mark a volume read after leaving it on page 13. A manual open should
+        // agree with the finished status, not silently resurrect that old chapter position.
+        val totalPages = if (resolved?.completed == true) {
+            matchingSummary?.media?.pagesCount?.takeIf { it > 0 }
+                ?: KomgaNameCache.pageCount(chapter.memo).takeIf { it > 0 }
+                ?: resolved.page
+        } else 0
+        val page = komgaOpeningPage(resolved, recent?.fromStart == true, cachedPage, totalPages)
         // The reader persists progress only when the requested page has actually rendered.
         val titleBook = matchingSummary ?: book
         val seriesTitle = knownSeries?.takeIf { it.id == titleBook.seriesId }?.let(KomgaTitles::series)
@@ -148,10 +155,10 @@ object KomgaReaderLauncher {
     }
 }
 
-internal fun komgaOpeningPage(position: Position?, fromStart: Boolean, cachedPage: Int?): Int? = when {
+internal fun komgaOpeningPage(position: Position?, fromStart: Boolean, cachedPage: Int?, totalPages: Int = 0): Int? = when {
     fromStart -> 0
     position == null -> cachedPage
-    position.completed -> null
+    position.completed -> totalPages.takeIf { it > 0 }?.minus(1)
     else -> (position.page - 1).coerceAtLeast(0)
 }
 

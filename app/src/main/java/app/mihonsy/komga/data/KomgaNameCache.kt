@@ -18,6 +18,8 @@ internal object KomgaNameCache {
     private const val KEY = "komgaCatalog"
     private fun JsonObject.field(name: String) = ((get(KEY) as? JsonObject)?.get(name) as? JsonPrimitive)?.contentOrNull
 
+    internal fun pageCount(memo: JsonObject): Int = memo.field("pages")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
     fun series(memo: JsonObject, metadata: SeriesMetadataDto?, url: String?): JsonObject {
         if (metadata == null) return memo // The fast open path may only have a book summary.
         val compact = buildJsonObject {

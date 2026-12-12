@@ -86,11 +86,69 @@ class RenderedPageProgressTest {
         assertEquals(next.pages!!.first(), firstPageAfterSwitch(old, next, next))
     }
 
-    private fun chapterPages(): List<ReaderPage> {
+    private fun chapterPages(size: Int = 4): List<ReaderPage> {
         val chapter = ReaderChapter(mockk<Chapter>())
-        val pages = List(4) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        val pages = List(size) { ReaderPage(it).also { page -> page.chapter = chapter } }
         chapter.state = ReaderChapter.State.Loaded(pages)
         return pages
+    }
+
+    @Test
+    fun firstHalfPreviewPreservesPageSixWithoutCountingAnUnseenPage() {
+        val book = chapterPages(24)
+        val first = book[4]
+        val second = book[5]
+        progress.select(first, second)
+        val preview = requireNotNull(progress.render(first, null))
+        val candidate = progress.anchorSecondNumber(first)
+        assertNull(progress.displayedSecond(first))
+        assertEquals(Position(5), preview)
+        assertEquals(Position(6), preview.preservingAnchor(candidate, BookProgress(baseline = Position(6))))
+        assertEquals(Position(6), preview.preservingAnchor(candidate, BookProgress(Position(3), Position(6))))
+        assertEquals(Position(5), preview.preservingAnchor(candidate, BookProgress(Position(3))))
+        assertEquals(Position(5), preview.preservingAnchor(candidate, BookProgress(Position(6), Position(4))))
+        assertNull(progress.render(first, second))
+        assertEquals(second, progress.displayedSecond(first))
+        assertEquals(6, progress.anchorSecondNumber(first))
+    }
+
+    @Test
+    fun singlePageAndUnrelatedOrIsolatedPagesDoNotKeepANeighborAnchor() {
+        val first = pages[0]
+        val second = pages[1]
+        progress.render(first, null)
+        for (other in listOf(null, chapterPages()[1], pages[2])) {
+            progress.select(first, other)
+            assertNull(progress.anchorSecondNumber(first))
+        }
+        progress.select(first, second)
+        first.isolatedPage = true
+        assertNull(progress.anchorSecondNumber(first))
+        first.isolatedPage = false
+        progress.invalidate(first)
+        assertNull(progress.anchorSecondNumber(first))
+        assertEquals(Position(4, true), Position(4, true).preservingAnchor(4, BookProgress(Position(4))))
+    }
+
+    @Test
+    fun lateSecondPageUpdatesTheDisplayWithoutSavingTheSameAnchorTwice() {
+        val ends = mutableListOf<Int>()
+        val progress = RenderedPageProgress { page, end ->
+            assertEquals(pages.first(), page)
+            ends.add(end)
+        }
+        progress.select(pages[0], pages[1])
+        assertEquals(Position(1), progress.render(pages[0], null))
+        assertNull(progress.render(pages[0], chapterPages()[1]))
+        assertNull(progress.render(pages[2], pages[3]))
+        assertEquals(emptyList<Int>(), ends)
+        assertNull(progress.render(pages[0], pages[1]))
+        assertNull(progress.render(pages[0], pages[1]))
+        assertEquals(listOf(2), ends)
+        assertNull(progress.render(pages[0], null))
+        assertEquals(listOf(2, 1), ends)
+        progress.invalidate(pages[0])
+        assertNull(progress.visiblePosition(pages[0]))
     }
 
     @Test

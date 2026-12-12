@@ -10,10 +10,9 @@ import eu.kanade.tachiyomi.util.system.toast
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -21,7 +20,10 @@ import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.mihonsy.komga.data.sync.ProgressJournal
-import app.mihonsy.komga.data.model.ReadProgressDto
+import app.mihonsy.komga.source.KomgaSource
+import tachiyomi.domain.history.repository.HistoryRepository
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,6 +78,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.mihonsy.komga.data.KomgaConnection
 import app.mihonsy.komga.data.readerScope
@@ -115,14 +118,18 @@ class KomgaSeriesActivity : KomgaBaseActivity() {
             KomihoTheme {
                 // Komiho: 二级页面复用主界面的 rail（平板 AUTO/左/右 时），不再「全屏无导航」。
                 val navPrefs = remember { KomgaPreferences(applicationContext) }
-                KomgaSecondaryNavHost(navPrefs) { modifier -> KomgaSeriesScreen(seriesId, modifier, connection) }
+                KomgaSecondaryNavHost(navPrefs) { modifier ->
+                    BoxWithConstraints(modifier) {
+                        KomgaSeriesScreen(seriesId, connection, maxWidth, maxHeight)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: KomgaConnection?) {
+private fun KomgaSeriesScreen(seriesId: String, connection: KomgaConnection?, width: Dp, height: Dp) {
     val context = LocalContext.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
     val client = remember(connection) { KomgaApiClient(connection ?: prefs.connection()) }
@@ -142,17 +149,20 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
     var bookSort by remember { mutableStateOf(BookSort.fromPref(prefs.bookSort)) }
     var readFilter by remember { mutableStateOf(ReadFilter.All) }
     var optionsOpen by remember { mutableStateOf(false) }
-    // 平板 / 手机布局分支：与 MihonSY 一致，smallestScreenWidthDp ≥ 阈值即平板。
-    // 手机：整页随书籍一起滚动；平板：左简介（固定可滚）/ 右书籍分栏。
-    val isTablet = isTabletUi()
+    // Portrait e-readers need the whole shelf width. Reserve a rail only on wide tablets.
+    val split = isTabletUi() && isLandscape && width >= 760.dp
+    val pinCounts = !split && width >= 480.dp && height >= 600.dp
+    val shelfWidth = if (split) width * 0.67f else width
+    // Fixed column preferences can come from a wider device. Keep each download target 48 dp.
+    val maxColumns = ((shelfWidth - 16.dp) / 62.dp).toInt().coerceAtLeast(1)
 
     val loadScope = rememberCoroutineScope()
     val journal = remember(context) { ProgressJournal(context.applicationContext) }
     val downloadStore = remember(client) { KomgaDownloadStore(context.applicationContext, client.readerScope) }
-    var stored by remember(client, seriesId) { mutableStateOf(emptySet<String>()) }
+    var stored by remember(client, seriesId, readFilter) { mutableStateOf<Set<String>?>(null) }
     val downloadStates = remember(client) { mutableStateOf<Map<String, DownloadUiState>>(emptyMap()) }
     fun downloadState(id: String) = downloadStates.value[id]
-        ?: if (id in stored) DownloadUiState.DOWNLOADED else DownloadUiState.NONE
+        ?: stored?.let { if (id in it) DownloadUiState.DOWNLOADED else DownloadUiState.NONE }
 
     var refreshRevision by remember(client, seriesId) { androidx.compose.runtime.mutableIntStateOf(0) }
     var directory by remember(client, seriesId, bookSort, readFilter) {
@@ -168,13 +178,8 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
             val entries = fetchSeriesBookDirectory(client, seriesId, bookSort.komgaSort, readFilter.komgaValue)
             // Match the reader's local-first position without writing the projection back to Komga.
             directory = detail to withContext(Dispatchers.IO) {
-                entries.map { book ->
-                    val saved = journal.read(client.bookUrl(book.id))
-                    val local = saved.pending ?: saved.baseline ?: return@map book
-                    val server = book.readProgress
-                    if (local.page <= 0 && !local.completed) book else book.copy(
-                        readProgress = (server ?: ReadProgressDto()).copy(page = local.page, completed = local.completed),
-                    )
+                projectSeriesProgress(entries, { client.bookUrl(it) }, journal::read) { urls ->
+                    Injekt.get<HistoryRepository>().readTimesForChapters(KomgaSource.ID, urls)
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -203,8 +208,22 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
 
     val series = directory?.first
     val books = directory?.second.orEmpty()
-    val nextBook = remember(books) { seriesResumeBook(books) }
+    val shelf = remember(books) { seriesShelfSummary(books) }
+    val nextBook = shelf.target
+    val marker = when {
+        nextBook == null -> null
+        (nextBook.readProgress?.page ?: 0) > 0 -> composeStringResource(R.string.series_detail_current)
+        shelf.read > 0 -> composeStringResource(R.string.ui_next_volume)
+        else -> composeStringResource(R.string.series_detail_first)
+    }
+    val authors = series?.metadata?.authors.orEmpty().ifEmpty { books.firstOrNull()?.metadata?.authors.orEmpty() }
+    val hasDetails = authors.isNotEmpty() || series?.metadata?.let {
+        it.genres.isNotEmpty() || it.tags.isNotEmpty() || !it.summary.isNullOrBlank()
+    } == true
+    val hasHeader = !split && (!pinCounts || hasDetails)
+
     LaunchedEffect(books, refreshRevision, client) {
+        if (directory == null) return@LaunchedEffect
         val downloaded = withContext(Dispatchers.IO) {
             books.mapNotNullTo(mutableSetOf()) { book ->
                 book.id.takeIf { downloadStore.isDownloaded(it) }
@@ -236,17 +255,36 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
         }
     }
 
+    val resume: @Composable () -> Unit = {
+        if (!shelfInSelection && nextBook != null && series != null) {
+            SeriesResumeActions(
+                shelf = shelf,
+                seriesTitle = KomgaTitles.series(series),
+                download = downloadStates.value[nextBook.id] ?: stored?.let { downloadState(nextBook.id) },
+                opening = opening,
+                onLocate = {
+                    val index = shelf.targetIndex(hasHeader)
+                    if (index != null) {
+                        loadScope.launch {
+                            if (mode == LibraryDisplayMode.List) bookListState.scrollToItem(index)
+                            else bookGridState.scrollToItem(index)
+                        }
+                    }
+                },
+                onOpen = { openBook(nextBook.id) },
+            )
+        }
+    }
+
     Scaffold(
-        modifier = modifier,
         topBar = {
             TopAppBar(
                 navigationIcon = { SecondaryBackButton() },
                 // Komiho: 顶栏标题同样尊重「显示系列标题」开关（关闭时显示原始文件夹名）。
                 title = {
-                    Text(
+                    ShelfSeriesTitle(
                         series?.let { KomgaTitles.series(it) } ?: stringResource(MR.strings.label_series),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        style = androidx.compose.material3.LocalTextStyle.current,
                     )
                 },
                 actions = {
@@ -268,53 +306,11 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
             )
         },
         bottomBar = {
-            if (!shelfInSelection && nextBook != null) {
-                val progress = nextBook.readProgress
-                val action = when {
-                    opening -> R.string.loading_opening
-                    (progress?.page ?: 0) > 0 -> R.string.dashboard_resume
-                    books.any { it.readProgress?.completed == true } -> R.string.ui_next_volume
-                    else -> R.string.ui_start_series
-                }
+            if (!split && !shelfInSelection && nextBook != null) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     Column(Modifier.navigationBarsPadding()) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    nextBook.titledWithNumber(series?.let { KomgaTitles.series(it) }),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                val label = bookProgressLabel(nextBook)
-                                val downloaded = downloadState(nextBook.id) == DownloadUiState.DOWNLOADED
-                                Text(
-                                    if (downloaded) "$label · ${stringResource(MR.strings.desc_downloaded)}" else label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            TextButton(
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                onClick = {
-                                    // Both layouts have one full-width header preceding the books.
-                                    val index = books.indexOfFirst { it.id == nextBook.id } + 1
-                                    loadScope.launch {
-                                        if (mode == LibraryDisplayMode.List) bookListState.scrollToItem(index)
-                                        else bookGridState.scrollToItem(index)
-                                    }
-                                },
-                            ) { Text(composeStringResource(R.string.ui_locate_volume)) }
-                            Button(
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                enabled = !opening,
-                                onClick = { openBook(nextBook.id) },
-                            ) { Text(composeStringResource(action)) }
-                        }
+                        Box(Modifier.padding(horizontal = 12.dp)) { resume() }
                     }
                 }
             }
@@ -339,7 +335,7 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                 val downloader = remember(client) { KomgaBookDownloader(client, downloadStore) }
                 fun startDownload(bookId: String) {
                     val book = books.firstOrNull { it.id == bookId }
-                    if (downloadState(bookId) !in setOf(DownloadUiState.NONE, DownloadUiState.ERROR)) return
+                    if (!canStartDownload(downloadState(bookId))) return
                     downloadStates.value = downloadStates.value + (bookId to DownloadUiState.QUEUED)
                     loadScope.launch {
                         downloader.downloadBook(
@@ -385,81 +381,60 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
                     context.startActivity(intent)
                 }
 
-                // 手机：整页随书籍一起滚动（简介作为书架列表首个 item）；
-                // 平板：左侧固定简介区（自身可滚）/ 右侧书籍滚动，分栏。
-                if (isTablet) {
-                    Row(Modifier.fillMaxSize().padding(padding)) {
-                        Column(
-                            Modifier
-                                .weight(0.38f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
-                        ) {
-                            SeriesDetailHeader(
-                                client = client,
-                                series = s,
-                                books = books,
-                                onChipClick = onChipClick,
-                            )
-                        }
-                        Box(Modifier.weight(0.62f)) {
-                            BookShelf(
-                                client = client,
-                                books = books,
-                                seriesContext = KomgaTitles.series(s),
-                                mode = mode,
-                                columns = columns,
-                                listState = bookListState,
-                                gridState = bookGridState,
-                            header = {
-                                Column {
-                                    Text(
-                                        text = if (books.isEmpty()) composeStringResource(R.string.ui_series_empty) else stringResource(MR.strings.books_header, books.size),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                }
-                            },
-                                onBookClick = { openBook(it) },
-                                onDataChanged = ::refresh,
-                                showDownload = true,
-                                downloadState = ::downloadState,
-                                onDownloadClick = { startDownload(it) },
-                                onSelectionModeChange = { shelfInSelection = it },
-                            )
+                val counts: @Composable () -> Unit = {
+                    SeriesCounts(client, s, shelf, readFilter)
+                }
+                val details: @Composable () -> Unit = {
+                    SeriesDetails(s, authors, onChipClick)
+                }
+                val header: (@Composable () -> Unit)? = if (!hasHeader) null else {
+                    {
+                        Column {
+                            if (!pinCounts) counts()
+                            details()
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         }
                     }
-                } else {
-                    Box(Modifier.fillMaxSize().padding(padding)) {
+                }
+                Row(Modifier.fillMaxSize().padding(padding)) {
+                    if (split) {
+                        Column(
+                            Modifier
+                                .weight(0.33f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                        ) {
+                            if (!shelfInSelection && nextBook != null) {
+                                resume()
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            counts()
+                            details()
+                        }
+                    }
+                    Column(Modifier.weight(if (split) 0.67f else 1f)) {
+                        if (pinCounts) {
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { counts() }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        }
                         BookShelf(
                             client = client,
                             books = books,
                             seriesContext = KomgaTitles.series(s),
                             mode = mode,
-                            columns = columns,
+                            columns = columns.coerceAtMost(maxColumns),
                             listState = bookListState,
                             gridState = bookGridState,
-                            header = {
-                                Column {
-                                    SeriesDetailHeader(
-                                        client = client,
-                                        series = s,
-                                        books = books,
-                                        onChipClick = onChipClick,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = if (books.isEmpty()) composeStringResource(R.string.ui_series_empty) else stringResource(MR.strings.books_header, books.size),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                }
-                            },
-                            onBookClick = { openBook(it) },
+                            header = header,
+                            onBookClick = ::openBook,
                             onDataChanged = ::refresh,
                             showDownload = true,
                             downloadState = ::downloadState,
-                            onDownloadClick = { startDownload(it) },
+                            onDownloadClick = ::startDownload,
+                            markerFor = { id -> marker.takeIf { id == nextBook?.id } },
                             onSelectionModeChange = { shelfInSelection = it },
                         )
                     }
@@ -502,21 +477,6 @@ private fun KomgaSeriesScreen(seriesId: String, modifier: Modifier, connection: 
 }
 
 /**
- * 系列详情头部（封面/作者/状态/标签/简介 + 书籍标题）。
- * 手机端作为书架列表首个 item 一起滚动；平板端放在固定左栏（自身可滚）。
- */
-@Composable
-private fun SeriesDetailHeader(
-    client: KomgaApiClient,
-    series: SeriesDto,
-    books: List<BookDto>,
-    onChipClick: (String, String) -> Unit = { _, _ -> },
-) {
-    SeriesHeader(client = client, series = series, books = books, onChipClick = onChipClick)
-    Spacer(Modifier.height(16.dp))
-}
-
-/**
  * Komga 系列状态英文枚举 → 中文展示。未知值原样返回，避免服务端新增枚举时显示空白。
  */
 @Composable
@@ -529,48 +489,50 @@ private fun komgaSeriesStatusLabel(raw: String): String = when (raw.uppercase())
 }
 
 @Composable
-private fun SeriesHeader(
+private fun SeriesCounts(
     client: KomgaApiClient,
     series: SeriesDto,
-    books: List<BookDto>,
-    onChipClick: (String, String) -> Unit = { _, _ -> },
+    shelf: SeriesShelfSummary,
+    readFilter: ReadFilter,
 ) {
-    // Authors come from the first book's metadata (Komga series endpoint doesn't
-    // include authors), so we fall back to book metadata.
-    val authors = series.metadata.authors.ifEmpty {
-        books.firstOrNull()?.metadata?.authors.orEmpty()
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            KomgaCover(
-                client = client,
-                url = client.seriesThumbnailUrl(series.id),
-                modifier = Modifier.width(90.dp).height(120.dp),
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        KomgaCover(
+            client = client,
+            url = client.seriesThumbnailUrl(series.id),
+            modifier = Modifier.width(42.dp).height(56.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            val status = series.metadata.status?.takeIf { it.isNotBlank() }?.let { komgaSeriesStatusLabel(it) }
+            val filter = if (readFilter == ReadFilter.All) null else readFilter.labelText()
+            val total = composeStringResource(R.string.series_detail_total, shelf.total)
+            Text(
+                listOfNotNull(filter, total, status).joinToString(" · "),
+                modifier = Modifier.semantics { heading() }.padding(bottom = 2.dp),
+                style = MaterialTheme.typography.titleMedium,
             )
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    composeStringResource(R.string.series_books_summary, series.booksCount, series.booksReadCount, series.booksUnreadCount),
-                    modifier = Modifier.semantics { heading() }.padding(bottom = 6.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                if (authors.isNotEmpty()) {
-                    AuthorChips(authors) { name, role ->
-                        // Komga author filter expects "name,role" format.
-                        val value = if (role.isNullOrBlank()) name else "$name,$role"
-                        onChipClick("author", value)
-                    }
-                }
-                val status = series.metadata.status?.let { komgaSeriesStatusLabel(it) }
-                if (!status.isNullOrBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            Text(
+                if (shelf.total == 0) composeStringResource(R.string.ui_series_empty)
+                else composeStringResource(R.string.series_detail_counts, shelf.read, shelf.inProgress, shelf.unread),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeriesDetails(
+    series: SeriesDto,
+    authors: List<AuthorDto>,
+    onChipClick: (String, String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        if (authors.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            AuthorChips(authors) { name, role ->
+                // Komga author filter expects "name,role" format.
+                val value = if (role.isNullOrBlank()) name else "$name,$role"
+                onChipClick("author", value)
             }
         }
         // Genre + tag chips. Komga exposes genres and tags as SEPARATE filter

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_mode_title">选择显示模式</string>
+    <string name="onboarding_mode_hint">稍后可在「外观」中更改。</string>
+    <string name="onboarding_mode_standard">手机和平板使用彩色界面与动画。</string>
+    <string name="onboarding_mode_mono">封面、漫画和界面均以灰阶显示。</string>
+    <string name="onboarding_mode_color">保留漫画原色，使用墨水屏刷新。</string>
+    <string name="onboarding_source_hint">选择漫画来源，稍后还能添加。</string>
+    <string name="onboarding_source_folder">选择设备上的漫画文件夹</string>
+    <string name="onboarding_source_login">使用密码或 API 密钥登录</string>
+    <string name="onboarding_source_115">115 网盘</string>
+</resources>

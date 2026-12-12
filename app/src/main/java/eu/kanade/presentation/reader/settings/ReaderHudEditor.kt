@@ -42,6 +42,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -149,7 +152,12 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
         onDismissRequest = onDismissRequest,
         modifier = Modifier.fillMaxHeight(height),
         enableSwipeDismiss = false,
+        border = readerSheetBorder(eink),
     ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(window, eink) {
+            window?.setDimAmount(if (eink) 0f else 0.5f)
+        }
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = null)
@@ -174,6 +182,16 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                 val item = layout.item(slot, field)?.takeIf { it.visible }
                 var styleRow by rememberSaveable { mutableStateOf(slot.ordinal / 3) }
                 var reset by rememberSaveable { mutableStateOf(false) }
+                var undo by remember(pref) { mutableStateOf<HudVisibilityEdit?>(null) }
+                LaunchedEffect(layout) {
+                    if (undo?.after != layout) undo = null
+                }
+                fun hide(clearAll: Boolean) {
+                    val edit = HudVisibilityEdit(pref.get(), slot, field, clearAll)
+                    pref.set(edit.after)
+                    undo = edit
+                    field = edit.after.items.firstOrNull { it.slot == slot && it.visible }?.field ?: HudField.PAGE
+                }
                 PrimaryTabRow(selectedTabIndex = if (appearance) 1 else 0) {
                     for ((index, label) in listOf(R.string.reader_hud_items_tab, R.string.reader_hud_style_tab).withIndex()) {
                         Tab(
@@ -199,6 +217,11 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                             }
                         }
                     }
+                    Text(
+                        stringResource(R.string.reader_settings_sample),
+                        modifier = Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                     HudPreview(layout)
                     if (!appearance) {
                         SectionTitle(stringResource(R.string.reader_hud_position))
@@ -210,7 +233,11 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(stringResource(rowLabel), modifier = Modifier.weight(.78f), style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        stringResource(rowLabel),
+                                        modifier = Modifier.weight(.95f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
                                     for ((col, label) in listOf(R.string.reader_hud_left, R.string.reader_hud_center, R.string.reader_hud_right).withIndex()) {
                                         val target = HudSlot.entries[row * 3 + col]
                                         val fullName = stringResource(slots.getValue(target))
@@ -234,16 +261,19 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                         }
                         HorizontalDivider()
                         val siblings = layout.items.filter { it.visible && it.slot == slot }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val slotName = stringResource(slots.getValue(slot))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                stringResource(R.string.reader_hud_slot_contents, stringResource(slots.getValue(slot))),
-                                Modifier.weight(1f).semantics { heading() },
+                                stringResource(R.string.reader_hud_slot_contents, slotName),
+                                Modifier.align(Alignment.CenterVertically).semantics { heading() },
                                 style = MaterialTheme.typography.titleSmall,
                             )
-                            TextButton(
-                                enabled = siblings.isNotEmpty(),
-                                onClick = { pref.set(pref.get().clear(slot)) },
-                            ) { Text(stringResource(R.string.reader_hud_clear)) }
+                            // With one field, hiding that field already clears the position.
+                            if (siblings.size > 1) {
+                                TextButton(onClick = { hide(clearAll = true) }) {
+                                    Text(stringResource(R.string.reader_settings_clear, slotName))
+                                }
+                            }
                         }
                         FlowRow(
                             Modifier.fillMaxWidth().selectableGroup(),
@@ -275,15 +305,33 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
                                 }
                             }
                         }
+                        undo?.takeIf { it.slot == slot && it.after == layout }?.let { edit ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                val status = if (edit.clearAll) {
+                                    stringResource(R.string.reader_settings_cleared, slotName)
+                                } else {
+                                    stringResource(R.string.reader_settings_hidden, slotName, stringResource(fields.getValue(edit.field)))
+                                }
+                                Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = {
+                                    edit.undo(pref.get())?.let { restored ->
+                                        pref.set(restored)
+                                        field = edit.field
+                                    }
+                                    undo = null
+                                }) { Text(stringResource(R.string.reader_settings_undo)) }
+                            }
+                        }
                         val currentItem = item
                         if (currentItem != null) {
                             HorizontalDivider()
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(stringResource(fields.getValue(field)), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                TextButton(onClick = {
-                                    pref.set(pref.get().update(currentItem.copy(visible = false)))
-                                    field = siblings.firstOrNull { it.field != field }?.field ?: HudField.PAGE
-                                }) { Text(stringResource(R.string.reader_hud_hide)) }
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                val name = stringResource(fields.getValue(field))
+                                Text(name, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleSmall)
+                                TextButton(onClick = { hide(clearAll = false) }) {
+                                    val label = if (field == HudField.PAGE) stringResource(R.string.reader_hud_page_short) else name
+                                    Text(stringResource(R.string.reader_settings_hide, label))
+                                }
                             }
                             if (siblings.size > 1) {
                                 val index = siblings.indexOf(currentItem)

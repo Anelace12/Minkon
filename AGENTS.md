@@ -3,10 +3,12 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.5.2`（`versionCode 24`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.5.2 版本说明](release-notes/v0.5.2.md)
+当前构建版本为 Minkon `0.7.0-dev`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0-dev 版本说明](release-notes/v0.7.0-dev.md)
 <!-- project-versions:end -->
 
 ## 接手与交付
+
+做 0.6 与 0.7 时，先看[旧版真机问题与验收目标](docs/releases/v0.5.2-review.md)和[当前交接](docs/air3pro-optimization-plan.md)。切换对话时，先核对交接里的提交、APK 哈希和剩余工作，再按需阅读截图、长日志或历史阶段。
 
 1. 先运行 `git status --short --branch` 和 `git log -5 --oneline`，再读[当前交接](docs/air3pro-optimization-plan.md)。确认任务归属、发行标签对应提交、工作区差异和测试 APK 来历。保留其他人正在进行的修改。
 2. 每轮在当前交接更新认领、阻塞、验收结果和证据。入口、行为、构建、实测或发版流程变化时更新本手册。完成的迭代移入 [历史归档](docs/releases/)，旧版记录仅供对照。
@@ -25,6 +27,9 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 图标源文件为 [minkon-mark.svg](app/artwork/minkon-mark.svg)。修改后使用 librsvg 和 `python3 tools/render_launcher.py` 同步桌面、启动画面和 README 图标，核对正式版白底及调试版黑底 DEV 标记。
 
 ## 构建和验证
+
+- [搜索与分页](app/src/main/java/app/mihonsy/komga/ui/EmbeddedSearch.kt)按账号、书库和筛选隔离。用 201 套合成库检查自动翻屏、失败重试和返回位置。系列页按实际阅读日期定位，目录预载不算本机阅读。改动进度时，至少跑一次「邻卷预载 → 另一设备读到第 6 页 → 本机首次开卷」和一次「本机已读 → 服务器变更 → 延迟目标页 → 中途退出」。
+- [WebDAV 测试服务](tools/qa_webdav.py)只接隔离模拟器的合成账号。先验证空目录拉取、连续推送和缩小同步范围，再看目录内的临时文件及新旧副本数。文件历史清理先跑 `python3 tools/test_history_scope.py`。
 
 使用 JDK 17、Gradle Wrapper 和 Android SDK。按 [CI](.github/workflows/build.yml) 安装 platform-tools、Android 36、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1，设置 `JAVA_HOME`、`ANDROID_HOME` 和 adb 路径。本机如已准备工具链，可选用 `source dist/prepare050/tools/env.sh`。
 
@@ -46,6 +51,8 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 - 未获授权不得清空数据、变更设备级网络设置。测试结束复原网络、显示、阅读设置和临时端口映射。正式包覆盖升级、干净安装在隔离的 ARM 模拟器验证。真机正式升级仅限用户明确授权的当次发行，核实旧包、签名、版本和设备后使用 `install -r`，记录首次安装时间与回读哈希。
 
 ## 发版
+
+开发构建以 `-dev` 结尾。三份内置日志首条为当前开发版，下一条保留最近稳定版。开发说明须中英文标为未发布，README 继续指向稳定版。运行 `python3 tools/test_release_copy.py` 和 `python3 tools/check_release.py`。工具拒绝将开发版作为正式附件验收。转为正式版本时替换开发日志条目并同步下载链接。
 
 更新 [阅读器版本](app/build.gradle.kts)、简中／繁中／英文内置日志、双语发行说明、中英文 README 和设置工具附件链接。CI 通过后在目标提交的干净工作树运行 `./gradlew :app:assembleRelease :settings-entry:assembleRelease`。签名材料仅留本地，沿用原证书，核对上一版签名。
 

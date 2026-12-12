@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -218,13 +219,19 @@ fun BookShelfCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     showDownload: Boolean = false,
-    downloadState: DownloadUiState = DownloadUiState.NONE,
+    downloadState: DownloadUiState? = DownloadUiState.NONE,
     onDownloadClick: () -> Unit = {},
+    marker: String? = null,
+    selecting: Boolean = false,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent,
-        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        border = when {
+            selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            marker != null && !selecting -> BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface)
+            else -> null
+        },
         modifier = modifier
             .fillMaxWidth()
             .semantics { this.selected = selected }
@@ -256,19 +263,8 @@ fun BookShelfCard(
                         )
                     }
                 }
-                if (showDownload) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                    ) {
-                        DownloadBadge(
-                            state = downloadState,
-                            onDownloadClick = onDownloadClick,
-                            modifier = Modifier.size(48.dp),
-                        )
-                    }
+                if (marker != null) {
+                    SeriesVolumeMarker(marker, Modifier.align(Alignment.BottomStart))
                 }
                 if (titleInside && !showDownload) {
                     // Title overlaid on the cover bottom with a dark scrim.
@@ -301,12 +297,16 @@ fun BookShelfCard(
                 }
             }
             if (!titleInside || showDownload) {
+                // Reserve two text lines at the user's font size so progress and downloads
+                // stay aligned across a row containing both short and wrapped titles.
+                val inset = if (showDownload) 6.dp else 0.dp
                 Text(
                     text = book.titledWithNumber(seriesContext ?: book.seriesTitle),
                     style = MaterialTheme.typography.bodySmall,
+                    minLines = if (showDownload) 2 else 1,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(start = inset, end = inset, top = if (showDownload) 6.dp else 4.dp),
                 )
                 book.seriesTitle?.takeIf { seriesContext == null }?.let {
                     Text(
@@ -319,12 +319,24 @@ fun BookShelfCard(
                 }
             }
             if (showDownload) {
-                Text(
-                    bookProgressLabel(book),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(vertical = 3.dp),
-                )
+                // Keep the full cover visible. Let the button wrap below long page counts
+                // rather than shrinking its touch target or truncating the reader's progress.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        bookProgressLabel(book),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                    if (selecting) BookSelectionIndicator(selected) else DownloadBadge(
+                        state = downloadState,
+                        onDownloadClick = onDownloadClick,
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
             }
         }
     }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_mode_title">Display mode</string>
+    <string name="onboarding_mode_hint">You can change this in Appearance.</string>
+    <string name="onboarding_mode_standard">Color and animations for phones and tablets.</string>
+    <string name="onboarding_mode_mono">Grayscale covers, pages and menus.</string>
+    <string name="onboarding_mode_color">Color pages with E Ink refresh.</string>
+    <string name="onboarding_source_hint">Where are your comics?</string>
+    <string name="onboarding_source_folder">Choose a folder on this device</string>
+    <string name="onboarding_source_login">Sign in with a password or API key</string>
+    <string name="onboarding_source_115">115 Cloud</string>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_sync_pending">Pending · Sync now</string>
+    <string name="reader_sync_offline">Offline · Pending</string>
+    <string name="reader_sync_sending">Syncing…</string>
+    <string name="reader_sync_failed">Failed · Retry</string>
+    <string name="reader_bookmark_list">Bookmarks</string>
+</resources>

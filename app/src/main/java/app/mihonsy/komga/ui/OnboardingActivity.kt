@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,7 +56,6 @@ import androidx.compose.ui.res.stringResource as composeStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -69,7 +70,6 @@ import tachiyomi.domain.storage.service.StoragePreferences
 import tachiyomi.source.local.io.LocalSourceFileSystem
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.screens.InfoScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -110,20 +110,19 @@ class OnboardingActivity : KomgaBaseActivity() {
 private fun DisplayModePicker(onSelect: (Boolean, Boolean) -> Unit) {
     var selected by rememberSaveable { mutableStateOf<Int?>(null) }
     val choices = listOf(
-        R.string.display_standard to R.string.display_standard_description,
-        R.string.eink_screen_mono to R.string.eink_screen_mono_summary,
-        R.string.eink_screen_color to R.string.eink_screen_color_summary,
+        R.string.display_standard to R.string.onboarding_mode_standard,
+        R.string.eink_screen_mono to R.string.onboarding_mode_mono,
+        R.string.eink_screen_color to R.string.onboarding_mode_color,
     )
-    InfoScreen(
-        icon = Icons.Outlined.RocketLaunch,
-        headingText = composeStringResource(R.string.display_mode_prompt),
-        subtitleText = composeStringResource(R.string.display_mode_intro),
+    WelcomeStep(
+        title = composeStringResource(R.string.onboarding_mode_title),
+        subtitle = composeStringResource(R.string.onboarding_mode_hint),
         acceptText = stringResource(MR.strings.onboarding_action_next),
         canAccept = selected != null,
         onAcceptClick = { selected?.let { onSelect(it != 0, it == 2) } },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().selectableGroup().padding(vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             choices.forEachIndexed { index, (title, description) ->
@@ -227,16 +226,75 @@ private fun OnboardingWelcome(
     onPick: (AddSourceScreen) -> Unit,
     onEnter: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val configured = komgaReady || localReady || remember {
-        WebDavConnectionStore.all().isNotEmpty() || SmbConnectionStore.all().isNotEmpty() ||
-            Cloud115ConnectionStore.all().isNotEmpty()
+    val davReady = remember { WebDavConnectionStore.all().isNotEmpty() }
+    val smbReady = remember { SmbConnectionStore.all().isNotEmpty() }
+    val cloudReady = remember { Cloud115ConnectionStore.all().isNotEmpty() }
+    val configured = komgaReady || localReady || davReady || smbReady || cloudReady
+    WelcomeStep(
+        title = composeStringResource(R.string.onboarding_title),
+        subtitle = composeStringResource(R.string.onboarding_source_hint),
+        acceptText = composeStringResource(if (configured) R.string.onboarding_enter else R.string.ui_source_skip),
+        onAcceptClick = onEnter,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SourceGroup {
+                SourceRow(
+                    SourceKind.Local,
+                    composeStringResource(R.string.ui_source_local),
+                    localReady,
+                    composeStringResource(R.string.onboarding_source_folder),
+                ) { onPick(AddSourceScreen.Local) }
+            }
+            SourceGroup {
+                SourceRow(
+                    SourceKind.Komga,
+                    composeStringResource(R.string.onboarding_komga),
+                    komgaReady,
+                    composeStringResource(R.string.onboarding_source_login),
+                ) { onPick(AddSourceScreen.Komga(null)) }
+            }
+            Text(
+                composeStringResource(R.string.ui_source_nas),
+                modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SourceGroup {
+                SourceRow(SourceKind.WebDav, composeStringResource(R.string.onboarding_webdav), davReady) {
+                    onPick(AddSourceScreen.WebDav(null))
+                }
+                HorizontalDivider(Modifier.padding(start = 48.dp))
+                SourceRow(SourceKind.Smb, composeStringResource(R.string.onboarding_smb), smbReady) {
+                    onPick(AddSourceScreen.Smb(null))
+                }
+                HorizontalDivider(Modifier.padding(start = 48.dp))
+                SourceRow(SourceKind.Cloud115, composeStringResource(R.string.onboarding_source_115), cloudReady) {
+                    onPick(AddSourceScreen.Cloud115(null))
+                }
+            }
+        }
     }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
+}
+
+@Composable
+private fun WelcomeStep(
+    title: String,
+    subtitle: String,
+    acceptText: String,
+    canAccept: Boolean = true,
+    onAcceptClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+            modifier = Modifier.weight(1f).widthIn(max = 520.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
             val appIcon = remember {
                 val drawable = context.packageManager.getApplicationIcon(context.packageName)
@@ -254,130 +312,78 @@ private fun OnboardingWelcome(
                 colorFilter = einkArtworkFilter(),
                 bitmap = appIcon.asImageBitmap(),
                 contentDescription = null,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(52.dp),
             )
             Text(
-                text = composeStringResource(R.string.onboarding_title),
+                text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp).semantics { heading() },
             )
             Text(
-                text = composeStringResource(R.string.ui_source_intro),
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
             )
-
-            OnboardingSourceCard(
-                icon = sourceIcon(SourceKind.Local),
-                title = composeStringResource(R.string.ui_source_local),
-                desc = composeStringResource(R.string.onboarding_local_desc),
-                ready = localReady,
-                onClick = { onPick(AddSourceScreen.Local) },
-            )
-            OnboardingSourceCard(
-                icon = sourceIcon(SourceKind.Komga),
-                title = composeStringResource(R.string.onboarding_komga),
-                desc = composeStringResource(R.string.ui_source_komga),
-                ready = komgaReady,
-                onClick = { onPick(AddSourceScreen.Komga(connId = null)) },
-            )
-            Text(
-                composeStringResource(R.string.ui_source_nas),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            OnboardingSourceCard(
-                icon = sourceIcon(SourceKind.WebDav),
-                title = composeStringResource(R.string.onboarding_webdav),
-                desc = composeStringResource(R.string.onboarding_webdav_desc),
-                ready = remember { WebDavConnectionStore.all().isNotEmpty() },
-                onClick = { onPick(AddSourceScreen.WebDav(connId = null)) },
-            )
-            OnboardingSourceCard(
-                icon = sourceIcon(SourceKind.Smb),
-                title = composeStringResource(R.string.onboarding_smb),
-                desc = composeStringResource(R.string.onboarding_smb_desc),
-                ready = remember { SmbConnectionStore.all().isNotEmpty() },
-                onClick = { onPick(AddSourceScreen.Smb(connId = null)) },
-            )
-            // SY <--
-            // Komiho: 第 5 张 115 卡（OpenAPI 直连，不再需要 Alist 挂 WebDAV）。
-            OnboardingSourceCard(
-                icon = sourceIcon(SourceKind.Cloud115),
-                title = composeStringResource(R.string.onboarding_cloud115),
-                desc = composeStringResource(R.string.onboarding_cloud115_desc),
-                ready = remember { Cloud115ConnectionStore.all().isNotEmpty() },
-                onClick = { onPick(AddSourceScreen.Cloud115(connId = null)) },
-            )
-
+            content()
         }
         Button(
-            onClick = onEnter,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).heightIn(min = 48.dp),
+            onClick = onAcceptClick,
+            enabled = canAccept,
+            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 48.dp),
         ) {
-            Text(composeStringResource(if (configured) R.string.onboarding_enter else R.string.ui_source_skip))
+            Text(acceptText, textAlign = TextAlign.Center)
         }
     }
 }
 
 @Composable
-private fun OnboardingSourceCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    desc: String,
-    ready: Boolean,
-    onClick: () -> Unit,
-) {
+private fun SourceGroup(content: @Composable () -> Unit) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clickable(role = Role.Button, onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Column(Modifier.weight(1f)) {
+        content()
+    }
+}
+
+@Composable
+private fun SourceRow(
+    kind: SourceKind,
+    title: String,
+    ready: Boolean,
+    description: String? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(sourceIcon(kind), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (ready || description != null) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = desc,
+                    text = if (ready) composeStringResource(R.string.dashboard_configured) else description.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                text = if (ready) {
-                    composeStringResource(R.string.dashboard_configured)
-                } else {
-                    composeStringResource(R.string.onboarding_pending)
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = if (ready) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
         }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

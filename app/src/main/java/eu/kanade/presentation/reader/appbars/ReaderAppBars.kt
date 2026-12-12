@@ -29,10 +29,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.reader.ReaderPageDisplay
 import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.readerControlContainerColor
@@ -46,7 +48,7 @@ private val readerBarsSlideAnimationSpec = tween<IntOffset>(200)
 private val readerBarsFadeAnimationSpec = tween<Float>(150)
 
 @Composable
-fun ReaderAppBars(
+internal fun ReaderAppBars(
     visible: Boolean,
 
     mangaTitle: String?,
@@ -69,8 +71,7 @@ fun ReaderAppBars(
     enabledNext: Boolean,
     onPreviousChapter: () -> Unit,
     enabledPrevious: Boolean,
-    currentPage: Int,
-    totalPages: Int,
+    pageDisplay: ReaderPageDisplay,
     onPageIndexChange: (Int) -> Unit,
     onPageIndexChangeFinished: () -> Unit,
 
@@ -84,7 +85,7 @@ fun ReaderAppBars(
     onEditHud: () -> Unit,
     onFullRefresh: (() -> Unit)? = null,
     onReviewProgress: (() -> Unit)? = null,
-    progressConflict: Boolean = false,
+    progressLabel: String? = null,
     // SY -->
     isExhToolsVisible: Boolean,
     onSetExhUtilsVisibility: (Boolean) -> Unit,
@@ -98,7 +99,6 @@ fun ReaderAppBars(
     onClickRetryAllHelp: () -> Unit,
     onClickBoostPage: (() -> Unit)?,
     onClickBoostPageHelp: () -> Unit,
-    currentPageText: String,
     // SY --> Komiho: 进度气泡缩略图数据模型提供器（0-based 页码 → MangaCover 等 Coil 模型；非 Komga 或关闭时由调用方传 null）
     thumbnailModelForPage: ((Int) -> Any?)? = null,
     // SY --> Komiho: 缩略图条显示数量（0–5，0 = 关闭）
@@ -125,6 +125,7 @@ fun ReaderAppBars(
             exit = slideOutVertically(readerBarsSlideAnimationSpec) { -it } + barsFadeOut,
         ) {
             Column(Modifier.readerControlOutline()) {
+                val compact = LocalConfiguration.current.screenWidthDp < 480
                 ReaderTopBar(
                     modifier = Modifier
                         .background(backgroundColor)
@@ -134,13 +135,16 @@ fun ReaderAppBars(
                     navigateUp = navigateUp,
                     bookmarked = bookmarked,
                     onToggleBookmarked = onToggleBookmarked,
-                    onEditHud = onEditHud,
+                    onEditHud = if (compact) null else onEditHud,
+                    pageCounter = pageDisplay.counter,
                     onOpenBookmarks = onOpenBookmarks,
                     onFullRefresh = onFullRefresh,
-                    onReviewProgress = onReviewProgress,
-                    progressConflict = progressConflict,
                 )
                 ExhUtils(
+                    onEditHud = if (compact) onEditHud else null,
+                    onOpenBookmarks = onOpenBookmarks,
+                    onReviewProgress = onReviewProgress,
+                    progressLabel = progressLabel,
                     isVisible = isExhToolsVisible,
                     onSetExhUtilsVisibility = onSetExhUtilsVisibility,
                     backgroundColor = backgroundColor,
@@ -184,13 +188,13 @@ fun ReaderAppBars(
                                     enabledNext = enabledNext,
                                     onPreviousChapter = onPreviousChapter,
                                     enabledPrevious = enabledPrevious,
-                                    currentPage = currentPage,
+                                    currentPage = pageDisplay.first,
                                     // SY -->
-                                    currentPageText = currentPageText,
+                                    currentPageText = pageDisplay.label,
                                     thumbnailModelForPage = thumbnailModelForPage,
                                     thumbnailCount = thumbnailCount,
                                     // SY <--
-                                    totalPages = totalPages,
+                                    totalPages = pageDisplay.total,
                                     onPageIndexChange = onPageIndexChange,
                                     onPageIndexChangeFinished = onPageIndexChangeFinished,
                                 )
@@ -217,13 +221,13 @@ fun ReaderAppBars(
                         enabledNext = enabledNext,
                         onPreviousChapter = onPreviousChapter,
                         enabledPrevious = enabledPrevious,
-                        currentPage = currentPage,
+                        currentPage = pageDisplay.first,
                         // SY -->
-                        currentPageText = currentPageText,
+                        currentPageText = pageDisplay.label,
                         thumbnailModelForPage = thumbnailModelForPage,
                         thumbnailCount = thumbnailCount,
                         // SY <--
-                        totalPages = totalPages,
+                        totalPages = pageDisplay.total,
                         onPageIndexChange = onPageIndexChange,
                         onPageIndexChangeFinished = onPageIndexChangeFinished,
                     )

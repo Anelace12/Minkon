@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.0-dev" changeDate="December 12,2026">
+        <changelogtext>搜索结果可继续加载，墨水屏可以逐屏翻到最后一套。书架保留标题尾部，把系列和卷名分行显示。</changelogtext>
+        <changelogtext>系列页显示已读、在读、未读数量，可直接定位续读卷。主页同一来源多栏暂时离线时，只需重试一次。</changelogtext>
+        <changelogtext>双页阅读显示起止页。展开阅读菜单可打开书签列表，也可以检查并重试待同步的 Komga 进度。</changelogtext>
+        <changelogtext>阅读设置区分本册、系列和全局。页眉与页脚编辑时可以撤销隐藏或清空操作。</changelogtext>
+        <changelogtext>清除文件历史前显示记录数量，保留 Komga 历史。WebDAV 拉取时会提示没有备份，推送前检查未选中的数据。</changelogtext>
+        <changelogtext>预载目录不再把未开过的卷当作本机第 1 页。批量标记已读或未读会核对本机进度，已下载的卷不重复入队。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>「最近」、主页和库已有书目时，服务器暂时连不上只在标题行显示小图标和「重试」，书目留在原位。</changelogtext>
         <changelogtext>点「重试」可重新加载对应来源或分区。没有可显示的记录、登录失效或权限丢失时，仍会显示完整提示。</changelogtext>

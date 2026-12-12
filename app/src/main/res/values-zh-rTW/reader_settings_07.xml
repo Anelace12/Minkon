@@ -1,0 +1,12 @@
+<resources>
+    <string name="reader_settings_ltr">從左到右</string>
+    <string name="reader_settings_rtl">從右到左</string>
+    <string name="reader_settings_vertical">從上到下</string>
+    <string name="reader_settings_sample">範例預覽</string>
+    <string name="reader_settings_clear">清除%1$s所有內容</string>
+    <string name="reader_settings_hide">隱藏%1$s</string>
+    <string name="reader_settings_undo">復原隱藏</string>
+    <string name="reader_settings_cleared">已隱藏%1$s的所有內容</string>
+    <string name="reader_settings_hidden">已隱藏%1$s的%2$s</string>
+    <string name="reader_settings_auto_layout">自動（橫向雙頁）</string>
+</resources>

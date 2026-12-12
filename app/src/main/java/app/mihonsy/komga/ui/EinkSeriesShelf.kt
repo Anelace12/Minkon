@@ -22,6 +22,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,17 +51,23 @@ internal fun EinkSeriesShelf(
     modifier: Modifier,
     client: KomgaApiClient,
     series: List<SeriesDto>,
-    storageKey: String,
+    storageKey: String?,
     mode: LibraryDisplayMode,
     columns: Int,
     selectedIds: Set<String>,
     onOpen: (String) -> Unit,
     onLongClick: ((String) -> Unit)?,
+    totalItems: Int? = null,
+    subtitles: Map<String, SearchSeriesSubtitle> = emptyMap(),
+    onNearEnd: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val positions = remember(context) { context.getSharedPreferences("eink_shelf_position", Context.MODE_PRIVATE) }
-    var anchorId by remember(storageKey) { mutableStateOf(positions.getString(storageKey, null)) }
-    var anchorIndex by remember(storageKey) { mutableIntStateOf(positions.getInt("$storageKey:index", 0)) }
+    // A search only owns its transient screen. Never overwrite the library anchor or persist queries.
+    var anchorId by rememberSaveable(storageKey) { mutableStateOf(storageKey?.let { positions.getString(it, null) }) }
+    var anchorIndex by rememberSaveable(storageKey) {
+        mutableIntStateOf(if (storageKey == null) 0 else positions.getInt("$storageKey:index", 0))
+    }
     val index = remember(series, anchorId, anchorIndex) {
         series.indexOfFirst { it.id == anchorId }.takeIf { it >= 0 } ?: anchorIndex
     }
@@ -67,13 +75,20 @@ internal fun EinkSeriesShelf(
         val item = series.getOrNull(index) ?: return
         anchorId = item.id
         anchorIndex = index
-        positions.edit().putString(storageKey, item.id).putInt("$storageKey:index", index).apply()
+        if (storageKey != null) positions.edit().putString(storageKey, item.id).putInt("$storageKey:index", index).apply()
     }
     val list = mode == LibraryDisplayMode.List
     val compact = mode == LibraryDisplayMode.CompactGrid
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.padding(horizontal = 8.dp)) {
         val page = ShelfPage.fit(maxWidth.value, (maxHeight - 48.dp).value, columns, list, compact, fontScale, series.size, index)
+        val pages = totalItems?.takeIf { it > 0 }?.let { 1 + (it - 1) / page.capacity }
+        val showEditions = !list && subtitles.isEmpty() && maxWidth / page.columns < 136.dp * fontScale &&
+            (maxHeight - 48.dp) / page.rows >= 136.dp * fontScale &&
+            (page.start until page.end).any { shelfEditionStart(KomgaTitles.series(series[it])) >= 0 }
+        LaunchedEffect(page.number, page.capacity, series.size) {
+            if (page.end + page.capacity >= series.size) onNearEnd?.invoke()
+        }
         Column(Modifier.fillMaxSize()) {
             Column(
                 Modifier.weight(1f).fillMaxWidth().pointerInput(page, series, storageKey) {
@@ -116,9 +131,9 @@ internal fun EinkSeriesShelf(
                                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                             KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.width(46.dp).fillMaxHeight())
                                             Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                                Text(KomgaTitles.series(item), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                ShelfSeriesTitle(KomgaTitles.series(item), style = MaterialTheme.typography.titleSmall)
                                                 Text(
-                                                    stringResource(R.string.series_books_summary, item.booksCount, item.booksReadCount, item.booksUnreadCount),
+                                                    subtitles[item.id]?.displayText() ?: seriesSummary(item),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -130,11 +145,9 @@ internal fun EinkSeriesShelf(
                                             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                                 KomgaCover(client, client.seriesThumbnailUrl(item.id), Modifier.fillMaxHeight())
                                             }
-                                            Text(
-                                                KomgaTitles.series(item), maxLines = if (compact) 1 else 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
+                                            val subtitle = subtitles[item.id]?.displayText()
+                                            ShelfSeriesTitle(KomgaTitles.series(item), editionLine = showEditions)
+                                            if (subtitle != null) ShelfSeriesTitle(subtitle, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -152,8 +165,8 @@ internal fun EinkSeriesShelf(
                     Text(stringResource(R.string.eink_shelf_previous))
                 }
                 Text(
-                    if (onLongClick == null) stringResource(R.string.library_partial_page, page.number + 1)
-                    else "${page.number + 1} / ${page.pages}",
+                    if (pages == null && onLongClick == null) stringResource(R.string.library_partial_page, page.number + 1)
+                    else "${page.number + 1} / ${pages ?: page.pages}",
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )

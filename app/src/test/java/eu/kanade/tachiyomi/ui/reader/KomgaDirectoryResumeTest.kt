@@ -59,6 +59,17 @@ class KomgaDirectoryResumeTest {
     }
 
     @Test
+    fun initialCatalogueEntryIsNotAReadingEvent() {
+        val target = loaded()
+        target.resumeFromDirectory(false, Position(6)) { BookProgress(Position()) }
+        assertEquals(5, target.requestedPage)
+        target.resumeFromDirectory(false, Position(8)) { BookProgress(Position(4), catalogOnly = true) }
+        assertEquals(7, target.requestedPage)
+        target.resumeFromDirectory(false, Position(8)) { BookProgress(Position(1)) }
+        assertEquals(0, target.requestedPage)
+    }
+
+    @Test
     fun missingJournalUsesTheDatabaseBeforeTheDirectorySnapshot() {
         val target = loaded()
         target.resumeFromDirectory(false, Position(6)) { BookProgress() }
