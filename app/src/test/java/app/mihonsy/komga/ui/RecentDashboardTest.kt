@@ -90,6 +90,16 @@ class RecentDashboardTest {
         assertEquals(R.string.dashboard_remote_error, shelfFailureMessage(IllegalArgumentException()))
     }
 
+    @Test fun onlyTemporaryFailuresWithContentUseHeaderRetry() {
+        val unavailable = shelfFailureMessage(ServerException("down", 503))
+        assertEquals(true, useHeaderRetry(unavailable, hasContent = true))
+        assertEquals(false, useHeaderRetry(unavailable, hasContent = false))
+        for (failure in listOf(null, R.string.dashboard_connection_invalid, R.string.dashboard_access_lost,
+            R.string.dashboard_local_error, R.string.dashboard_remote_error)) {
+            assertEquals(false, useHeaderRetry(failure, hasContent = true))
+        }
+    }
+
     @Test fun editingKomgaConnectionKeepsProxyPrefixAndPort() {
         val url = "https://example.test:8443/books/my%20komga"
         val parsed = parseHttpUrl(url)

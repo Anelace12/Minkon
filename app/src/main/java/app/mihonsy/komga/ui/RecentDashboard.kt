@@ -75,6 +75,9 @@ internal fun shelfFailureMessage(error: Throwable): Int = when {
     else -> R.string.dashboard_remote_error
 }
 
+internal fun useHeaderRetry(failure: Int?, hasContent: Boolean): Boolean =
+    hasContent && failure == R.string.dashboard_server_unavailable
+
 /** The index and the actual file must agree. Run on IO, since SAF may involve IPC. */
 internal fun offlineStatus(store: KomgaDownloadStore, id: String): Int = when {
     store.getPath(id).isNullOrBlank() -> R.string.dashboard_not_downloaded

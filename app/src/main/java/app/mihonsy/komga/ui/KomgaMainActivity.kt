@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 // SY --> Komiho: 来源仪表盘
 import android.text.format.DateUtils
 import androidx.compose.material.icons.filled.Dashboard
@@ -2028,18 +2029,18 @@ private fun HomeTab(
             if (data?.isEmpty == true && error == null) return@forEach
             item(key = section.name) {
                 Column {
-                    HomeSectionHeader(section.labelText()) {
+                    val retry: () -> Unit = { retries[section] = (retries[section] ?: 0) + 1 }
+                    val headerRetry = useHeaderRetry(error, hasContent = data?.isEmpty == false)
+                    HomeSectionHeader(section.labelText(), retry.takeIf { headerRetry }) {
                         context.startActivity(
                             Intent(context, KomgaSectionListActivity::class.java).putExtra("section", section.name),
                         )
                     }
-                    if (error != null) {
+                    if (error != null && !headerRetry) {
                         val invalid = error == R.string.dashboard_connection_invalid
                         DashboardRetry(
                             error,
-                            onRetry = {
-                                if (invalid) onManageSources() else retries[section] = (retries[section] ?: 0) + 1
-                            },
+                            onRetry = if (invalid) onManageSources else retry,
                             action = if (invalid) R.string.addsrc_title else R.string.retry,
                         )
                     }
@@ -2402,15 +2403,14 @@ private fun HomeListColumn(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun HomeSectionHeader(title: String, onClick: () -> Unit) {
+private fun HomeSectionHeader(title: String, onRetry: (() -> Unit)?, onClick: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (onRetry != null) ServerRetryAction(onRetry)
         Text(
             text = composeStringResource(R.string.section_all),
             style = MaterialTheme.typography.labelMedium,
@@ -2926,20 +2926,26 @@ private fun LibraryTab(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val headerRetry = useHeaderRetry(error, series.isNotEmpty())
+                val message = error?.takeUnless { headerRetry }?.let { composeStringResource(it) }
                 val label = when {
                     partial && error != null -> composeStringResource(R.string.library_partial_error, series.size)
                     partial -> composeStringResource(R.string.library_loading_more, series.size)
-                    error != null -> ""
+                    message != null -> ""
                     else -> composeStringResource(R.string.library_series_count, series.size)
                 }
                 Text(
-                    listOfNotNull(label.takeIf { it.isNotEmpty() }, error?.let { composeStringResource(it) }).joinToString(" "),
+                    listOfNotNull(label.takeIf { it.isNotEmpty() }, message).joinToString(" "),
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (error != null) OutlinedButton(onClick = onFailureAction) { Text(composeStringResource(failureAction)) }
+                if (headerRetry) {
+                    ServerRetryAction(onFailureAction)
+                } else if (error != null) {
+                    OutlinedButton(onClick = onFailureAction) { Text(composeStringResource(failureAction)) }
+                }
             }
         }
         val shelfModifier = if (inSelection) Modifier.weight(1f) else Modifier.fillMaxSize()
@@ -11107,6 +11113,8 @@ private fun SourceDashboardPane(
         sections.forEachIndexed { index, section ->
             val entry = section.source
             val rows = section.rows
+            // The only saved book may already be in Continue reading.
+            val headerRetry = rows.retry?.takeIf { useHeaderRetry(rows.failure, !rows.items.isNullOrEmpty()) }
             val remaining = layout.groups.getValue(entry.id)
             val typeLabel = when (entry.kind) {
                 SourceKind.Komga -> "Komga"
@@ -11126,23 +11134,25 @@ private fun SourceDashboardPane(
                             onClickLabel = composeStringResource(R.string.dashboard_enter_source),
                         ) { onOpenSource(entry) }
                         .heightIn(min = 48.dp)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = entry.name,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (headerRetry != null) ServerRetryAction(headerRetry)
                     if (typeLabel != null && !typeLabel.equals(entry.name, ignoreCase = true)) {
                         Text(typeLabel, style = MaterialTheme.typography.labelMedium)
                     }
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
                 when {
+                    headerRetry != null -> Unit
                     rows.retry != null -> DashboardRetry(
                         rows.failure ?: R.string.dashboard_remote_error,
                         if (rows.failure == R.string.dashboard_connection_invalid) onManageSources else rows.retry,
@@ -11173,6 +11183,32 @@ private fun DashboardHint(message: Int) {
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+private fun ServerRetryAction(onRetry: () -> Unit) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .clickable(
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClickLabel = composeStringResource(R.string.retry),
+                onClick = onRetry,
+            )
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(
+            Icons.Filled.CloudOff,
+            contentDescription = composeStringResource(R.string.dashboard_server_unavailable),
+            tint = tint,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(composeStringResource(R.string.retry), style = MaterialTheme.typography.labelMedium, color = tint)
+    }
 }
 
 @Composable
