@@ -10,7 +10,7 @@
         <changelogtext>「最近」頂部可直接續讀。重新整理失敗時保留既有記錄，可單獨重試該來源。在系列頁點「定位」可找到目前卷冊。</changelogtext>
         <changelogtext>Komga 先開啟本機頁面。進度不同時可保留本機、使用伺服器或稍後從閱讀工具列處理。雙頁閱讀依實際顯示的末頁判斷是否讀完。</changelogtext>
         <changelogtext>喚醒後書庫暫時無法使用時，閱讀器會在前景重試幾次。大型書庫可先瀏覽首批系列，全部載入後再多選。</changelogtext>
-        <changelogtext>閱讀設定依用途分組，顯示目前生效的閱讀模式和螢幕方向。掌閱水波紋和硬體全刷分別偵測。彩墨關閉灰階後隱藏相關選項。</changelogtext>
+        <changelogtext>閱讀設定依用途分組，顯示目前生效的閱讀模式和螢幕方向，自動展開對應的分頁或條漫設定。掌閱水波紋和硬體全刷分別偵測。彩墨關閉灰階後隱藏相關選項。</changelogtext>
         <changelogtext>閱讀選項更精簡。點選工具列或「設定 → 顯示」中的「頁首與頁尾」，可預覽版面、設定帶框電量，或將 Wi-Fi 和電量放在同一格。</changelogtext>
         <changelogtext>整卷下載使用目前書籍所屬的 Komga 來源，驗證檔案後才標記完成。離線前請確認「已下載」。</changelogtext>
         <changelogtext>編輯 Komga 連線會保留服務路徑，預設連接埠可留空。還原含憑證的 WebDAV 備份時會區分帳號和路徑大小寫。移轉登入資訊請使用加密備份。</changelogtext>

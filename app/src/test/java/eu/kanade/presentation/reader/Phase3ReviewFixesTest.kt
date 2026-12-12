@@ -5,8 +5,9 @@ import eu.kanade.presentation.manga.components.chapterReadProgressAlpha
 import eu.kanade.presentation.reader.settings.ViewerSettingsShortcut
 import eu.kanade.presentation.reader.settings.ViewerSettingsShortcutChoice
 import eu.kanade.presentation.reader.settings.toggleViewerSettingsShortcut
+import eu.kanade.presentation.reader.settings.viewerSettingsForMode
 import eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
+import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -30,20 +31,19 @@ class Phase3ReviewFixesTest {
         assertEquals(DISABLED_ALPHA, chapterReadProgressAlpha(monochromeEink = false, read = true))
     }
 
-    @Test
-    fun readingModeShortcutDefaultsAndTogglesCleanly() {
-        val automatic = ViewerSettingsShortcutChoice.AUTO
-        assertNull(automatic.resolve(ReaderSettingScope.BOOK, ViewerSettingsShortcut.PAGER))
-        assertNull(automatic.resolve(ReaderSettingScope.SERIES, ViewerSettingsShortcut.WEBTOON))
-        assertEquals(
-            ViewerSettingsShortcut.PAGER,
-            automatic.resolve(ReaderSettingScope.GLOBAL, ViewerSettingsShortcut.PAGER),
-        )
-        assertEquals(
-            ViewerSettingsShortcut.WEBTOON,
-            automatic.resolve(ReaderSettingScope.GLOBAL, ViewerSettingsShortcut.WEBTOON),
-        )
+    @ParameterizedTest
+    @EnumSource(ReadingMode::class)
+    fun automaticSettingsFollowTheEffectiveModeOfTheEditedScope(mode: ReadingMode) {
+        val expected = when (mode) {
+            ReadingMode.LEFT_TO_RIGHT, ReadingMode.RIGHT_TO_LEFT, ReadingMode.VERTICAL -> ViewerSettingsShortcut.PAGER
+            ReadingMode.WEBTOON, ReadingMode.CONTINUOUS_VERTICAL -> ViewerSettingsShortcut.WEBTOON
+            ReadingMode.DEFAULT -> null
+        }
+        assertEquals(expected, ViewerSettingsShortcutChoice.AUTO.resolve(viewerSettingsForMode(mode)))
+    }
 
+    @Test
+    fun readingModeShortcutTogglesCleanly() {
         assertEquals(
             ViewerSettingsShortcutChoice.NONE,
             toggleViewerSettingsShortcut(ViewerSettingsShortcut.PAGER, ViewerSettingsShortcut.PAGER),
@@ -60,39 +60,27 @@ class Phase3ReviewFixesTest {
 
     @Test
     fun automaticShortcutWaitsForViewerAndAllowsExplicitSelectionWhileWaiting() {
-        val scope = ReaderSettingScope.GLOBAL
-        val choice = ViewerSettingsShortcutChoice.AUTO
-        val whileRestoring = choice.resolve(scope, null)
-
-        assertNull(whileRestoring)
-        assertEquals(ViewerSettingsShortcut.WEBTOON, choice.resolve(scope, ViewerSettingsShortcut.WEBTOON))
-
-        val selectedWhileRestoring = toggleViewerSettingsShortcut(whileRestoring, ViewerSettingsShortcut.PAGER)
-        assertEquals(ViewerSettingsShortcut.PAGER, selectedWhileRestoring.resolve(scope, null))
-        assertEquals(ViewerSettingsShortcut.PAGER, selectedWhileRestoring.resolve(scope, ViewerSettingsShortcut.WEBTOON))
+        assertNull(ViewerSettingsShortcutChoice.AUTO.resolve(viewerSettingsForMode(null)))
+        val manual = toggleViewerSettingsShortcut(null, ViewerSettingsShortcut.PAGER)
+        assertEquals(ViewerSettingsShortcut.PAGER, manual.forMode(null, ReadingMode.WEBTOON).resolve(ViewerSettingsShortcut.WEBTOON))
     }
 
     @ParameterizedTest
-    @EnumSource(value = ReaderSettingScope::class, names = ["BOOK", "GLOBAL"])
-    fun readingModeShortcutKeepsExplicitPagerWhenWebtoonReturnsAfterRotation(scope: ReaderSettingScope) {
-        val beforeRotation = ViewerSettingsShortcutChoice.AUTO.resolve(scope, ViewerSettingsShortcut.WEBTOON)
-        val restoredChoice = toggleViewerSettingsShortcut(beforeRotation, ViewerSettingsShortcut.PAGER)
-
-        assertEquals(ViewerSettingsShortcut.PAGER, restoredChoice.resolve(scope, null))
-        assertEquals(ViewerSettingsShortcut.PAGER, restoredChoice.resolve(scope, ViewerSettingsShortcut.WEBTOON))
+    @EnumSource(ViewerSettingsShortcutChoice::class)
+    internal fun rotationPreservesManualSelectionAndCollapseUntilTheEffectiveModeChanges(choice: ViewerSettingsShortcutChoice) {
+        val mode = ReadingMode.WEBTOON
+        assertEquals(choice, choice.forMode(mode, null))
+        assertEquals(choice, choice.forMode(mode, mode))
+        val switched = choice.forMode(mode, ReadingMode.VERTICAL)
+        assertEquals(ViewerSettingsShortcutChoice.AUTO, switched)
+        assertEquals(ViewerSettingsShortcut.PAGER, switched.resolve(viewerSettingsForMode(ReadingMode.VERTICAL)))
     }
 
-    @ParameterizedTest
-    @EnumSource(value = ReaderSettingScope::class, names = ["BOOK", "GLOBAL"])
-    fun readingModeShortcutStaysCollapsedWhenWebtoonReturnsAfterRotation(scope: ReaderSettingScope) {
-        val automatic = ViewerSettingsShortcutChoice.AUTO.resolve(scope, ViewerSettingsShortcut.WEBTOON)
-        val expanded = automatic
-            ?: toggleViewerSettingsShortcut(null, ViewerSettingsShortcut.WEBTOON).resolve(scope, ViewerSettingsShortcut.WEBTOON)
-        val restoredChoice = toggleViewerSettingsShortcut(expanded, ViewerSettingsShortcut.WEBTOON)
-
-        assertEquals(ViewerSettingsShortcutChoice.NONE, restoredChoice)
-        assertNull(restoredChoice.resolve(scope, null))
-        assertNull(restoredChoice.resolve(scope, ViewerSettingsShortcut.WEBTOON))
+    @Test
+    fun switchingBetweenPagedDirectionsReopensEvenAfterManualCollapse() {
+        val choice = ViewerSettingsShortcutChoice.NONE
+        assertNull(choice.resolve(ViewerSettingsShortcut.PAGER))
+        assertEquals(ViewerSettingsShortcutChoice.AUTO, choice.forMode(ReadingMode.LEFT_TO_RIGHT, ReadingMode.RIGHT_TO_LEFT))
     }
 
     @Test

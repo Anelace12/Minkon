@@ -11,7 +11,7 @@
         <changelogtext>Continue reading from Recent. Retry a failed source without losing saved history. Tap Locate on a series page to find the current volume.</changelogtext>
         <changelogtext>Komga opens at your local page first. Keep local, use the server position or decide later from the toolbar. A spread counts as finished when the last page is displayed.</changelogtext>
         <changelogtext>The reader retries briefly after wake. Browse the first batch of series in large libraries while the rest load. Bulk selection becomes available when loading finishes.</changelogtext>
-        <changelogtext>Reader settings are grouped by task and show the effective reading mode and orientation. iReader ripple and hardware refresh are detected separately. Color E Ink hides inactive grayscale controls.</changelogtext>
+        <changelogtext>Reader settings show the effective reading mode and orientation and open the matching paged or webtoon options. iReader ripple and hardware refresh are detected separately. Color E Ink hides inactive grayscale controls.</changelogtext>
         <changelogtext>Reader options take up less space. Open Header &amp; footer from the toolbar or Settings → View to preview the layout and show Wi-Fi alongside the battery percentage inside a battery icon.</changelogtext>
         <changelogtext>Whole-book downloads use the open book’s Komga source and check the file before marking it complete. Look for Downloaded before going offline.</changelogtext>
         <changelogtext>Komga edits preserve the base path. Leave default ports blank. WebDAV restores with credentials distinguish accounts and case-sensitive paths. Use an encrypted backup to move login details.</changelogtext>

@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +27,6 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
-import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.CheckboxItem
@@ -104,19 +104,25 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
         }
     }
 
-    val automaticSettings = when (viewer) {
-        null -> null
-        is WebtoonViewer -> ViewerSettingsShortcut.WEBTOON
-        else -> ViewerSettingsShortcut.PAGER
-    }
+    // The active book may override the series or global mode shown above. Use the viewer only
+    // as a readiness signal so a temporary null during recreation cannot erase a manual choice.
+    val readyMode = effectiveMode.takeIf { viewer != null && it.type != null }
     rememberSaveableStateHolder().SaveableStateProvider(scope) {
-        var shortcutChoice by rememberSaveable(scope) { mutableStateOf(ViewerSettingsShortcutChoice.AUTO) }
-        val selectedSettings = shortcutChoice.resolve(scope, automaticSettings)
+        var lastMode by rememberSaveable { mutableStateOf<ReadingMode?>(null) }
+        var savedChoice by rememberSaveable { mutableStateOf(ViewerSettingsShortcutChoice.AUTO) }
+        val choice = savedChoice.forMode(lastMode, readyMode)
+        if (readyMode != null && lastMode != readyMode) {
+            SideEffect {
+                lastMode = readyMode
+                savedChoice = choice
+            }
+        }
+        val selectedSettings = choice.resolve(viewerSettingsForMode(readyMode))
         ReaderOptionRow(SYMR.strings.reader_scope_global_settings, modifier = Modifier.selectableGroup()) {
             ViewerSettingsShortcut.entries.forEach { option ->
                 ReaderOption(
                     selected = option == selectedSettings,
-                    onClick = { shortcutChoice = toggleViewerSettingsShortcut(selectedSettings, option) },
+                    onClick = { savedChoice = toggleViewerSettingsShortcut(selectedSettings, option) },
                     label = { Text(androidStringResource(option.label)) },
                 )
             }
@@ -153,6 +159,12 @@ internal enum class ViewerSettingsShortcut(val label: Int) {
     WEBTOON(R.string.reader_webtoon_settings_shortcut),
 }
 
+internal fun viewerSettingsForMode(mode: ReadingMode?): ViewerSettingsShortcut? = when (mode?.type) {
+    ReadingMode.ViewerType.Pager -> ViewerSettingsShortcut.PAGER
+    ReadingMode.ViewerType.Webtoon -> ViewerSettingsShortcut.WEBTOON
+    null -> null
+}
+
 internal enum class ViewerSettingsShortcutChoice(private val shortcut: ViewerSettingsShortcut? = null) {
     AUTO,
     NONE,
@@ -160,11 +172,11 @@ internal enum class ViewerSettingsShortcutChoice(private val shortcut: ViewerSet
     WEBTOON(ViewerSettingsShortcut.WEBTOON),
     ;
 
-    fun resolve(scope: ReaderSettingScope, automaticSettings: ViewerSettingsShortcut?): ViewerSettingsShortcut? = when {
-        this != AUTO -> shortcut
-        scope == ReaderSettingScope.GLOBAL -> automaticSettings
-        else -> null
-    }
+    fun forMode(previous: ReadingMode?, current: ReadingMode?): ViewerSettingsShortcutChoice =
+        if (previous != null && current != null && current != previous) AUTO else this
+
+    fun resolve(automaticSettings: ViewerSettingsShortcut?): ViewerSettingsShortcut? =
+        if (this == AUTO) automaticSettings else shortcut
 }
 
 internal fun toggleViewerSettingsShortcut(

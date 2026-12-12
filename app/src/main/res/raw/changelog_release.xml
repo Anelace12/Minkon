@@ -5,7 +5,7 @@
         <changelogtext>「最近」顶部可直接续读。刷新失败时保留已有记录，可单独重试该来源。系列页点「定位」可找到当前卷。</changelogtext>
         <changelogtext>Komga 先打开本机页面。进度不同时可保留本机、使用服务器或稍后从阅读工具栏处理。双页阅读按实际显示的末页判断读完。</changelogtext>
         <changelogtext>唤醒后书库暂不可用时，阅读器会在前台限次重试。大型书库可先浏览首批系列，全部加载后再多选。</changelogtext>
-        <changelogtext>阅读设置按用途分组，显示当前生效的阅读模式和屏幕方向。掌阅水波纹和硬件全刷分别检测。彩墨关闭灰阶后隐藏相关选项。</changelogtext>
+        <changelogtext>阅读设置按用途分组，显示当前生效的阅读模式和屏幕方向，自动展开对应的分页或条漫设置。掌阅水波纹和硬件全刷分别检测。彩墨关闭灰阶后隐藏相关选项。</changelogtext>
         <changelogtext>阅读选项更紧凑。点工具栏或「设置 → 显示」里的「页眉与页脚」，可预览布局、设置带框电量，或将 Wi-Fi 和电量放在同一格。</changelogtext>
         <changelogtext>整卷下载使用当前书籍所属的 Komga 来源，校验文件后才标记完成。离线前请确认「已下载」。</changelogtext>
         <changelogtext>编辑 Komga 连接会保留服务路径，默认端口可留空。带凭据恢复 WebDAV 时区分账号和路径大小写。迁移登录信息请使用加密备份。</changelogtext>
