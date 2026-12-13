@@ -49,6 +49,7 @@ Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SM
 - 改动合成服务时运行 `python3 -B tools/test_qa_komga.py`。`--tagged --lists` 提供来源标签、收藏夹和阅读列表。`--control --fail-get series/2` 模拟单个详情失败。`--mark-fault books/4-3:503` 拒绝写入，`books/4-3:lost` 在写入后断开。分别核对勾选项、请求次数和另一设备的后续进度。完成后将两类故障设回 `off`。
 - 书单用 `--books 201 --lists` 验证跨页顺序。`--control --list-fault readlists:lost` 与 `--control --list-fault collections/1:missing` 各影响一次成功写入。确认前从另一客户端修改名称或成员，检查旧确认不能写入。丢失回执后刷新只读，带强 ETag 时核对 If-Match。系列标记先取当前目录，已有待传或冲突时跳过该系列。
 - 同一合成卷先用 `--pages 4 --page 7-2:3` 缓存，再保留账号和书号切为 64 页。确认第 3 页重新收到图像，可翻过第 4 页。核对本机和服务器都未提前完成，再离线重开。页表与缓存图片关联见 `ChapterCache` 和 `KomgaPageLoader`。
+- [同页数换版与离线续读](docs/ui-qa/v0.7.0-shelf/README.md)用 `--edition 18-1:1` 开始，缓存后用 `--control --edition 18-1:2` 换图。刷新系列再重开，检查图中小版本号、页脚与 `tools/check_qa_chart.py <PNG> 18-1 8 --edition 2`。再换版并注入重复页码，已缓存页可读，缺页不能混入新版。恢复页表后原地重试，确认页码、进度和版号。测试用电时先核对设备端供电状态，区分整机电池读数和应用耗电。
 - 再用无缓存的合成卷分别试 `--page-list 1-1:duplicate`、`1-1:short` 和 `1-1:swap`。页码重复或缺失时应能返回或手动重试，完整的乱序页表应按页号显示。对照图中数字、页脚、书架与两端进度。恢复用 `--page-list off`。开卷失败的按钮在 `ReaderNetworkPanel`，进度差异弹窗中超出本地范围的服务器位置仅供核对。
 - 让合成服务返回 503，翻到预取范围外。阅读器保留上一页时，检查图中页码、页脚和待传进度。用普通 `uiautomator dump` 核对只有保留画面的重试按钮。轻点中央应展开菜单，长按不能对未显示页执行操作。再检查关闭菜单、回翻和恢复后的重试。压缩控件树会遗漏被遮住但仍可点击的按钮。
 - 保持 503 返回原系列，核对封面、底栏和再次开卷的页码。比如第 8 页读到第 10 页，第 11 页加载失败，这三处都应为 10。保留原始目录并在刷新前读取本机进度的逻辑见[系列进度](app/src/main/java/app/mihonsy/komga/ui/SeriesBookDirectory.kt)。恢复服务后分别核对手动或自动补传和服务器读回。
