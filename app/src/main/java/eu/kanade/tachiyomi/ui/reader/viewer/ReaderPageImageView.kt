@@ -331,6 +331,12 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private var ownsTiles = false
     private var discarded = false
 
+    internal val tiledPortrait: Boolean
+        get() {
+            val image = pageView as? SubsamplingScaleImageView ?: return false
+            return ownsTiles && !discarded && image.sWidth in 1 until image.sHeight
+        }
+
     // A discarded pager item is never reused. Silence its late ready/error callbacks,
     // including when another holder already displays the same physical page.
     internal fun releaseFinishedTiles() {

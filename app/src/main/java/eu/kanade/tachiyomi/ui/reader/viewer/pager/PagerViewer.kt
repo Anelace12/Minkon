@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
+import android.app.ActivityManager
 import android.os.SystemClock
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -264,6 +265,25 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         heldStatus?.show(activity.getString(message, page.number), onRetry)
     }
 
+    private fun updateScanWindow(holder: PagerPageHolder) {
+        val page = holder.page
+        val eligible = holder.tiledPortrait && holder.imageSHeight >= 4096 &&
+            page.chapter.pageLoader is KomgaPageLoader && page !is InsertPage && !page.hasSplitPage &&
+            !config.doublePages && !config.dualPageRotateToFit &&
+            uiPreferences.isEinkModeActive && !uiPreferences.isEinkGrayscaleActive &&
+            readerPrefs.enhancementMode.get() == 0 && readerPrefs.denoiseLevel.get() == 0 &&
+            !prefetchPaused && page.decodeAhead(true) != null && page.decodeAhead(false) != null
+        val expand = if (eligible) {
+            val info = ActivityManager.MemoryInfo()
+            activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+            allowExtraScanNeighbours(info.totalMem, info.availMem, info.threshold, info.lowMemory)
+        } else {
+            false
+        }
+        val limit = if (expand) 2 else config.offscreenPageLimit
+        if (pager.offscreenPageLimit != limit) pager.offscreenPageLimit = limit
+    }
+
     internal fun onDisplayLoading(holder: PagerPageHolder, page: ReaderPage) {
         if (isCurrentItem(holder.item)) showHeldStatus(page)
     }
@@ -286,6 +306,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             clearHeldFrame()
             activity.viewModel.onPagerSettled()
             val opened = activity.onPageDisplayReady(holder.page)
+            if ((opened || pendingTiming === holder.page) && (holder.tiledPortrait || pager.offscreenPageLimit > 1)) {
+                // Changing the limit populates the pager. Never do that inside pre-draw.
+                pagerFrame.post {
+                    if (holder.isAttachedToWindow && isCurrentItem(holder.item)) updateScanWindow(holder)
+                }
+            }
             if (opened) {
                 pagerFrame.post {
                     if (isCurrentItem(holder.item)) prewarmAdjacentPages(forward = true)
@@ -413,13 +439,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         // Komiho (2026-10-26): 折线不再跟按下位置（实测拖慢输入、点击/拖动常有掉帧般无响应）。
         // 恢复固定中点：倾角恒定，手势路径最短。
         pager.onTouchDownListener = { pageFlip.abortTapFlip() }
-        // SY: 离屏缓冲 = 1（前后各 1 页）。流畅度由「并发解码密度」决定而非 Mutex：
-        // offscreen 越高，ViewPager 同时撑起的页面越多，5000×2400 整页解码+Lanczos 增强
-        // 并发打满 CPU/GC 导致掉帧。降回 1 恢复最早顺滑感；独立的 ByteArray 内存流已
-        // 根治大跳页「解码失败」错误与活 archive 流崩溃，不会随 offscreen 变化复发。
-        // 代价：极快连翻可能偶现黑屏（同最早，但无 Mutex 拖慢会比最早轻）。条页模式不变。
-        // Komiho：现在这个值由「阅读设置 → 预载页数」控制（1/2/3，默认 1），见 PagerConfig；
-        // 抬高仍是上面那笔账：每档多 2 页已解码的增强位图 + 每页一次推测性 GPU 推理。
+        // Open with one neighbour. Only expand after displaying a large unfiltered scan.
         pager.offscreenPageLimit = config.offscreenPageLimit
         pager.id = R.id.reader_pager
         pager.adapter = adapter
@@ -1003,6 +1023,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val forceTransition =
             config.alwaysShowChapterTransition ||
                 adapter.joinedItems.getOrNull(pager.currentItem)?.first is ChapterTransition
+        if (adapter.currentChapter !== chapters.currChapter) pager.offscreenPageLimit = config.offscreenPageLimit
         adapter.setChapters(chapters, forceTransition)
 
         // Layout the pager once a chapter is being set
@@ -1146,6 +1167,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             pageFlip.end()
             preparedCache.clear() // SY: 图像配置变更（分割/裁剪/背景等）后旧结果全部失效
             clearWidePageCache()
+            pager.offscreenPageLimit = config.offscreenPageLimit
             adapter.refresh()
             val currentItem = pager.currentItem
             pager.adapter = adapter

@@ -142,18 +142,8 @@ class PagerConfig(
 
     var centerMarginType = CenterMarginType.NONE
 
-    /**
-     * Komiho (2026-10-25): ViewPager 离屏缓冲 —— **固定 1 页**，不再对外暴露。
-     *
-     * 原因：
-     * - **增强开启时**：引擎是单槽串行的，离屏窗口里的每个 holder 都会各自启动解码+增强，
-     *   窗口越大只是让更多页去抢同一把锁 → 队列变长、顺序不可控，可见页排在后面，
-     *   最后被 `prewarm-far` 打断（表现为 skip）。
-     * - **增强关闭时**：现代机型解码一页只要 50~100ms，调大换来的是内存（每页 6MB 级位图），
-     *   感知不到速度差。
-     *
-     * 老偏好 [ReaderPreferences.pagerOffscreenLimit] 保留但不再消费（老数据不影响）。
-     */
+    // Start with a single neighbour in each direction. Keep this limit for enhanced
+    // pages to avoid competing for the decoder. See PagerViewer.updateScanWindow.
     var offscreenPageLimit = OffscreenPages.DEFAULT
         private set
 

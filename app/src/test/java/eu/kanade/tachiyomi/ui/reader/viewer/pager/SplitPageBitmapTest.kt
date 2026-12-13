@@ -37,6 +37,17 @@ class SplitPageBitmapTest {
     }
 
     @Test
+    fun extraNeighboursNeedEnoughPhysicalAndAvailableMemory() {
+        fun canExpand(ram: Int, free: Int, low: Boolean = false) =
+            allowExtraScanNeighbours(ram * mib, free * mib, 256 * mib, low)
+        assertTrue(canExpand(3584, 1280))
+        assertFalse(canExpand(3072, 1536))
+        assertFalse(canExpand(4096, 1279))
+        assertFalse(canExpand(4096, 2048, low = true))
+        assertFalse(canExpand(4096, 200))
+    }
+
+    @Test
     fun noOversizeTextureOrIntegerOverflow() {
         assertFalse(fits(512, 8193))
         assertFalse(fits(4097, 512, limit = 4096))

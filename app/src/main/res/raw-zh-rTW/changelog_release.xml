@@ -5,8 +5,10 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
-    <changelogversion versionName="0.7.2-dev" changeDate="December 13,2026">
-        <changelogtext>電子紙裝置依可用記憶體直接解碼寬幅 PNG 和 JPEG 的半張圖。開啟 Komga 漫畫後可預先快取後續四頁。</changelogtext>
+    <changelogversion versionName="0.7.2" changeDate="December 13,2026">
+        <changelogtext>電子紙模式分割寬幅 PNG 或 JPEG 時，記憶體充足便可直接解碼目前的半張原圖。</changelogtext>
+        <changelogtext>開啟 Komga 漫畫時，預先載入的範圍從後兩頁擴大到後四頁，優先準備鄰近頁面。</changelogtext>
+        <changelogtext>記憶體充足時，電子紙閱讀器會為部分高解析度 Komga 單頁掃描圖提前解碼更多相鄰頁面。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.7.1" changeDate="December 13,2026">
         <changelogtext>Komga「主頁」和「庫」優先顯示快取內容，從背景返回時減少重複載入。點選「重新整理」可查看伺服器上的最新內容。</changelogtext>

@@ -3,7 +3,7 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.2-dev`（`versionCode 27`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.2-dev 版本说明](release-notes/v0.7.2-dev.md)
+当前构建版本为 Minkon `0.7.2`（`versionCode 27`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.2 版本说明](release-notes/v0.7.2.md)
 <!-- project-versions:end -->
 
 ## 阅读体验优先级
@@ -13,6 +13,8 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 [0.7.1 验收](docs/ui-qa/v0.7.1/README.md)分开核对终点、每次实际显示的回调数和退出后重开位置。宽图拆页共用物理页号，需单独复验从下一页回到后半张时退出。书架要同时测进程冷启、短暂后台、手动刷新和来源切换。
 
 [真实扫描件复验](docs/ui-qa/v0.7.2-dev/real.md)分开统计样本 B 的两个系列。开卷前除授权标题外，还要核对系列副标题、目录卷数、卷号及原进度。同名不同版本的页数和图像尺寸可能不同，不能混算。允许合理增加内存以减少等图。用 `SplitPageBitmap` 检查按设备内存和系统余量分配的半张原图预算，同时记录连续快翻、回翻的 PSS、交换占用和系统可用内存。
+
+[0.7.2 验收](docs/ui-qa/v0.7.2/README.md)用同一段大单页比较开卷后的首次快翻和立即回翻。墨水屏 Komga 单页在原图高度至少 4096、4 GB 档且低内存阈值以上仍有 1 GiB 可用时，可在首图显示后将两侧邻页各扩至两页。拆页、双页、增强、灰阶量化、低内存与卷边保持原窗口。改动时核对切换图像设置及跨卷时的窗口重置。
 
 ## 接手与交付
 

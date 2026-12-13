@@ -1,12 +1,16 @@
 # Minkon 当前交接
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.2-dev`（`versionCode 27`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.2-dev 版本说明](../release-notes/v0.7.2-dev.md)
+当前构建版本为 Minkon `0.7.2`（`versionCode 27`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.2 版本说明](../release-notes/v0.7.2.md)
 <!-- project-versions:end -->
 
 目标是让读者从上次实际看到的页面继续阅读，并在休眠、断网和版本升级后保留数据。[构建与实测手册](../AGENTS.md) · [1.0 路线图](roadmap.md)
 
 历史版本为 `v0.5.2`（`0978eab`，versionCode 24）。[产品审查与复现步骤](releases/v0.5.2-review.md) · [27 张基线截图](ui-qa/v0.5.2-review/README.md)。旧版记录仅供对照。
+
+## 0.7.2 发行验收 · 2026-12-13
+
+接续 `2286d5e`。主代理负责大单页优化、真机与模拟器验收、构建发布和升级，独立审查负责阅读器风险及双语发行文案。核对开卷后首段等待与内存，真实书库仅打开授权的三组卷页。正式包保留数据升级。
 
 ## 0.7.2 真实扫描件复验 · 2026-12-13
 

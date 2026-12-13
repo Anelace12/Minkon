@@ -6,8 +6,10 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
-    <changelogversion versionName="0.7.2-dev" changeDate="December 13,2026">
-        <changelogtext>On e-ink devices, decode half of a wide PNG or JPEG directly when memory allows. Cache up to four pages ahead after opening a Komga book.</changelogtext>
+    <changelogversion versionName="0.7.2" changeDate="December 13,2026">
+        <changelogtext>In E Ink mode, Minkon can decode the displayed half of a wide PNG or JPEG at full resolution when memory allows.</changelogtext>
+        <changelogtext>When you open a Komga book, Minkon now fetches up to four pages ahead, up from two, and prioritizes nearby pages.</changelogtext>
+        <changelogtext>E Ink readers with enough memory can prepare more adjacent pages for high-resolution single-page Komga scans.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.7.1" changeDate="December 13,2026">
         <changelogtext>Home and Library show cached Komga content first and reload less often when you return to Minkon. Tap Refresh to check for updates.</changelogtext>

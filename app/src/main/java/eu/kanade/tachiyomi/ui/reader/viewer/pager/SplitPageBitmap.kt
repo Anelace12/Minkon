@@ -74,3 +74,8 @@ internal fun decodeSplitBitmap(context: Context, source: BufferedSource, region:
         null
     }
 }
+
+// A second tiled neighbour in each direction can overlap decoding and GPU uploads.
+// Keep at least a GiB over the system threshold on devices in the 4 GiB tier.
+internal fun allowExtraScanNeighbours(total: Long, available: Long, threshold: Long, lowMemory: Boolean): Boolean =
+    !lowMemory && total >= 3584 * MIB && available > threshold && available - threshold >= 1024 * MIB
