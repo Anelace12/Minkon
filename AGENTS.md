@@ -12,7 +12,7 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 
 ## 接手与交付
 
-做 0.6 与 0.7 时，先看[旧版真机问题与验收目标](docs/releases/v0.5.2-review.md)和[当前交接](docs/air3pro-optimization-plan.md)。切换对话时，先核对交接里的提交、APK 哈希和剩余工作，再按需阅读截图、长日志或历史阶段。
+接续 0.7.0 时，先看[发行记录](docs/releases/v0.7.0.md)、[快翻与数据验收](docs/ui-qa/v0.7.0/README.md)和[当前交接](docs/air3pro-optimization-plan.md)。切换对话时，先核对交接里的提交、APK 哈希和剩余工作，再按需阅读截图、长日志或历史阶段。
 
 1. 先运行 `git status --short --branch` 和 `git log -5 --oneline`，再读[当前交接](docs/air3pro-optimization-plan.md)。确认任务归属、发行标签对应提交、工作区差异和测试 APK 来历。保留其他人正在进行的修改。
 2. 每轮在当前交接更新认领、阻塞、验收结果和证据。入口、行为、构建、实测或发版流程变化时更新本手册。完成的迭代移入 [历史归档](docs/releases/)，旧版记录仅供对照。
