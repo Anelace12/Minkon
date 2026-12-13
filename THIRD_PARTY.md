@@ -13,6 +13,7 @@ Minkon 在该基线上修改了显示模式、书架分页、Komga 加载和进�
 
 ## 行为参考与服务兼容
 
+- **Mihon 和 MihonSY**：参考 [Mihon 归档局部读取修复](https://github.com/mihonapp/mihon/commit/fb472282a5575db486c7c123321630ba64473b10)及 [MihonSY 拆页与条漫修复](https://github.com/ruzhe85/MihonSY/commit/b56e330478e68de551832fefc3c36d8c4a5a9d59)，在 Minkon 中按原页对象核对拆页归属，保留 Komga 换版及进度逻辑。[实现取舍和验证](docs/ui-qa/v0.7.0-upstream/README.md)
 - **Koharia**：对照其 Komga 书库、页面加载、相邻页预取和跨页错误恢复，Minkon 在自身阅读器中实现相应改动。[Koharia v0.7.5](https://github.com/Mister-album/Koharia/tree/v0.7.5)
 - **Shihon**：参考 SmartOS 翻页效果的提交时机，以及在 README 中提供独立 SmartOSProbe 检测器的发布方式。Minkon 自行实现掌阅适配和 Settings Entry，工具以独立 APK 随 Minkon 发布。[翻页实现](https://github.com/conezcc/Shihon/blob/078878616ad79fa7b9d59f2924d3ed6de263d5e3/app/src/main/java/eu/kanade/tachiyomi/util/system/SmartOsPageTurnEffect.kt) · [官方工具说明](https://github.com/conezcc/Shihon/blob/078878616ad79fa7b9d59f2924d3ed6de263d5e3/README.md)
 - **iReader KOReader 插件**：参考 Air 3 Pro 固件命令、屏幕旋转和刷新方向的设备实测记录。[ireader.koplugin](https://github.com/XNTEABDSC/ireader.koplugin)
