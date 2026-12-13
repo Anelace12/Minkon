@@ -15,8 +15,20 @@ internal fun firstPageAfterSwitch(
     current: ReaderChapter?,
 ): ReaderPage? = loaded?.takeIf { it !== previous && it === current }?.pages?.firstOrNull()
 
-internal fun restoredPageIndex(saved: LongArray?, chapterId: Long?, incognito: Boolean): Int? {
-    if (incognito || saved == null || saved.size != 2 || saved[0] != chapterId) return null
+internal fun restoredPageIndex(
+    saved: LongArray?,
+    chapterId: Long?,
+    incognito: Boolean,
+    opening: () -> Position? = { null },
+): Int? {
+    if (incognito || saved == null || saved.size !in 2..3 || saved[0] != chapterId) return null
+    // A shorter copy may have clamped the last spread to its own end. The journal
+    // refused that substitute. Do not replay it as a real turn after process death.
+    val end = saved.getOrNull(2) ?: 0L
+    if (end > 0) {
+        val anchor = opening()
+        if (anchor != null && !anchor.completed && anchor.page > end) return anchor.page - 1
+    }
     return saved[1].toInt().takeIf { it >= 0 }
 }
 

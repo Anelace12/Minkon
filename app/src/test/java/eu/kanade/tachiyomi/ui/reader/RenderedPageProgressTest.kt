@@ -15,6 +15,17 @@ class RenderedPageProgressTest {
     private val pages = chapterPages()
 
     @Test
+    fun processRestoreCannotTurnAClampedShortEditionIntoABackwardSeek() {
+        for (index in 2L..3L) {
+            val end = longArrayOf(10, index, 4)
+            assertEquals(11, restoredPageIndex(end, 10, false) { Position(12) })
+            assertEquals(index.toInt(), restoredPageIndex(end, 10, false) { Position(4) })
+            assertNull(restoredPageIndex(end, 10, true) { error("Incognito") })
+        }
+        assertEquals(2, restoredPageIndex(longArrayOf(10, 2, 0), 10, false) { error("Ordinary page") })
+    }
+
+    @Test
     fun restoredPageNeedsTheSameChapterAndNoIncognitoSession() {
         val saved = longArrayOf(10, 5)
         assertEquals(5, restoredPageIndex(saved, 10, incognito = false))

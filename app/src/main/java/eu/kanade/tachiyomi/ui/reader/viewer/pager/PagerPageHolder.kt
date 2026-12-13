@@ -105,7 +105,7 @@ class PagerPageHolder(
     private val renderMutex = Mutex()
 
     /** 已经渲染完成的 (page, extraPage)；null = 还没渲染过。 */
-    private var renderedKey: Pair<ReaderPage, ReaderPage?>? = null
+    private var renderedKey: PagerPreparedCache.PageKey? = null
     private var displayedSecond: ReaderPage? = null
 
     /** 渲染 [renderedKey] 时的增强档位 —— 档位变了要允许重跑（否则改设置后这一页不刷新）。 */
@@ -390,7 +390,8 @@ class PagerPageHolder(
             }
             // A timed-out second page may be displayed later. Only cache this preview as a single page.
             val availableSecond = extraPage?.takeIf { it.status == Page.State.Ready }
-            val preparedKey = viewer.preparedCache.key(page, availableSecond)
+            if (!key.matches(page, extraPage)) return@withLock
+            val preparedKey = if (availableSecond === extraPage) key else key.copy(second = null)
 
             // Komiho P3：可见页优先 —— 若上一份流水线是别的页（可能还在 GPU 上跑），把它打断，
             // 把引擎让给当前页（详见 PagerViewer.onPrepareStart）。
@@ -422,17 +423,19 @@ class PagerPageHolder(
                     viewHeight = if (height > 0) height else viewer.pager.height,
                 )
             }
+            if (!key.matches(page, extraPage)) return@withLock
             if (prepared != null && !prepared.layoutApplied) {
-                prepared = applyLegacyLayout(prepared)
+                prepared = applyLegacyLayout(prepared, key.first)
             }
             if (prepared == null) {
                 try {
-                    prepared = prepareLegacy(availableSecond)
+                    prepared = prepareLegacy(availableSecond, key.first)
                 } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     logcat(LogPriority.ERROR, e)
                     withUIContext {
+                        if (!key.matches(page, extraPage)) return@withUIContext
                         if (e is PhysicalPageReadException) setError(e.cause, e.physicalPage) else setError(e)
                     }
                     return@withLock
@@ -444,6 +447,7 @@ class PagerPageHolder(
             viewer.preparedCache.put(preparedKey, result)
 
             val displayed = withUIContext {
+                if (!key.matches(page, extraPage)) return@withUIContext false
                 if (result.enhancementKey != preferences.enhancementCacheKey()) return@withUIContext false
                 val bitmap = result.decodedBitmap
                 // setImage may synchronously call onImageLoaded. A provisional single page
@@ -557,13 +561,13 @@ class PagerPageHolder(
      * 旧同步管线（保留副作用：双页分割 onPageSplit / 合并 splitDoublePages 与进度回调），
      * 仅在纯管线放弃（双页相关配置）时使用。结果同样包装进缓存供回翻复用。
      */
-    private suspend fun prepareLegacy(second: ReaderPage?): PagerPreparedPage {
+    private suspend fun prepareLegacy(second: ReaderPage?, identity: Any): PagerPreparedPage {
         val preferences = Injekt.get<ReaderPreferences>()
         val enhancementKey = preferences.enhancementCacheKey()
         val enhancementMode = preferences.enhancementMode.get()
         val (layout, isAnimated, background) = withIOContext {
             val firstSource = readPhysicalPage(page)
-            val result = layoutPage(firstSource) { second?.let(::readPhysicalPage) }
+            val result = layoutPage(firstSource, identity) { second?.let(::readPhysicalPage) }
             val animated = ImageUtil.isAnimatedAndSupported(result.source)
             val background = if (animated) null else ImageUtil.pageBackground(context, result.source, viewer.config.automaticBackground)
             Triple(result, animated, background)
@@ -598,9 +602,9 @@ class PagerPageHolder(
      * 旧布局管线（双页分割 onPageSplit / 合并 splitDoublePages 等副作用保留在本 holder）。
      * 输入流已物化（免重复 IO），失败返回 null，由调用方回退完整 prepareLegacy。
      */
-    private suspend fun applyLegacyLayout(raw: PagerPreparedPage): PagerPreparedPage? {
+    private suspend fun applyLegacyLayout(raw: PagerPreparedPage, identity: Any): PagerPreparedPage? {
         return try {
-            val layout = withIOContext { layoutPage(raw.source) { raw.source2 } }
+            val layout = withIOContext { layoutPage(raw.source, identity) { raw.source2 } }
             val itemSource = layout.source
             val isAnimated = ImageUtil.isAnimatedAndSupported(itemSource)
             val background = if (!isAnimated) {
@@ -665,12 +669,12 @@ class PagerPageHolder(
 
     private data class PageLayout(val source: BufferedSource, val mergedSecond: Boolean = false)
 
-    private inline fun layoutPage(imageSource: BufferedSource, second: () -> BufferedSource?): PageLayout {
+    private inline fun layoutPage(imageSource: BufferedSource, identity: Any, second: () -> BufferedSource?): PageLayout {
         if (viewer.config.dualPageSplitActive) return PageLayout(process(page, imageSource))
         val imageSource2 = second()
         // Handle adding a center margin to wide images if requested
         if (imageSource2 == null) {
-            return PageLayout(handleWideImage(imageSource))
+            return PageLayout(handleWideImage(imageSource, identity))
         }
 
         if (page.fullPage) return PageLayout(imageSource)
@@ -733,7 +737,7 @@ class PagerPageHolder(
         return PageLayout(merged, mergedSecond = true)
     }
 
-    private fun handleWideImage(imageSource: BufferedSource): BufferedSource {
+    private fun handleWideImage(imageSource: BufferedSource, identity: Any): BufferedSource {
         if (
             ImageUtil.isAnimatedAndSupported(imageSource) ||
             !ImageUtil.isWideImage(imageSource) ||
@@ -746,7 +750,7 @@ class PagerPageHolder(
         // Komiho: 宽页（4:1 的 logo、跨页插图）会被重复 setImage —— 打开、adapter 重建、预载、
         // 翻页各来一次，而补白要「整图解码 + 补边 + 整图重编码」。不缓存的话翻到这张图就是
         // 连着几次几百毫秒的卡。按「页号 + 视图高度」缓存处理结果。
-        val cacheKey = "wide:${page.chapter.chapter.id}:${page.index}:$height:${viewer.config.pageCanvasColor}"
+        val cacheKey = PagerViewer.WidePageKey(identity, height, viewer.config.pageCanvasColor)
         viewer.cachedWidePage(cacheKey)?.let { cached ->
             imageSource.close()
             return okio.Buffer().write(cached)

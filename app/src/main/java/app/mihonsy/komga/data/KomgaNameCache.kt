@@ -6,6 +6,7 @@ import app.mihonsy.komga.data.model.BookMetadataDto
 import app.mihonsy.komga.data.model.MediaDto
 import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.model.SeriesMetadataDto
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,12 +14,44 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import tachiyomi.domain.history.model.LocalHistoryItem
 
+/** The archive can change while book ID, image URLs and page count stay identical.
+ * Book metadata and read-progress timestamps do not identify the file. */
+@Serializable
+internal data class KomgaFileVersion(
+    val hash: String? = null,
+    val modified: String? = null,
+    val bytes: Long? = null,
+) {
+    fun requiresRefresh(previous: KomgaFileVersion?): Boolean {
+        if (previous == null) return true
+        // A server may compute the hash asynchronously or omit it in a partial response.
+        if (hash != null) return hash != previous.hash
+        if (modified != null && previous.modified != null && modified != previous.modified) return true
+        if (bytes != null && previous.bytes != null && bytes != previous.bytes) return true
+        return previous.hash == null && previous.modified == null && modified != null
+    }
+
+    companion object {
+        fun from(book: BookDto) = of(book.fileHash, book.fileLastModified, book.sizeBytes)
+
+        fun of(hash: String?, modified: String?, bytes: Long?) = KomgaFileVersion(
+            hash?.trim()?.takeIf { it.isNotEmpty() },
+            modified?.trim()?.takeIf { it.isNotEmpty() },
+            bytes?.takeIf { it > 0 },
+        ).takeIf { it.hash != null || it.modified != null || it.bytes != null }
+    }
+}
+
 /** Preserve the catalogue fields alongside the original local names, so either display mode works offline. */
 internal object KomgaNameCache {
     private const val KEY = "komgaCatalog"
     private fun JsonObject.field(name: String) = ((get(KEY) as? JsonObject)?.get(name) as? JsonPrimitive)?.contentOrNull
 
     internal fun pageCount(memo: JsonObject): Int = memo.field("pages")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
+    fun fileVersion(memo: JsonObject) = KomgaFileVersion.of(
+        memo.field("fileHash"), memo.field("fileLastModified"), memo.field("sizeBytes")?.toLongOrNull(),
+    )
 
     fun series(memo: JsonObject, metadata: SeriesMetadataDto?, url: String?): JsonObject {
         if (metadata == null) return memo // The fast open path may only have a book summary.
@@ -39,6 +72,10 @@ internal object KomgaNameCache {
             book.metadata.number?.trim()?.takeIf(String::isNotEmpty)?.let { put("number", it) }
             book.number?.takeIf { it > 0 }?.let { put("ordinal", it) }
             book.media.pagesCount.takeIf { it > 0 }?.let { put("pages", it) }
+            val version = KomgaFileVersion.from(book)
+            version?.hash?.let { put("fileHash", it) }
+            version?.modified?.let { put("fileLastModified", it) }
+            version?.bytes?.let { put("sizeBytes", it) }
         }
         return JsonObject(memo + (KEY to compact))
     }

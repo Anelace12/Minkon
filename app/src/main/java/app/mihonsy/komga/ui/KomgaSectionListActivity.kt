@@ -33,7 +33,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +59,10 @@ import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.SeriesDto
+import app.mihonsy.komga.data.sync.ProgressJournal
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -106,16 +113,48 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
 
     var revision by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var loadedRevision by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, section) {
+        var paused = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (!section.isSeries) when (event) {
+                Lifecycle.Event.ON_PAUSE -> paused = true
+                Lifecycle.Event.ON_RESUME -> if (paused) {
+                    paused = false
+                    revision++
+                }
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    val journal = remember(context) { ProgressJournal(context.applicationContext) }
+    var remoteBooks by remember { mutableStateOf<List<BookDto>>(emptyList()) }
     val request = revision
     val displayed = loadedRevision
     val loading = displayed != request
     LaunchedEffect(client, section, request) {
         error = null
         try {
+            // Keep the original rows separate. An offline turn may move backwards,
+            // and the next successful refresh can remove a finished book entirely.
+            suspend fun project(rows: List<BookDto>) = withContext(Dispatchers.IO) {
+                val projected = projectSeriesProgress(rows, client::bookUrl, journal::read) { emptyMap() }
+                if (section == HomeSection.ContinueReading) projected.byReadingStatus(ReadFilter.InProgress)
+                else projected
+            }
+            if (remoteBooks.isNotEmpty()) {
+                val local = project(remoteBooks)
+                if (revision != request) return@LaunchedEffect
+                books = local
+            }
             val content = section.load(client, 200)
+            val updated = if (content.books.isEmpty()) emptyList() else project(content.books)
             if (revision != request) return@LaunchedEffect
             series = content.series
-            books = content.books
+            remoteBooks = content.books
+            books = updated
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -189,13 +228,16 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
                         columns = columns,
                         onBookClick = { b ->
                             scope.launch {
-                                runCatching { KomgaReaderLauncher.open(context, client, b, books.firstOrNull { it.id == b }) }
-                                    .onFailure {
-                                        if (it is kotlinx.coroutines.CancellationException) throw it
-                                        android.widget.Toast.makeText(
-                                            context, R.string.dashboard_open_error, android.widget.Toast.LENGTH_LONG,
-                                        ).show()
-                                    }
+                                runCatching {
+                                    KomgaReaderLauncher.open(
+                                        context, client, b, books.firstOrNull { it.id == b }, returnToCaller = true,
+                                    )
+                                }.onFailure {
+                                    if (it is kotlinx.coroutines.CancellationException) throw it
+                                    android.widget.Toast.makeText(
+                                        context, R.string.dashboard_open_error, android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                }
                             }
                         },
                         onDataChanged = { revision++ },

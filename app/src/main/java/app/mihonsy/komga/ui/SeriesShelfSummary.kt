@@ -35,3 +35,16 @@ internal fun seriesShelfSummary(books: List<BookDto>): SeriesShelfSummary {
         position = target?.let { books.indexOf(it) + 1 },
     )
 }
+
+/** Filter the same progress the cover and resume action show, including unsent offline turns. */
+internal fun List<BookDto>.byReadingStatus(filter: ReadFilter): List<BookDto> {
+    if (filter == ReadFilter.All) return this
+    return this.filter { book ->
+        val progress = book.readProgress
+        when {
+            progress?.completed == true -> ReadFilter.Read
+            (progress?.page ?: 0) > 0 -> ReadFilter.InProgress
+            else -> ReadFilter.Unread
+        } == filter
+    }
+}

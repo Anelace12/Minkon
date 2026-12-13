@@ -51,10 +51,36 @@ class KomgaFixtureTest(unittest.TestCase):
                 body = response.read()
                 handler.result()
                 self.etag = response.getheader("ETag")
+                if response.getheader("Content-Type") == "image/png":
+                    return body
                 return json.loads(body) if body else None
 
     def control(self, **settings):
         return self.request("POST", "/_qa", settings)
+
+    def test_same_length_edition_changes_only_selected_book_and_pixels(self):
+        base = "/api/v1/books/4-2"
+        original = self.request("GET", base)
+        pages = self.request("GET", base + "/pages")
+        for version in (1, 2):
+            self.control(edition=f"4-2:{version}")
+            book = self.request("GET", base)
+            fingerprint = book.pop("fileHash")
+            self.assertEqual(book, original)
+            self.assertNotIn("fileHash", self.request("GET", "/api/v1/books/4-1"))
+            self.assertEqual(self.request("GET", base + "/pages"), pages)
+            pixels = self.request("GET", base + "/pages/6")
+            self.assertEqual(pixels, qa.png("4-2", 6, False, version))
+            if version == 1:
+                first_hash, first_pixels = fingerprint, pixels
+            else:
+                self.assertNotEqual(first_hash, fingerprint)
+                self.assertNotEqual(first_pixels, pixels)
+        for invalid in ("4-2:10", "4-2:0", "5-1:1"):
+            self.request("POST", "/_qa", {"edition": invalid}, 400)
+        self.control(edition="off")
+        self.assertEqual(self.request("GET", base), original)
+        self.assertEqual(self.request("GET", base + "/pages/6"), qa.png("4-2", 6, False))
 
     def test_inconsistent_page_metadata_is_scoped_and_reversible(self):
         qa.args.pages = 4

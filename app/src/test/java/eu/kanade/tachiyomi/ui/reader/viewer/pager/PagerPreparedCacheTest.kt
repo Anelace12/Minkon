@@ -11,6 +11,33 @@ import org.junit.jupiter.api.Test
 
 class PagerPreparedCacheTest {
     @Test
+    fun replacingEitherPageSeparatesCachedAndInFlightImagesAtTheSameUrl() = runTest {
+        val cache = PagerPreparedCache(enhancementKey = { "same" })
+        val first = ReaderPage(0)
+        val second = ReaderPage(1)
+        val single = cache.key(first, null)
+        val pair = cache.key(first, second)
+        val original = preparedPage("same")
+        cache.put(single, original)
+        val oldWork = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(pair, "same", oldWork))
+        second.resetForReplacement()
+        val refreshed = cache.key(first, second)
+        assertFalse(pair.matches(first, second))
+        assertSame(original, cache.get(cache.key(first, null)))
+        val newWork = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(refreshed, "same", newWork))
+        cache.put(pair, original)
+        cache.endInFlight(pair, "same")
+        assertFalse(newWork.isCompleted)
+        assertNull(cache.get(refreshed))
+        cache.endInFlight(refreshed, "same")
+        first.resetForReplacement()
+        assertFalse(refreshed.matches(first, second))
+        assertNull(cache.get(cache.key(first, null)))
+    }
+
+    @Test
     fun changingGrayLevelsSeparatesInFlightWorkAndRejectsStaleResults() = runTest {
         val oldKey = "16-levels"
         val currentKey = "8-levels"

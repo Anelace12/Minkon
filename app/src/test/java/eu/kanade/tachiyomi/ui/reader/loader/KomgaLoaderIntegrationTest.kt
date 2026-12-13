@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.loader
 import android.content.Context
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaConnection
+import app.mihonsy.komga.data.KomgaFileVersion
 import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.MediaDto
@@ -140,12 +141,48 @@ class KomgaLoaderIntegrationTest {
         }
     }
 
-    private fun cachedBook(count: Int) = ReaderChapter(ChapterImpl().apply {
+    @Test
+    fun verifiedFileChangeInvalidatesPreloadedImagesEvenAtTheSameCount() = runTest {
+        verifyPreloadedReplacement(fromDirectory = false)
+    }
+
+    @Test
+    fun changedDirectoryMemoInvalidatesLoadedImagesWhenHistorySkipsTheSingleBookCheck() = runTest {
+        verifyPreloadedReplacement(fromDirectory = true)
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.verifyPreloadedReplacement(fromDirectory: Boolean) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val chapter = cachedBook(4, "edition-a")
+        val cache = mockk<ChapterCache>(relaxed = true)
+        every { cache.getPageSnapshot(any()) } returns CachedPageList(pages(4), "old", KomgaFileVersion("edition-a"))
+        val source = testSource()
+        coEvery { source.getPageList(any()) } returns pages(4)
+        val loader = KomgaPageLoader(chapter, source, cache)
+        chapter.pageLoader = loader
+        try {
+            chapter.state = ReaderChapter.State.Loaded(loader.getPages().onEach { it.chapter = chapter })
+            if (fromDirectory) chapter.chapter.memo = cachedBook(4, "edition-b").chapter.memo
+            val verified = if (fromDirectory) null else KomgaFileVersion("edition-b")
+            loader.reconcilePageCount(4, preloaded = true, version = verified)
+            assertTrue(loader.isRecycled)
+            assertEquals(4, chapter.pages?.size)
+            assertEquals(4, (chapter.pageLoader as KomgaPageLoader).fetchedPageCount)
+            coVerify(exactly = 1) { source.getPageList(any()) }
+            // Exiting before selection preserves the older, still-readable copy.
+            verify(exactly = 0) { cache.putPageSnapshot(any(), any()) }
+        } finally {
+            chapter.pageLoader?.recycle()
+            Dispatchers.resetMain()
+        }
+    }
+
+    private fun cachedBook(count: Int, hash: String? = null) = ReaderChapter(ChapterImpl().apply {
         id = 1L
         manga_id = 2L
         url = "komga://book/test/7"
         name = "Book"
-        memo = KomgaNameCache.book(memo, BookDto("7", name, media = MediaDto(pagesCount = count)))
+        memo = KomgaNameCache.book(memo, BookDto("7", name, media = MediaDto(pagesCount = count), fileHash = hash))
     })
 
     private val api = KomgaApiClient(KomgaConnection(baseUrl = "https://fixture.invalid/komga/"))
@@ -225,25 +262,43 @@ class KomgaLoaderIntegrationTest {
             cache.putReaderImageToCache("$base/2", "original".toResponseBody(), { it }) {}
             val source = testSource()
             var edition = 4
-            coEvery { source.getPageList(any()) } coAnswers { pages(edition) }
+            var hash: String? = null
+            var offline = false
+            var failImage = false
+            var wrongType: String? = null
+            coEvery { source.getPageList(any()) } coAnswers {
+                if (offline) throw IOException("unavailable")
+                pages(edition)
+            }
             val calls = AtomicIntegerArray(16)
             coEvery { source.transferReaderImage(any(), any(), any()) } coAnswers {
                 val index = firstArg<Page>().index
+                if (failImage || offline) throw IOException("unavailable")
+                wrongType?.let { type ->
+                    val response = Response.Builder().request(Request.Builder().url("https://fixture.invalid/").build())
+                        .protocol(Protocol.HTTP_1_1).code(200).message("OK").header("Content-Type", type)
+                        .body("log in again".toResponseBody()).build()
+                    return@coAnswers response.use { thirdArg<(Response, () -> Unit) -> Unit>()(it) {} }
+                }
                 val attempt = calls.incrementAndGet(index)
                 val response = Response.Builder().request(Request.Builder().url("https://fixture.invalid/").build())
                     .protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .body("edition-$edition-$attempt".toResponseBody()).build()
                 response.use { thirdArg<(Response, () -> Unit) -> Unit>()(it) {} }
             }
-            suspend fun readThirdPage(): String {
-                val current = cachedBook(edition)
+            suspend fun readThirdPage(): String? {
+                val current = cachedBook(edition, hash)
                 val loader = KomgaPageLoader(current, source, cache)
                 try {
                     val pages = loader.getPages().onEach { it.chapter = current }
                     assertEquals(edition, pages.size)
                     current.state = ReaderChapter.State.Loaded(pages)
+                    loader.setPrefetchPaused(true)
                     loader.select(2)
-                    withTimeout(5_000) { pages[2].statusFlow.first { it == Page.State.Ready } }
+                    val status = withTimeout(5_000) {
+                        pages[2].statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                    }
+                    if (status is Page.State.Error) return null
                     return pages[2].stream!!.invoke().bufferedReader().use { it.readText() }
                 } finally {
                     loader.recycle()
@@ -258,7 +313,93 @@ class KomgaLoaderIntegrationTest {
             assertEquals("edition-4-2", readThirdPage())
             assertEquals(2, calls.get(2))
             coVerify(exactly = 2) { source.getPageList(any()) }
+            // Upgrade with a previously unversioned cache. A good table but a failed
+            // first transfer must not orphan the only offline copy of this page.
+            hash = "a"
+            failImage = true
+            assertEquals(null, readThirdPage())
+            failImage = false
+            for (type in listOf("text/HTML; charset=utf-8", "application/json", "application/problem+json")) {
+                wrongType = type
+                assertEquals(null, readThirdPage())
+            }
+            wrongType = null
+            offline = true
+            assertEquals("edition-4-2", readThirdPage())
+            offline = false
+            assertEquals("edition-4-3", readThirdPage())
+            assertEquals("edition-4-3", readThirdPage())
+            hash = "b"
+            assertEquals("edition-4-4", readThirdPage())
+            assertEquals("edition-4-4", readThirdPage())
+            hash = null
+            assertEquals("edition-4-4", readThirdPage())
+            hash = "a"
+            assertEquals("edition-4-5", readThirdPage())
+            offline = true
+            assertEquals("edition-4-5", readThirdPage())
+            assertEquals(5, calls.get(2))
+            coVerify(exactly = 10) { source.getPageList(any()) }
         } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun failedReplacementTableKeepsOldImagesReadOnlyUntilRetryValidatesTheNewTable() = runBlocking {
+        Dispatchers.setMain(StandardTestDispatcher())
+        val current = cachedBook(4, "b")
+        val context = mockk<Context> { every { cacheDir } returns directory }
+        val preferences = mockk<ReaderPreferences>()
+        every { preferences.cacheSize } returns mockk {
+            every { get() } returns "8"
+            every { changes() } returns emptyFlow()
+        }
+        val cache = ChapterCache(context, Json, preferences)
+        val base = "test/komga://book/test/7"
+        val db = requireNotNull(current.chapter.toDomainChapter()).copy(url = base)
+        cache.putPageSnapshot(db, CachedPageList(pages(4), "old", KomgaFileVersion("a")))
+        cache.putReaderImageToCache("$base/pages/old/0", "old-0".toResponseBody(), { it }) {}
+        val source = testSource()
+        var broken = true
+        coEvery { source.getPageList(any()) } coAnswers {
+            if (broken) throw app.mihonsy.komga.data.KomgaPageListException()
+            pages(4)
+        }
+        coEvery { source.transferReaderImage(any(), any(), any()) } coAnswers {
+            val index = firstArg<Page>().index
+            val response = Response.Builder().request(Request.Builder().url("https://fixture.invalid/").build())
+                .protocol(Protocol.HTTP_1_1).code(200).message("OK").body("new-$index".toResponseBody()).build()
+            response.use { thirdArg<(Response, () -> Unit) -> Unit>()(it) {} }
+        }
+        val loader = KomgaPageLoader(current, source, cache)
+        try {
+            withTimeout(5_000) {
+                val pages = loader.getPages().onEach { it.chapter = current }
+                current.state = ReaderChapter.State.Loaded(pages)
+                loader.select(0)
+                pages[0].statusFlow.first { it == Page.State.Ready }
+                assertEquals("old-0", pages[0].stream!!.invoke().bufferedReader().use { it.readText() })
+                pages[1].statusFlow.first { it is Page.State.Error }
+                loader.setPrefetchPaused(true)
+                loader.select(1)
+                loader.retryPage(pages[1])
+                pages[1].statusFlow.first { it is Page.State.Error }
+                coVerify(exactly = 0) { source.transferReaderImage(any(), any(), any()) }
+                assertEquals("old", cache.getPageSnapshot(db).imageGeneration)
+                broken = false
+                loader.retryPage(pages[1])
+                pages[1].statusFlow.first { it == Page.State.Ready }
+                assertEquals("new-1", pages[1].stream!!.invoke().bufferedReader().use { it.readText() })
+                assertEquals(KomgaFileVersion("b"), cache.getPageSnapshot(db).fileVersion)
+                assertFalse(cache.isImageInCache("$base/pages/old/1"))
+                loader.select(0)
+                pages[0].statusFlow.first { it == Page.State.Ready }
+                assertEquals("new-0", pages[0].stream!!.invoke().bufferedReader().use { it.readText() })
+                assertEquals("old-0", cache.getImageFile("$base/pages/old/0").readText())
+            }
+        } finally {
+            loader.recycle()
             Dispatchers.resetMain()
         }
     }

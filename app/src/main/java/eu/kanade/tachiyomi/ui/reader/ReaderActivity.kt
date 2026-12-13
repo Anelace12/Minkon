@@ -167,7 +167,6 @@ import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -977,9 +976,7 @@ class ReaderActivity : BaseActivity() {
 
     override fun onPause() {
         viewModel.setKomgaReaderForeground(false)
-        lifecycleScope.launchNonCancellable {
-            viewModel.updateHistory()
-        }
+        viewModel.updateHistory()
         // Komiho: 息屏 / 切后台也要推一次进度（onCleared 只在真正退出时才走）。
         // updateHistory 是异步的，KomihoSync 那边对「章节阅读后」有 2 秒延迟等它落库。
         viewModel.syncReadingProgress()

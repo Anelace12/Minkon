@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader
 
 import app.mihonsy.komga.data.KomgaApiClient
+import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.sync.ProgressJournal
@@ -17,7 +18,7 @@ internal suspend fun ProgressJournal.unopenedDirectoryPosition(
     key: String,
     seriesUrl: String,
     hasHistory: Boolean,
-    onPageCount: (Int) -> Unit = {},
+    onVerifiedBook: (BookDto) -> Unit = {},
     clientForBook: () -> KomgaApiClient?,
 ): Position? {
     val id = key.substringAfterLast('/')
@@ -40,7 +41,7 @@ internal suspend fun ProgressJournal.unopenedDirectoryPosition(
                 }
                 // A verified zero also has to outlive an older shelf or paged directory.
                 seedAll(mapOf(key to position), request, rememberUnread = true)
-                if (book.media.pagesCount > 0) onPageCount(book.media.pagesCount)
+                onVerifiedBook(book)
                 read(key).openingPosition ?: position
             }
         }

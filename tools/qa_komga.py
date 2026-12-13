@@ -11,6 +11,7 @@
     python3 tools/qa_komga.py --control --delay-page off
     python3 tools/qa_komga.py --control --page-list 1-1:duplicate
     python3 tools/qa_komga.py --control --page-list off
+    python3 tools/qa_komga.py --control --edition 1-1:2
     python3 tools/qa_komga.py --control --mark-fault books/1-2:503
     python3 tools/qa_komga.py --control --mark-fault series/1:lost
     python3 tools/qa_komga.py --control --mark-fault off
@@ -66,7 +67,7 @@ LIST_FIELDS = {"collections": "seriesIds", "readlists": "bookIds"}
 
 
 @functools.lru_cache(maxsize=64)
-def png(book, page, thumb):
+def png(book, page, thumb, edition=0):
     """Original grayscale test chart. Top digits show book ID, bottom digits page."""
     scale = 1 if thumb else 4
     width, height = 192 * scale, 256 * scale
@@ -89,6 +90,8 @@ def png(book, page, thumb):
     box(0, 0, 192, 60, 0)
     digits(book, 15, min(6, 46 // len(book)), 255)
     if page:
+        if edition:
+            digits(str(edition), 65, 4, 0)
         digits(str(page), 90, 16, 0)
         box(5 + (page * 17) % 164, 192, 18, 10, 0)
     else:
@@ -105,11 +108,11 @@ def png(book, page, thumb):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
 
 
-def archive(book):
+def archive(book, edition=0):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as cbz:
         for page in range(1, args.pages + 1):
-            cbz.writestr(f"{page:03}.png", png(book, page, False))
+            cbz.writestr(f"{page:03}.png", png(book, page, False, edition))
     return out.getvalue()
 
 
@@ -154,6 +157,15 @@ def configure(update):
             ):
                 raise ValueError("invalid mark fault target")
         pending["mark_fault"] = fault
+    if "edition" in update:
+        item = update["edition"]
+        if item == "off":
+            pending["edition"] = None
+        else:
+            book, version = item.split(":")
+            if book not in books or len(version) != 1 or version not in "123456789":
+                raise ValueError("invalid edition")
+            pending["edition"] = (book, int(version))
     if "page_list" in update:
         item = update["page_list"]
         if item == "off":
@@ -201,13 +213,22 @@ def title(series):
     return f"{args.label}-SERIES-{int(series):03}"
 
 
+def edition_for(book):
+    selected = state.get("edition")
+    return selected[1] if selected and selected[0] == book else 0
+
+
 def book_data(book):
     series, volume = book.split("-")
     name = f"{args.label}-VOL-{int(series):03}-{volume}"
     if args.long_titles:
         subtitles = ("回到灯塔的路", "沉没的月台", "向海而行的最后一班车")
         name = f"第{int(volume):02}卷 · {subtitles[int(volume) % len(subtitles)]}"
-    return dict(id=book, name=name + ".cbz", number=int(volume), libraryId="1",
+    edition = edition_for(book)
+    # Synthetic identity changes only with content, never with read progress.
+    identity = f"{book}/{args.pages}/{edition}".encode()
+    extra = {"fileHash": hashlib.sha256(identity).hexdigest()} if edition else {}
+    return dict(**extra, id=book, name=name + ".cbz", number=int(volume), libraryId="1",
                 seriesId=series, seriesTitle=title(series), readProgress=progress.get(book),
                 metadata=dict(title=name, number=volume),
                 media=dict(mediaType="application/zip", pagesCount=args.pages, status="READY"))
@@ -491,6 +512,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path[0] != "books" or path[1] not in books:
             return self.send({}, code=404)
         book = path[1]
+        edition = edition_for(book)
         tail = path[2:]
         if not tail or tail in (["next"], ["previous"]):
             group = volumes[book.split("-")[0]]
@@ -508,9 +530,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     out.writestr("notes.txt", "No pages")
                     if mode == "corrupt":
                         for page in range(1, args.pages + 1):
-                            out.writestr(f"{page:03}.png", png(book, page, False) if page != 2 else b"bad")
+                            out.writestr(f"{page:03}.png", png(book, page, False, edition) if page != 2 else b"bad")
                 return self.send(buffer.getvalue(), "application/zip")
-            payload = archive(book)
+            payload = archive(book, edition)
             return self.send(payload[:len(payload)//2] if mode == "truncated" else payload,
                              "application/vnd.comicbook+zip")
         elif tail == ["thumbnail"]:
@@ -529,7 +551,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif tail[0] == "pages" and 1 <= int(tail[1]) <= args.pages:
             if delay_page and delay_page[:2] == (book, int(tail[1])) and tail[-1] != "thumbnail":
                 time.sleep(delay_page[2] / 1000)
-            return self.send(png(book, int(tail[1]), tail[-1] == "thumbnail"), "image/png")
+            return self.send(png(book, int(tail[1]), tail[-1] == "thumbnail", edition), "image/png")
         return self.send({}, code=404)
 
 
@@ -545,6 +567,8 @@ if __name__ == "__main__":
     parser.add_argument("--pages", type=int, default=24)
     parser.add_argument("--control", action="store_true", help="change running fixture and report current state")
     parser.add_argument("--page", metavar="SERIES-VOLUME:PAGE")
+    parser.add_argument("--edition", metavar="SERIES-VOLUME:1..9|off",
+                        help="change fileHash and show a small edition number above the page number for one book")
     parser.add_argument("--page-list", metavar="SERIES-VOLUME:MODE|off",
                         help="return a duplicate, short or swapped page list for one book")
     parser.add_argument("--delay-ms", type=int)
@@ -559,7 +583,7 @@ if __name__ == "__main__":
                         help="affect one applied POST or PATCH, e.g. readlists:lost or collections/1:missing")
     parser.add_argument("--fail-get", metavar="PATH|off", help="reply 503 to one list or series GET path")
     args = parser.parse_args()
-    settings = ("page", "page_list", "delay_ms", "delay_page", "offline", "disconnect", "file_mode",
+    settings = ("edition", "page", "page_list", "delay_ms", "delay_page", "offline", "disconnect", "file_mode",
                 "mark_fault", "list_fault", "fail_get")
     update = {k: v for k, v in vars(args).items() if k in settings and v is not None}
     if args.control:

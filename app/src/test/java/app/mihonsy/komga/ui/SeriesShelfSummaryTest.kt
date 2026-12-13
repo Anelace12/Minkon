@@ -26,6 +26,18 @@ class SeriesShelfSummaryTest {
     }
 
     @Test
+    fun offlineFiltersUseTheDisplayedPagesWithoutDroppingOtherVolumesOrChangingOrder() {
+        val all = books.reversed()
+        val reading = all.byReadingStatus(ReadFilter.InProgress)
+        assertEquals(listOf(12, 1), reading.map { it.number })
+        assertEquals(1, seriesShelfSummary(reading).position)
+        assertEquals(listOf(2), all.byReadingStatus(ReadFilter.Read).map { it.number })
+        assertEquals(29, all.byReadingStatus(ReadFilter.Unread).size)
+        assertEquals(emptyList<BookDto>(), reading.byReadingStatus(ReadFilter.Read))
+        assertEquals(books.reversed(), all.byReadingStatus(ReadFilter.All))
+    }
+
+    @Test
     fun countsAndPositionIncludeBothPartiallyReadVolumes() {
         val shelf = seriesShelfSummary(books)
         assertEquals(SeriesShelfSummary(1, 2, 29, books[11], 12), shelf)

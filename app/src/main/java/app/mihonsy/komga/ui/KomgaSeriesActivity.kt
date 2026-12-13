@@ -162,23 +162,25 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
     val loadScope = rememberCoroutineScope()
     val journal = remember(context) { ProgressJournal(context.applicationContext) }
     val downloadStore = remember(client) { KomgaDownloadStore(context.applicationContext, client.readerScope) }
-    var stored by remember(client, seriesId, readFilter) { mutableStateOf<Map<String, DownloadUiState>?>(null) }
+    var stored by remember(client, seriesId) { mutableStateOf<Map<String, DownloadUiState>?>(null) }
     val pending = remember(client) { androidx.compose.runtime.mutableStateMapOf<String, DownloadUiState>() }
     var replacement by remember(client, seriesId) { mutableStateOf<Pair<String, KomgaDownloadEntry>?>(null) }
     fun downloadState(id: String) = pending[id] ?: stored?.get(id)
 
     var refreshRevision by remember(client, seriesId) { androidx.compose.runtime.mutableIntStateOf(0) }
-    var directory by remember(client, seriesId, bookSort, readFilter) {
+    // The complete directory belongs to the account and series. A filter never needs a request.
+    var appliedSort by remember(client, seriesId) { mutableStateOf(bookSort) }
+    var directory by remember(client, seriesId) {
         mutableStateOf<SeriesDirectory?>(null)
     }
-    var error by remember(client, seriesId, bookSort, readFilter) { mutableStateOf<Int?>(null) }
+    var error by remember(client, seriesId, bookSort) { mutableStateOf<Int?>(null) }
     fun refresh() { refreshRevision++ }
 
-    LaunchedEffect(client, seriesId, bookSort, readFilter, refreshRevision) {
+    LaunchedEffect(client, seriesId, bookSort, refreshRevision) {
         error = null
         try {
             refreshSeriesDirectory(
-                client, seriesId, bookSort.komgaSort, readFilter.komgaValue, directory,
+                client, seriesId, bookSort.komgaSort, null, directory,
                 project = { entries ->
                     withContext(Dispatchers.IO) {
                         projectSeriesProgress(entries, client::bookUrl, journal::read) { urls ->
@@ -188,6 +190,10 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
                 },
                 publish = { directory = it },
             )
+            if (appliedSort != bookSort) {
+                appliedSort = bookSort
+                prefs.bookSort = bookSort.toPref()
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (ex: Exception) {
@@ -213,7 +219,8 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
     }
 
     val series = directory?.series
-    val books = directory?.books.orEmpty()
+    val allBooks = directory?.books.orEmpty()
+    val books = remember(allBooks, readFilter) { allBooks.byReadingStatus(readFilter) }
     val shelf = remember(books) { seriesShelfSummary(books) }
     val nextBook = shelf.target
     val marker = when {
@@ -228,11 +235,11 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
     } == true
     val hasHeader = !split && (!pinCounts || hasDetails)
 
-    LaunchedEffect(books, refreshRevision, client) {
+    LaunchedEffect(allBooks, refreshRevision, client) {
         if (directory == null) return@LaunchedEffect
         val before = stored
         val downloaded = withContext(Dispatchers.IO) {
-            books.associate { book ->
+            allBooks.associate { book ->
                 book.id to downloadStore.downloadState(downloadStore.getStatus(book.id))
             }
         }
@@ -307,7 +314,8 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
                 actions = {
                     if (error != null && directory != null) {
                         androidx.compose.material3.TextButton(onClick = ::refresh) {
-                            Text("${composeStringResource(R.string.load_failed_short)} · ${composeStringResource(R.string.retry)}")
+                            val failure = if (bookSort != appliedSort) R.string.series_sort_failed else R.string.load_failed_short
+                            Text("${composeStringResource(failure)} · ${composeStringResource(R.string.retry)}")
                         }
                     }
                     if (series != null) {
@@ -498,12 +506,11 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
         sortOptions = BookSortBy.entries.map {
             SortOptionUi(it.labelText(), it.prefKey, it.defaultDescending)
         },
-        currentSortKey = bookSort.sortBy.prefKey,
-        sortDescending = bookSort.descending,
+        currentSortKey = if (error == null) bookSort.sortBy.prefKey else appliedSort.sortBy.prefKey,
+        sortDescending = if (error == null) bookSort.descending else appliedSort.descending,
         onSortChange = { key, desc ->
             val next = BookSort(BookSortBy.fromPrefKey(key), desc)
-            bookSort = next
-            prefs.bookSort = next.toPref()
+            if (next == bookSort) refresh() else bookSort = next
         },
         readFilter = readFilter,
         onReadFilterChange = { readFilter = it },

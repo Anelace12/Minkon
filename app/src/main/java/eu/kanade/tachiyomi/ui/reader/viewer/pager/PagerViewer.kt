@@ -104,13 +104,15 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * 一次，同一页能被处理很多遍 —— 现象就是一翻到那张图就卡住。这里按「页号 + 视图高度」缓存
      * 处理后的字节，只付一次代价。
      */
-    private val widePageCache = object : android.util.LruCache<String, ByteArray>(MAX_WIDE_PAGE_CACHE_BYTES) {
-        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    internal data class WidePageKey(val identity: Any, val height: Int, val canvasColor: Int)
+
+    private val widePageCache = object : android.util.LruCache<WidePageKey, ByteArray>(MAX_WIDE_PAGE_CACHE_BYTES) {
+        override fun sizeOf(key: WidePageKey, value: ByteArray): Int = value.size
     }
 
-    fun cachedWidePage(key: String): ByteArray? = widePageCache.get(key)
+    internal fun cachedWidePage(key: WidePageKey): ByteArray? = widePageCache.get(key)
 
-    fun cacheWidePage(key: String, bytes: ByteArray) {
+    internal fun cacheWidePage(key: WidePageKey, bytes: ByteArray) {
         // 单页超过总量 1/4 就不进缓存，免得把一整本大图都顶出去。
         if (bytes.size <= MAX_WIDE_PAGE_CACHE_BYTES / 4) widePageCache.put(key, bytes)
     }
@@ -774,7 +776,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 viewHeight = viewHeight,
                 enhancementKey = enhancementKey,
             )
-            if (enhancementKey != readerPrefs.enhancementCacheKey()) {
+            if (!key.matches(page, extraPage) || enhancementKey != readerPrefs.enhancementCacheKey()) {
                 // This bitmap has not been shared with a holder or entered the cache.
                 result?.decodedBitmap?.recycle()
                 return null

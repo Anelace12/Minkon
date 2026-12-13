@@ -12,6 +12,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mihonsy.komga.data.KomgaApiClient
+import app.mihonsy.komga.data.KomgaFileVersion
 import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.backup.KomihoSync
 import app.mihonsy.komga.data.KomgaPreferences
@@ -63,6 +64,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.editCover
@@ -122,9 +124,7 @@ import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.time.Instant
 import java.util.Collections
-import java.util.Date
 import java.util.HashSet
 import app.mihonsy.komga.data.KomgaDbBridge
 import app.mihonsy.komga.data.includingOpenBook
@@ -397,7 +397,7 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private val restoredFrame = savedState.get<LongArray>("rendered_chapter_page")
     private var chapterId = -1L
-    @Volatile private var displayedChapterId: Long? = null
+    private val history = DisplayedChapterHistory()
 
     /**
      * The visible page index of the currently loaded chapter. Used to restore from process kill.
@@ -416,11 +416,6 @@ class ReaderViewModel @JvmOverloads constructor(
      * The chapter loader for the loaded manga. It'll be null until [manga] is set.
      */
     private var loader: ChapterLoader? = null
-
-    /**
-     * The time the chapter was started reading
-     */
-    private var chapterReadStartTime: Long? = null
 
     private var chapterToDownload: Download? = null
 
@@ -758,8 +753,11 @@ class ReaderViewModel @JvmOverloads constructor(
                         chapterId = initialChapter.chapter.id!!
                     }
                     val initialLoader = requireNotNull(loader)
-                    val requested = restoredPageIndex(restoredFrame, initialChapter.chapter.id, incognitoMode)
-                        ?: page.takeIf { initialChapter.chapter.id == initialChapterId }
+                    val requested = restoredPageIndex(restoredFrame, initialChapter.chapter.id, incognitoMode) {
+                        if (source is KomgaSource) {
+                            ProgressJournal(context).read(initialChapter.chapter.url).openingPosition
+                        } else null
+                    } ?: page.takeIf { initialChapter.chapter.id == initialChapterId }
                     val refreshUnopened = fromKomgaShelf && restoredFrame == null && initialChapter.chapter.id == initialChapterId
                     try {
                         loadChapter(initialLoader, initialChapter, requested, refreshUnopened = refreshUnopened)
@@ -920,13 +918,17 @@ class ReaderViewModel @JvmOverloads constructor(
         if (owner?.source == KomgaSource.ID) {
             val key = chapter.chapter.url
             val preloaded = chapter.state is ReaderChapter.State.Loaded
+            var verifiedFile: KomgaFileVersion? = null
             val fresh = coroutineScope {
                 val pending = if (refreshUnopened && !incognitoMode && isKomgaNetworkConnected) {
                     async(Dispatchers.IO) {
                         val context = Injekt.get<Application>()
                         ProgressJournal(context).unopenedDirectoryPosition(
                             key, owner.url, chapter.chapter.read || chapter.chapter.last_page_read > 0,
-                            onPageCount = { verifiedCount = it },
+                            onVerifiedBook = {
+                                verifiedCount = it.media.pagesCount
+                                verifiedFile = KomgaFileVersion.from(it)
+                            },
                         ) { KomgaSource(context).forUrlOrNull(key)?.apiClient() }
                     }
                 } else null
@@ -944,7 +946,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     verifiedCount = state.value.komgaDirectoryProgress[key]?.pageCount?.takeIf { it > 0 }
                         ?: KomgaNameCache.pageCount(chapter.chapter.memo)
                 }
-                (chapter.pageLoader as? KomgaPageLoader)?.reconcilePageCount(verifiedCount, preloaded)
+                (chapter.pageLoader as? KomgaPageLoader)?.reconcilePageCount(verifiedCount, preloaded, verifiedFile)
                 chapter.resumeFromDirectory(incognitoMode, fresh ?: state.value.komgaDirectoryProgress[key]?.position) {
                     ProgressJournal(Injekt.get<Application>()).read(it)
                 }
@@ -1038,8 +1040,6 @@ class ReaderViewModel @JvmOverloads constructor(
             logcat { "Loading ${chapter.chapter.url}" }
 
             syncReadingProgress()
-            updateHistory()
-            restartReadTimer()
 
             try {
                 loadChapter(loader, chapter)
@@ -1827,23 +1827,17 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     fun restartReadTimer() {
-        chapterReadStartTime = Instant.now().toEpochMilli()
+        history.resume(SystemClock.elapsedRealtime())
     }
 
-    /**
-     * Saves the chapter last read history if incognito mode isn't on.
-     */
-    suspend fun updateHistory() {
-        getCurrentChapter()?.let { readerChapter ->
-            if (incognitoMode || readerChapter.chapter.id != displayedChapterId) return@let
+    // Capture the last drawn chapter before dispatching IO. A toolbar switch can already
+    // have installed the next chapter while its first image is still loading.
+    fun updateHistory() {
+        history.pause(SystemClock.elapsedRealtime())?.let(::saveHistory)
+    }
 
-            val chapterId = readerChapter.chapter.id!!
-            val endTime = Date()
-            val sessionReadDuration = chapterReadStartTime?.let { endTime.time - it } ?: 0
-
-            upsertHistory.await(HistoryUpdate(chapterId, endTime, sessionReadDuration))
-            chapterReadStartTime = null
-        }
+    private fun saveHistory(snapshot: HistoryUpdate) {
+        progressWrites.submit { upsertHistory.await(snapshot) }
     }
 
     /**
@@ -2614,6 +2608,7 @@ class ReaderViewModel @JvmOverloads constructor(
             // A prepared off-screen holder can finish decoding before the scroll starts.
             // Keep the candidate until idle or replacement, without polling on every frame.
             if (viewer is PagerViewer && !viewer.showsPage(page)) return@doOnPreDraw
+            if (viewer is WebtoonViewer && !viewer.showsPage(page)) return@doOnPreDraw
             waitingForDraw = null
             if (renderedProgress.visiblePosition(page) != position || page.status is Page.State.Error) return@doOnPreDraw
             persistDrawnPage(page, position)
@@ -2626,7 +2621,6 @@ class ReaderViewModel @JvmOverloads constructor(
         val choice = renderedProgress.confirmServer(page)
         val second = renderedProgress.displayedSecond(page)
         val anchorSecondNumber = renderedProgress.anchorSecondNumber(page)
-        displayedChapterId = page.chapter.chapter.id
         var serverPageCount = 0
         if (!incognitoMode && manga?.source == KomgaSource.ID) {
             val chapter = page.chapter.chapter
@@ -2651,8 +2645,13 @@ class ReaderViewModel @JvmOverloads constructor(
                 bookmarkPage = page.chapter.chapter.id?.let { id -> BookmarkPage(id, page.index) },
             )
         }
-        if (!incognitoMode) displayedChapterId?.let { id ->
-            savedState["rendered_chapter_page"] = longArrayOf(id, (position.page - 1).toLong())
+        if (!incognitoMode) page.chapter.chapter.id?.let { id ->
+            history.displayed(id, SystemClock.elapsedRealtime())?.let(::saveHistory)
+            val count = page.chapter.pages?.size ?: 0
+            val atEnd = position.completed || anchorSecondNumber == count
+            savedState["rendered_chapter_page"] = longArrayOf(
+                id, (position.page - 1).toLong(), if (atEnd) count.toLong() else 0L,
+            )
         }
         progressWrites.submit {
             updateChapterProgress(page.chapter, page, position, anchorSecondNumber, choice, serverPageCount)

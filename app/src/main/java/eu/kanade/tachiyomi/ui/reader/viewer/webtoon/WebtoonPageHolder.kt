@@ -414,6 +414,9 @@ class WebtoonPageHolder(
         }
     }
 
+    internal fun showsPage(target: ReaderPage): Boolean =
+        page === target && decodedPage === target && frame.isShown && frame.getGlobalVisibleRect(Rect())
+
     internal fun checkOpeningDisplay() {
         if (!viewer.activity.isOpeningKomgaReader) return
         val currentPage = page ?: return

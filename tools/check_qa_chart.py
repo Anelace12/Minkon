@@ -13,7 +13,7 @@ from pathlib import Path
 from qa_komga import DIGITS
 
 
-def check_chart(png, book, page):
+def check_chart(png, book, page, edition=None):
     """Return an explanation for a mismatch or None for the expected chart."""
     if not re.fullmatch(r"[0-9]+-[0-9]+", book) or len(book) > 11 or not 1 <= page <= 999:
         return "Expected a numeric series-volume and a page from 1 through 999"
@@ -61,6 +61,8 @@ def check_chart(png, book, page):
 
     if not matches(book, 15, min(6, 46 // len(book)), True):
         return "Volume mismatch"
+    if edition is not None and (not 1 <= edition <= 9 or not matches(str(edition), 65, 4, False)):
+        return "Edition mismatch"
     if not matches(str(page), 90, 16, False):
         return "Page mismatch"
     if sample(14 + (page * 17) % 164, 197) > 84:
@@ -73,8 +75,9 @@ if __name__ == "__main__":
     parser.add_argument("screenshot", type=Path)
     parser.add_argument("book", help="Series and volume, for example 5-8")
     parser.add_argument("page", type=int)
+    parser.add_argument("--edition", type=int, choices=range(1, 10))
     args = parser.parse_args()
-    problem = check_chart(args.screenshot.read_bytes(), args.book, args.page)
+    problem = check_chart(args.screenshot.read_bytes(), args.book, args.page, args.edition)
     if problem:
         raise SystemExit(problem)
     print("Verified", args.book, args.page)

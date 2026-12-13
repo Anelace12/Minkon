@@ -291,6 +291,9 @@ class WebtoonViewer(
                 scrollDistance = newDistance
                 applyWebtoonPrefetch()
             }
+            // Decoding changes placeholder heights even when the set of attached items
+            // is unchanged and RecyclerView sends no scroll event.
+            if (recycler.childCount > 0 && !recycler.hasPendingAdapterUpdates()) onScrolled()
         }
     }
 
@@ -361,6 +364,7 @@ class WebtoonViewer(
      * preload of the destination chapter of the transition.
      */
     private fun onTransitionSelected(transition: ChapterTransition) {
+        activity.viewModel.clearVisibleKomgaPages()
         logcat { "onTransitionSelected: $transition" }
         val toChapter = transition.to
         if (toChapter != null) {
@@ -397,6 +401,14 @@ class WebtoonViewer(
         } else {
             logcat { "Page $page not found in adapter" }
         }
+    }
+
+    internal fun showsPage(page: ReaderPage): Boolean {
+        if (currentPage !== page) return false
+        val position = layoutManager.findLastEndVisibleItemPosition()
+        if (adapter.items.getOrNull(position) !== page) return false
+        val holder = recycler.findViewHolderForAdapterPosition(position) as? WebtoonPageHolder
+        return holder?.showsPage(page) == true
     }
 
     fun onScrolled(pos: Int? = null) {

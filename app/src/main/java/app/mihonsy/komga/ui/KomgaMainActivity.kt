@@ -2049,7 +2049,10 @@ private fun HomeTab(
 
     fun openBook(book: BookDto, local: Boolean = false) {
         scope.launch {
-            runCatching { KomgaReaderLauncher.open(context, client, book.id, book, localSummary = local) }.onFailure {
+            runCatching {
+                KomgaReaderLauncher.open(context, client, book.id, book, localSummary = local, returnToCaller = true)
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 android.widget.Toast.makeText(
                     context, R.string.dashboard_open_error, android.widget.Toast.LENGTH_LONG,
                 ).show()
@@ -2269,10 +2272,18 @@ private fun HomeContinueReadingRow(
     mode: String = "COMFORTABLE_GRID",
     onBookClick: (String, String) -> Unit,
 ) {
+    val app = LocalContext.current.applicationContext
+    val journal = remember(app) { ProgressJournal(app) }
+    val urls = remember(client, books) { books.mapTo(mutableSetOf()) { client.bookUrl(it.id) } }
+    val statuses by androidx.compose.runtime.key(journal, urls) {
+        remember { journal.observeSyncStatus(urls) }.collectAsState(initial = emptyMap())
+    }
     when (mode) {
         "LIST" -> HomeListColumn {
             books.forEach { b ->
-                HomeContinueReadingListItem(client, b, onClick = { onBookClick(b.id, KomgaTitles.book(b)) })
+                HomeContinueReadingListItem(client, b, statuses[client.bookUrl(b.id)]) {
+                    onBookClick(b.id, KomgaTitles.book(b))
+                }
             }
         }
         else -> {
@@ -2284,7 +2295,9 @@ private fun HomeContinueReadingRow(
                     minCellWidth = if (mode == "COMPACT_GRID") 80.dp else 100.dp,
                 ) { cellModifier ->
                     books.forEach { b ->
-                        HomeContinueReadingCard(client, b, cellModifier, compact = mode == "COMPACT_GRID", onClick = { onBookClick(b.id, KomgaTitles.book(b)) })
+                        HomeContinueReadingCard(
+                            client, b, statuses[client.bookUrl(b.id)], cellModifier, compact = mode == "COMPACT_GRID",
+                        ) { onBookClick(b.id, KomgaTitles.book(b)) }
                     }
                 }
             } else {
@@ -2293,7 +2306,9 @@ private fun HomeContinueReadingRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(books, key = { it.id }) { b ->
-                        HomeContinueReadingCard(client, b, cardModifier, compact = mode == "COMPACT_GRID", onClick = { onBookClick(b.id, KomgaTitles.book(b)) })
+                        HomeContinueReadingCard(
+                            client, b, statuses[client.bookUrl(b.id)], cardModifier, compact = mode == "COMPACT_GRID",
+                        ) { onBookClick(b.id, KomgaTitles.book(b)) }
                     }
                 }
             }
@@ -2302,7 +2317,14 @@ private fun HomeContinueReadingRow(
 }
 
 @Composable
-private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier: Modifier = Modifier.width(100.dp), compact: Boolean = false, onClick: () -> Unit) {
+private fun HomeContinueReadingCard(
+    client: KomgaApiClient,
+    b: BookDto,
+    status: KomgaProgressSyncStatus?,
+    modifier: Modifier,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
     Column(
         modifier = modifier
             .clickable { onClick() },
@@ -2332,21 +2354,7 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
                 }
             }
         }
-        val rp = b.readProgress
-        rp?.let {
-            val caption = if (b.media.pagesCount > 0) "${it.page} / ${b.media.pagesCount}" else "${it.page}"
-            Text(caption, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        }
-        if (rp != null && b.media.pagesCount > 0) {
-            LinearProgressIndicator(
-                drawStopIndicator = {},
-                progress = { (rp.page.toFloat() / b.media.pagesCount).coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 3.dp)
-                    .height(3.dp),
-            )
-        }
+        HomeReadingProgress(b, status)
         if (!compact) {
             ShelfBookTitle(b)
         }
@@ -2355,7 +2363,12 @@ private fun HomeContinueReadingCard(client: KomgaApiClient, b: BookDto, modifier
 
 /** LIST-mode item for continue-reading (thumbnail + title + thin progress). */
 @Composable
-private fun HomeContinueReadingListItem(client: KomgaApiClient, b: BookDto, onClick: () -> Unit) {
+private fun HomeContinueReadingListItem(
+    client: KomgaApiClient,
+    b: BookDto,
+    status: KomgaProgressSyncStatus?,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2377,22 +2390,33 @@ private fun HomeContinueReadingListItem(client: KomgaApiClient, b: BookDto, onCl
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             ShelfBookTitle(b, list = true)
-            val rp = b.readProgress
-        rp?.let {
-            val caption = if (b.media.pagesCount > 0) "${it.page} / ${b.media.pagesCount}" else "${it.page}"
-            Text(caption, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            HomeReadingProgress(b, status)
         }
-            if (rp != null && b.media.pagesCount > 0) {
-                LinearProgressIndicator(
-                    drawStopIndicator = {},
-                    progress = { (rp.page.toFloat() / b.media.pagesCount).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                        .height(3.dp),
-                )
+    }
+}
+
+@Composable
+private fun HomeReadingProgress(book: BookDto, status: KomgaProgressSyncStatus?) {
+    val page = book.readProgress?.page ?: return
+    val total = book.media.pagesCount
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (total > 0) "$page / $total" else "$page", style = MaterialTheme.typography.labelSmall)
+        if (status != null) {
+            val message = when (status) {
+                KomgaProgressSyncStatus.Pending -> R.string.dashboard_recent_not_synced
+                KomgaProgressSyncStatus.Conflict -> R.string.dashboard_recent_sync_conflict
             }
+            Text(composeStringResource(message), style = MaterialTheme.typography.labelSmall)
         }
+    }
+    if (total > 0) {
+        LinearProgressIndicator(
+            drawStopIndicator = {},
+            progress = { (page.toFloat() / total).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().padding(top = 3.dp).height(3.dp),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+        )
     }
 }
 
@@ -9439,6 +9463,10 @@ private data class RemoteRecents(
     val revision: Int,
 )
 
+// Keep an incomplete refresh out of both successful cache layers. A screen with no
+// previous snapshot can still display the resolved rows while offering a retry.
+private class IncompleteRecents(val partial: RemoteRecents, cause: Exception) : Exception(cause)
+
 private suspend fun dashboardLocal(
     context: Context,
     komgaConns: List<KomgaConnection>,
@@ -9616,17 +9644,14 @@ private suspend fun dashboardRemote(
         return series to KomgaDbBridge.ensureBook(client, manga.id, book, request = request)
     }
     val serverRecents = mutableListOf<DashboardRecent>()
-    var skipped = 0
+    var firstFailure: Exception? = null
     books.forEach { book ->
         val resolved = try {
             resolve(book)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        if (resolved == null) {
-            skipped++
+        } catch (failure: Exception) {
+            if (firstFailure == null) firstFailure = failure
             return@forEach
         }
         val (series, chapter) = resolved
@@ -9643,7 +9668,10 @@ private suspend fun dashboardRemote(
             openingPosition = if (chapter.url == client.bookUrl(book.id)) journal.read(chapter.url).localPosition else null,
         )
     }
-    if (books.isNotEmpty() && skipped == books.size) error("Could not resolve recent Komga books")
+    firstFailure?.let { cause ->
+        if (serverRecents.isEmpty()) throw cause
+        throw IncompleteRecents(RemoteRecents(serverRecents, emptyMap(), requestedAt, refreshTick), cause)
+    }
     val corrected = mutableMapOf<Long, Pair<String, Int>>()
     if (books.isEmpty()) {
         recentHistory.filterNot(KomgaNameCache::hasCatalog).forEach { row ->
@@ -9773,6 +9801,9 @@ private fun rememberRemoteRecents(
             restoreRemoteSnapshot(cache, disk, connection, query)?.let { cached = it }
             if (!localReady) return@LaunchedEffect
             cached = loadRemoteRecents(cache, disk, connection, query, history, refreshTick)
+        } catch (incomplete: IncompleteRecents) {
+            if (cached?.books.isNullOrEmpty()) cached = incomplete.partial
+            failure = shelfFailureMessage(incomplete.cause ?: incomplete)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (ex: Exception) {

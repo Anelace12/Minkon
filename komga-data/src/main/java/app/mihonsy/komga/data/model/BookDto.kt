@@ -18,6 +18,8 @@ data class BookDto(
     val media: MediaDto = MediaDto(),
     val metadata: BookMetadataDto = BookMetadataDto(),
     @SerialName("readProgress") val readProgress: ReadProgressDto? = null,
+    val fileHash: String? = null,
+    val fileLastModified: String? = null,
 )
 
 @Serializable

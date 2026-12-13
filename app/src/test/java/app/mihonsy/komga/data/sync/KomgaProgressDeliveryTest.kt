@@ -83,12 +83,14 @@ class KomgaProgressDeliveryTest {
             }
             coEvery { client.getBook("7", true) } returns sixthPage.copy(
                 media = MediaDto(pagesCount = 16),
+                fileHash = "new-edition",
                 readProgress = ReadProgressDto(page = target).takeIf { target > 0 },
             )
-            var count = 0
-            val checked = reader.unopenedDirectoryPosition(key, series, false, onPageCount = { count = it }) { client }
+            var verified: BookDto? = null
+            val checked = reader.unopenedDirectoryPosition(key, series, false, onVerifiedBook = { verified = it }) { client }
             assertEquals(Position(target), checked)
-            assertEquals(16, count)
+            assertEquals(16, verified?.media?.pagesCount)
+            assertEquals("new-edition", verified?.fileHash)
             delayed.complete(Unit)
             old.await()
             assertEquals(checked, reader.read(key).openingPosition)

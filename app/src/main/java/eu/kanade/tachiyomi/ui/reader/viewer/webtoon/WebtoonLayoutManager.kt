@@ -5,6 +5,10 @@ package androidx.recyclerview.widget
 import android.content.Context
 import androidx.recyclerview.widget.RecyclerView.NO_POSITION
 
+/** Count a visible ending or a strip covering the viewport, never a peek at the next strip. */
+internal fun isWebtoonReadingItem(start: Int, end: Int, childStart: Int, childEnd: Int): Boolean =
+    maxOf(start, childStart) < minOf(end, childEnd) && (childEnd <= end || childStart <= start)
+
 /**
  * Layout manager used by the webtoon viewer. Item prefetch is disabled because the extra layout
  * space feature is used which allows setting the image even if the holder is not visible,
@@ -31,7 +35,8 @@ class WebtoonLayoutManager(context: Context, extraLayoutSpace: Int) : LinearLayo
     }
 
     /**
-     * Returns the position of the last item whose end side is visible on screen.
+     * Extra layout space can include an entire previous page ending exactly at the top.
+     * A jump aligns the requested page with that edge, even for strips taller than the screen.
      */
     fun findLastEndVisibleItemPosition(): Int {
         ensureLayoutState()
@@ -46,7 +51,7 @@ class WebtoonLayoutManager(context: Context, extraLayoutSpace: Int) : LinearLayo
             val child = getChildAt(i)!!
             val childStart = callback.getChildStart(child)
             val childEnd = callback.getChildEnd(child)
-            if (childEnd <= end || childStart < start) {
+            if (isWebtoonReadingItem(start, end, childStart, childEnd)) {
                 return getPosition(child)
             }
         }

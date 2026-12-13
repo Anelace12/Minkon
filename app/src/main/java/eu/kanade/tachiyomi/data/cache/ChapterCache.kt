@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.cache
 
 import android.content.Context
 import android.text.format.Formatter
+import app.mihonsy.komga.data.KomgaFileVersion
 import com.jakewharton.disklrucache.DiskLruCache
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -30,7 +31,11 @@ import java.io.IOException
 /** Keep image identity and page order in the same disk entry. Unversioned lists keep
  * using their existing image keys, including when a server is unavailable. */
 @Serializable
-internal data class CachedPageList(val pages: List<Page>, val imageGeneration: String? = null)
+internal data class CachedPageList(
+    val pages: List<Page>,
+    val imageGeneration: String? = null,
+    val fileVersion: KomgaFileVersion? = null,
+)
 
 /**
  * Class used to create chapter cache

@@ -90,9 +90,8 @@ class PagerPreparedPage(
 )
 
 /**
- * 预处理结果 LRU 缓存（键 = ReaderPage 对象同一性 + 双页配对；容量 3 ≈ 前页/当前页/后页）。
- * ReaderPage 未覆写 equals/hashCode → Pair 作键即身份键；章节重载会生成新 Page 对象，
- * 天然不会命中旧条目，旧条目由 LRU 淘汰。
+ * 前页、当前页和后页的预处理结果。单页或配对的任一页换版后，
+ * 缓存与尚未完成的解码任务均保留原先的图像标识。
  */
 class PagerPreparedCache(
     private val maxSize: Int = 3,
@@ -100,9 +99,15 @@ class PagerPreparedCache(
 ) {
 
     private val lock = Any()
-    private val map = LinkedHashMap<Pair<ReaderPage, ReaderPage?>, PagerPreparedPage>(8, 0.75f, true)
+    private val map = LinkedHashMap<PageKey, PagerPreparedPage>(8, 0.75f, true)
 
-    fun key(page: ReaderPage, extraPage: ReaderPage?): Pair<ReaderPage, ReaderPage?> = page to extraPage
+    data class PageKey(val first: Any, val second: Any?, val index: Int) {
+        fun matches(page: ReaderPage, extra: ReaderPage?) =
+            first === page.renderIdentity && second === extra?.renderIdentity
+    }
+
+    fun key(page: ReaderPage, extraPage: ReaderPage?) =
+        PageKey(page.renderIdentity, extraPage?.renderIdentity, page.index)
 
     /**
      * Komiho (2026-10-25): 「这一页正在算」的单飞表。
@@ -113,7 +118,7 @@ class PagerPreparedCache(
      *
      * 现在两个入口都走 `PagerViewer.prepareShared()`：一个算、其他等结果。
      */
-    private data class InFlightKey(val pages: Pair<ReaderPage, ReaderPage?>, val enhancementKey: String)
+    private data class InFlightKey(val pages: PageKey, val enhancementKey: String)
 
     private val inFlight = HashMap<InFlightKey, CompletableDeferred<PagerPreparedPage?>>()
 
@@ -123,7 +128,7 @@ class PagerPreparedCache(
      * @return 非 null = 别人已在算，调用方应 `await()` 它的结果而不是重算。
      */
     fun beginInFlight(
-        key: Pair<ReaderPage, ReaderPage?>,
+        key: PageKey,
         enhancementKey: String,
         mine: CompletableDeferred<PagerPreparedPage?>,
     ): CompletableDeferred<PagerPreparedPage?>? = synchronized(lock) {
@@ -135,7 +140,7 @@ class PagerPreparedCache(
     }
 
     /** 结束登记并把结果广播给所有等待者。**必须在 finally 里调用**（含取消与异常）。 */
-    fun endInFlight(key: Pair<ReaderPage, ReaderPage?>, enhancementKey: String) {
+    fun endInFlight(key: PageKey, enhancementKey: String) {
         val (pending, result) = synchronized(lock) {
             val pending = inFlight.remove(InFlightKey(key, enhancementKey))
             pending to get(key)?.takeIf { it.enhancementKey == enhancementKey }
@@ -143,7 +148,7 @@ class PagerPreparedCache(
         pending?.complete(result)
     }
 
-    fun get(key: Pair<ReaderPage, ReaderPage?>): PagerPreparedPage? = synchronized(lock) {
+    fun get(key: PageKey): PagerPreparedPage? = synchronized(lock) {
         val value = map[key] ?: return null
         if (value.enhancementKey != enhancementKey()) {
             map.remove(key)
@@ -152,7 +157,7 @@ class PagerPreparedCache(
         value
     }
 
-    fun put(key: Pair<ReaderPage, ReaderPage?>, value: PagerPreparedPage) = synchronized(lock) {
+    fun put(key: PageKey, value: PagerPreparedPage) = synchronized(lock) {
         if (value.enhancementKey != enhancementKey()) return@synchronized
         // Komiho (2026-10-16): 可重试的降级结果（被抢占、没增强）**不入缓存** —— 见
         // [PagerPreparedPage.retryable]。收口在这个唯一写入口：两个写入者（预热 / holder）
@@ -160,7 +165,7 @@ class PagerPreparedCache(
         if (value.retryable) {
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(
                 "Waifu2xCache",
-                "drop-degraded page=${key.first.index} enhanceMs=${value.enhanceElapsedMillis}",
+                "drop-degraded page=${key.index} enhanceMs=${value.enhanceElapsedMillis}",
             )
         } else {
             map[key] = value
@@ -177,7 +182,7 @@ class PagerPreparedCache(
      * Komiho (2026-10-13): 作废指定条目。停顿补算（`PagerPageHolder.maybeReEnhance`）用：
      * 缓存里那份是**未增强**的位图，不删的话回翻再命中还是原图。
      */
-    fun remove(key: Pair<ReaderPage, ReaderPage?>) = synchronized(lock) { map.remove(key) }
+    fun remove(key: PageKey) = synchronized(lock) { map.remove(key) }
 
     fun clear() = synchronized(lock) { map.clear() }
 }

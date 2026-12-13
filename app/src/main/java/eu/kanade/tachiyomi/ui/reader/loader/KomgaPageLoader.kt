@@ -2,7 +2,9 @@ package eu.kanade.tachiyomi.ui.reader.loader
 
 import app.mihonsy.komga.source.KomgaSource
 import app.mihonsy.komga.data.KomgaDbBridge
+import app.mihonsy.komga.data.KomgaFileVersion
 import app.mihonsy.komga.data.KomgaNameCache
+import app.mihonsy.komga.data.KomgaPageListException
 import kotlinx.serialization.json.JsonPrimitive
 import eu.kanade.tachiyomi.data.cache.CachedPageList
 import eu.kanade.tachiyomi.data.cache.ChapterCache
@@ -21,6 +23,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uy.kohesive.injekt.Injekt
@@ -28,6 +32,7 @@ import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.UUID
 
 /** A selected page drives the window. Binding an adjacent holder never shifts it. */
@@ -51,7 +56,12 @@ internal class KomgaPageLoader(
     private val chapterKey = "${source.readerPartition}/${chapter.chapter.url}"
     private var imageKey = chapterKey
     private var legacyImageKey: String? = null
-    private var attemptedCount = 0
+    private var fileVersion: KomgaFileVersion? = null
+    private var attempted: Pair<Int, KomgaFileVersion?>? = null
+    private var pendingSnapshot: CachedPageList? = null
+    private var replacementTarget: Int? = null
+    private val retryLock = Mutex()
+    @Volatile private var stale: StalePages? = null
     internal var fetchedPageCount = 0
         private set
 
@@ -83,13 +93,23 @@ internal class KomgaPageLoader(
             cached(oldKey)?.also { legacyImageKey = it.imageKey(oldKey) }
         }
         val count = KomgaNameCache.pageCount(dbChapter.memo)
-        val selected = if (cachedList == null) {
-            attemptedCount = count
-            fetchPages()
+        val version = KomgaNameCache.fileVersion(dbChapter.memo)
+        fileVersion = cachedList?.fileVersion
+        val fresh = if (cachedList == null) {
+            attempted = count to version
+            fetchPages(version)
         } else {
-            refreshPages(cachedList.pages.size, count)?.also { legacyImageKey = null } ?: cachedList
+            refreshPages(cachedList.pages.size, count, version)
         }
+        if (fresh != null && fresh.pages.isNotEmpty()) {
+            stale = null
+            legacyImageKey = null
+            fetchedPageCount = fresh.pages.size
+            if (cachedList?.pages?.size == fresh.pages.size) pendingSnapshot = fresh else saveSnapshot(fresh)
+        }
+        val selected = fresh ?: requireNotNull(cachedList)
         imageKey = selected.imageKey(chapterKey)
+        fileVersion = selected.fileVersion
         return selected.pages.toReaderPages()
     }
 
@@ -97,7 +117,7 @@ internal class KomgaPageLoader(
 
     private fun CachedPageList.imageKey(base: String) = imageGeneration?.let { "$base/pages/$it" } ?: base
 
-    private suspend fun fetchPages(expected: Int? = null): CachedPageList {
+    private suspend fun fetchPages(version: KomgaFileVersion?): CachedPageList {
         val generation = networkGeneration()
         val pages = try {
             source.getPageList(chapter.chapter)
@@ -107,43 +127,56 @@ internal class KomgaPageLoader(
         currentCoroutineContext().ensureActive()
         // A replaced volume can keep the same page URLs while all their contents change.
         // Old prefetch jobs keep their own keys and can never fill the new page list.
-        val snapshot = CachedPageList(pages, imageGeneration = UUID.randomUUID().toString())
-        if (pages.isNotEmpty() && (expected == null || pages.size == expected)) {
-            val dbChapter = requireNotNull(chapter.chapter.toDomainChapter())
-            cache.putPageSnapshot(dbChapter.copy(url = chapterKey), snapshot)
-            fetchedPageCount = pages.size
-        }
-        return snapshot
+        return CachedPageList(pages, imageGeneration = UUID.randomUUID().toString(), fileVersion = version)
+    }
+
+    private fun saveSnapshot(snapshot: CachedPageList) {
+        val dbChapter = requireNotNull(chapter.chapter.toDomainChapter())
+        cache.putPageSnapshot(dbChapter.copy(url = chapterKey), snapshot)
     }
 
     /** A page list can predate a replacement under the same book ID. Only replace a usable
      * cached copy with a matching list. An unavailable server must not block offline opening. */
-    private suspend fun refreshPages(actual: Int, expected: Int): CachedPageList? {
-        if (expected <= 0 || actual == expected || attemptedCount == expected) return null
-        attemptedCount = expected
+    private suspend fun refreshPages(actual: Int, expected: Int, version: KomgaFileVersion?): CachedPageList? {
+        val count = expected.takeIf { it > 0 } ?: actual
+        if (actual == count && version?.requiresRefresh(fileVersion) != true) return null
+        if (attempted == (count to version)) return null
+        attempted = count to version
+        // Once a replacement is known, the old generation is read-only, even if
+        // the page endpoint is down while individual images are still available.
+        val replacement = StalePages(count, version, KomgaPageListException())
+        stale = replacement
         return try {
-            withTimeoutOrNull(1_000L) { fetchPages(expected).takeIf { it.pages.size == expected } }
+            val fresh = withTimeoutOrNull(1_000L) { fetchPages(version) }
+                ?: throw KomgaTransportException(SocketTimeoutException(), networkGeneration())
+            fresh.takeIf { it.pages.size == count }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            stale = replacement.copy(failure = failure)
             null
         }
     }
 
     /** A verified book response may arrive after getPages, or after neighbor preload.
      * Swap the entire loader before selection so old in-flight work cannot claim a new page. */
-    internal suspend fun reconcilePageCount(expected: Int, preloaded: Boolean) {
+    internal suspend fun reconcilePageCount(expected: Int, preloaded: Boolean, version: KomgaFileVersion? = null) {
         val previous = chapter.pages ?: return
-        if (preloaded) attemptedCount = 0
-        val fresh = refreshPages(previous.size, expected) ?: return
+        if (preloaded) attempted = null
+        val currentVersion = version ?: KomgaNameCache.fileVersion(chapter.chapter.memo)
+        val fresh = refreshPages(previous.size, expected, currentVersion) ?: return
+        val sameCount = previous.size == fresh.pages.size
+        if (!sameCount) saveSnapshot(fresh)
         val replacement = fresh.pages.toReaderPages().onEach { it.chapter = chapter }
         withContext(Dispatchers.Main.immediate) {
             if (isRecycled || chapter.pageLoader !== this@KomgaPageLoader || chapter.pages !== previous) {
                 return@withContext
             }
             chapter.pageLoader = KomgaPageLoader(chapter, source, cache, networkGeneration).also {
-                it.fetchedPageCount = expected
+                it.fetchedPageCount = fresh.pages.size
                 it.imageKey = fresh.imageKey(chapterKey)
+                it.fileVersion = fresh.fileVersion
+                if (sameCount) it.pendingSnapshot = fresh
             }
             chapter.requestedPage = chapter.requestedPage.coerceIn(replacement.indices)
             chapter.state = ReaderChapter.State.Loaded(replacement)
@@ -203,7 +236,7 @@ internal class KomgaPageLoader(
         val running = jobs[page.index]
         if (running?.job?.isActive == true && page.status !is Page.State.Error) return
         page.status = Page.State.Queue
-        pending[page.index] = Request(page)
+        pending[page.index] = Request(page, retry = true)
         drainRequests()
     }
 
@@ -212,7 +245,7 @@ internal class KomgaPageLoader(
         if (isRecycled || page.index !in visible) return false
         val fallback = page.status as? Page.State.Error ?: return false
         page.status = Page.State.Queue
-        pending[page.index] = Request(page, fallback)
+        pending[page.index] = Request(page, fallback, retry = true)
         drainRequests()
         return true
     }
@@ -286,14 +319,24 @@ internal class KomgaPageLoader(
     private fun start(request: Request) {
         val page = request.page
         val index = page.index
-        val key = "$imageKey/$index"
         val opening = index == openingIndex
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                if (request.retry && stale != null) retryPageList(page)
+                val key = "$imageKey/$index"
                 // Old images are read-only. New transfers always use the scoped key.
                 val existing = legacyImageKey?.let { "$it/$index" }
                     ?.takeIf { !cache.isImageInCache(key) && cache.isImageInCache(it) }
                 if (existing == null) transferPage(page, key)
+                // A refreshed table alone cannot replace a usable offline edition.
+                // Wait for the opening image, including on migration from unversioned caches.
+                if (index == (replacementTarget ?: openingIndex)) pendingSnapshot?.let { snapshot ->
+                    ensureActive()
+                    if (stale == null && snapshot.imageKey(chapterKey) == imageKey) {
+                        saveSnapshot(snapshot)
+                        pendingSnapshot = null
+                    }
+                }
                 synchronized(this@KomgaPageLoader) {
                     ensureActive()
                     page.stream = { readCachedPage(page, existing ?: key) }
@@ -319,6 +362,35 @@ internal class KomgaPageLoader(
         job.start()
     }
 
+    /** Never download into a known stale edition. A retry first has to recover a
+     * complete page table. A different page count needs a chapter reopen. */
+    private suspend fun retryPageList(page: ReaderPage) = retryLock.withLock {
+        val old = stale ?: return@withLock
+        val fresh = fetchPages(old.version)
+        val pages = chapter.pages ?: throw CancellationException()
+        if (fresh.pages.size != old.count || fresh.pages.size != pages.size) throw KomgaPageListException()
+        val context = currentCoroutineContext()
+        synchronized(this) {
+            context.ensureActive()
+            // An inserted half-page has its own stream and adapter slot. Like a
+            // changed page count, a split layout must be rebuilt on reopen.
+            if (stale !== old || chapter.pages !== pages || pages.any { it.hasSplitPage }) {
+                throw KomgaPageListException()
+            }
+            jobs.toMap().forEach { (index, job) -> if (index != page.index) cancel(job) }
+            pending.clear()
+            pages.forEach(ReaderPage::resetForReplacement)
+            imageKey = fresh.imageKey(chapterKey)
+            legacyImageKey = null
+            fileVersion = fresh.fileVersion
+            fetchedPageCount = fresh.pages.size
+            pendingSnapshot = fresh
+            replacementTarget = page.index
+            stale = null
+            select(anchor, visible.firstOrNull { it != anchor })
+        }
+    }
+
     private fun readCachedPage(page: ReaderPage, key: String) = openKomgaCachedPage(cache.getImageFile(key)) {
         synchronized(this) {
             if (isRecycled) return@synchronized false
@@ -334,6 +406,7 @@ internal class KomgaPageLoader(
     private suspend fun transferPage(page: ReaderPage, key: String) {
         cache.withImageWrite(key) {
             if (cache.isImageInCache(key)) return@withImageWrite
+            stale?.let { throw it.failure }
             val context = currentCoroutineContext()
             val generation = networkGeneration()
             synchronized(this) {
@@ -346,7 +419,15 @@ internal class KomgaPageLoader(
             }
             try {
                 source.transferReaderImage(page, networkFailure) { response, checkActive ->
-                    cache.putReaderImageToCache(key, response.body, networkFailure, checkActive)
+                    val type = (response.header("Content-Type") ?: response.body.contentType()?.toString())
+                        ?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+                    if (type == "text/html" || type == "application/xhtml+xml" ||
+                        type.endsWith("/json") || type.endsWith("+json")
+                    ) throw IOException("Expected a page image")
+                    cache.putReaderImageToCache(key, response.body, networkFailure) {
+                        checkActive()
+                        stale?.let { throw it.failure }
+                    }
                 }
             } catch (error: HttpException) {
                 // Only transport and HTTP failures enter the existing foreground retry loop.
@@ -364,7 +445,8 @@ internal class KomgaPageLoader(
         scope.cancel()
     }
 
-    private data class Request(val page: ReaderPage, val previousError: Page.State.Error? = null)
+    private data class StalePages(val count: Int, val version: KomgaFileVersion?, val failure: Exception)
+    private data class Request(val page: ReaderPage, val previousError: Page.State.Error? = null, val retry: Boolean = false)
     private data class RunningRequest(val request: Request, val job: Job)
 }
 

@@ -17,6 +17,24 @@ class ReaderTitleNamesTest {
     )
 
     @Test
+    fun readProgressAndMetadataAreNotFileVersions() {
+        val book = Json.decodeFromString<BookDto>(
+            """{"id":"7","name":"scan","fileHash":"abc","fileLastModified":"2026-01-01T00:00:00Z","sizeBytes":42,
+                "readProgress":{"page":1,"lastModified":"later"}}""",
+        )
+        val saved = KomgaNameCache.book(empty, book)
+        val file = KomgaNameCache.fileVersion(Json.decodeFromString<JsonObject>(saved.toString()))
+        assertEquals(KomgaFileVersion("abc", "2026-01-01T00:00:00Z", 42), file)
+        assertNull(KomgaFileVersion.from(book.copy(fileHash = " ", fileLastModified = null, sizeBytes = 0)))
+        assertTrue(KomgaFileVersion("def").requiresRefresh(file))
+        assertFalse(KomgaFileVersion("abc", "new time").requiresRefresh(file))
+        assertFalse(KomgaFileVersion(bytes = 42).requiresRefresh(file))
+        assertTrue(KomgaFileVersion(bytes = 43).requiresRefresh(file))
+        assertTrue(KomgaFileVersion(modified = "new time", bytes = 42).requiresRefresh(file))
+        assertTrue(KomgaFileVersion("abc").requiresRefresh(KomgaFileVersion(bytes = 42)))
+    }
+
+    @Test
     fun catalogAndArchiveNamesDoNotOverwriteEachOther() {
         val saved = KomgaNameCache.book(empty, online)
         assertEquals(KomgaNameCache.ReaderTitles("星海", "潮汐 / The Tide"),

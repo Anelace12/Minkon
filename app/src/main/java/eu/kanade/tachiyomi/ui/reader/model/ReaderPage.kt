@@ -31,6 +31,19 @@ open class ReaderPage(
 
     open lateinit var chapter: ReaderChapter
 
+    // A recovered edition can reuse a slot. Keep the identity independent of
+    // the page so cached bytes cannot pin an entire chapter.
+    @Volatile internal var renderIdentity = Any()
+        private set
+
+    @Volatile internal var hasSplitPage = false
+
+    internal fun resetForReplacement() {
+        stream = null
+        status = State.Queue
+        renderIdentity = Any()
+    }
+
     /** Value to check if a page is too wide to be doubled up */
     var fullPage: Boolean = false
         set(value) {
