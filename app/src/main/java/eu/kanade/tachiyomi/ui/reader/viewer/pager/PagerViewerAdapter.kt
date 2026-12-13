@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlinx.coroutines.delay
 import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.core.common.util.system.logcat
+import java.util.IdentityHashMap
 
 /**
  * Pager adapter used by this [viewer] to where [ViewerChapters] updates are posted.
@@ -31,10 +32,10 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
      */
     private var subItems: MutableList<ReaderItem> = mutableListOf()
 
-    /**
-     * Holds preprocessed items so they don't get removed when changing chapter
-     */
-    private var preprocessed: MutableMap<Int, InsertPage> = mutableMapOf()
+    // A book replacement can reuse both the chapter ID and the page index.
+    // Only the original page owns its second half.
+    private val splitPages = IdentityHashMap<ReaderPage, InsertPage>()
+    private val splitting get() = viewer.config.dualPageSplitActive && !viewer.config.dualPageRotateToFit
 
     var nextTransition: ChapterTransition.Next? = null
         private set
@@ -77,25 +78,27 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
             newItems.add(ChapterTransition.Prev(chapters.currChapter, chapters.prevChapter))
         }
 
-        var insertPageLastPage: InsertPage? = null
+        if (splitting) {
+            splitPages.keys.removeAll { parent ->
+                val owner = parent.chapter
+                (owner !== chapters.prevChapter && owner !== chapters.currChapter && owner !== chapters.nextChapter) ||
+                    owner.pages?.getOrNull(parent.index) !== parent
+            }
+        } else {
+            splitPages.clear()
+        }
 
-        // Add current chapter.
-        val currPages = chapters.currChapter.pages
-        if (currPages != null) {
-            val pages = currPages.toMutableList()
-
-            val lastPage = pages.last()
-
-            // Insert preprocessed pages into current page list
-            preprocessed.keys.sortedDescending()
-                .forEach { key ->
-                    if (lastPage.index == key) {
-                        insertPageLastPage = preprocessed[key]
-                    }
-                    preprocessed[key]?.let { pages.add(key + 1, it) }
-                }
-
-            newItems.addAll(pages)
+        // Coming back from the following book enters the last page on its second half.
+        // Rebuilding the current book must not jump the reader to its end.
+        val selected = joinedItems.getOrNull(viewer.pager.currentItem)?.first
+        val lastHalf = chapters.currChapter.pages?.lastOrNull()?.let { last ->
+            if (currentChapter != null && currentChapter === chapters.nextChapter &&
+                (selected === last || selected is ChapterTransition.Prev && selected.to === chapters.currChapter)
+            ) splitPages[last] else null
+        }
+        chapters.currChapter.pages?.forEach { page ->
+            newItems.add(page)
+            splitPages[page]?.let(newItems::add)
         }
 
         currentChapter = chapters.currChapter
@@ -114,11 +117,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
 
         chapters.nextChapter?.pages?.let(newItems::addAll)
 
-        // Resets double-page splits, else insert pages get misplaced
-        subItems.filterIsInstance<InsertPage>().also { subItems.removeAll(it) }
-
-        preprocessed = mutableMapOf()
-        subItems = newItems.toMutableList()
+        subItems = newItems
 
         var useSecondPage = false
         if (shifted != viewer.config.shiftDoublePage || (doubledUp != viewer.config.doublePages && doubledUp)) {
@@ -130,10 +129,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         doubledUp = viewer.config.doublePages
         setJoinedItems(useSecondPage)
 
-        // Will skip insert page otherwise
-        if (insertPageLastPage != null) {
-            viewer.moveToPage(insertPageLastPage)
-        }
+        lastHalf?.let(viewer::moveToPage)
     }
 
     /**
@@ -177,46 +173,32 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         return POSITION_NONE
     }
 
-    fun onPageSplit(currentPage: Any?, newPage: InsertPage) {
-        if (currentPage !is ReaderPage) return
+    fun onPageSplit(currentPage: ReaderPage, newPage: InsertPage) {
+        if (!splitting || newPage.parent !== currentPage || splitPages.containsKey(currentPage)) return
+        val currentIndex = joinedItems.indexOfFirst { it.first === currentPage }
+        if (currentIndex < 0 || currentPage.chapter.pages?.getOrNull(currentPage.index) !== currentPage) return
 
-        val currentIndex = joinedItems.indexOfFirst { it.first == currentPage }
+        splitPages[currentPage] = newPage
+        if (currentPage.chapter !== currentChapter) return
 
-        // Put aside preprocessed pages for next chapter so they don't get removed when changing chapter
-        if (currentPage.chapter.chapter.id != currentChapter?.chapter?.id) {
-            preprocessed[newPage.index] = newPage
-            return
-        }
-
-        val placeAtIndex = when (viewer) {
-            is L2RPagerViewer,
-            is VerticalPagerViewer,
-            -> currentIndex + 1
-            else -> currentIndex
-        }
-
-        // It will enter a endless cycle of insert pages
-        if (viewer is R2LPagerViewer && placeAtIndex - 1 >= 0 && joinedItems[placeAtIndex - 1].first is InsertPage) {
-            return
-        }
-
-        // Same here it will enter a endless cycle of insert pages
-        if (joinedItems[placeAtIndex].first is InsertPage) {
-            return
-        }
-
+        val placeAtIndex = if (viewer is R2LPagerViewer) currentIndex else currentIndex + 1
         joinedItems.add(placeAtIndex, newPage to null)
-
         notifyDataSetChanged()
     }
 
     fun cleanupPageSplit() {
-        val insertPages = joinedItems.filter { it.first is InsertPage }
-        joinedItems.removeAll(insertPages)
+        splitPages.clear()
+        val selected = joinedItems.getOrNull(viewer.pager.currentItem)?.first
+        val anchor = (selected as? InsertPage)?.parent ?: selected
+        subItems.removeAll { it is InsertPage }
+        if (!joinedItems.removeAll { it.first is InsertPage }) return
         notifyDataSetChanged()
+        val restored = joinedItems.indexOfFirst { it.first === anchor }
+        if (restored >= 0 && restored != viewer.pager.currentItem) viewer.pager.setCurrentItem(restored, false)
     }
 
     fun refresh() {
+        if (!splitting && splitPages.isNotEmpty()) cleanupPageSplit()
         readerThemedContext = viewer.activity.createReaderThemeContext()
     }
 
@@ -362,7 +344,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
             else -> joinedItems.indexOfFirst { it.first == newPage || it.second == newPage }
         }
 
-        viewer.pager.setCurrentItem(index, false)
+        if (index >= 0) viewer.pager.setCurrentItem(index, false)
     }
 
     fun splitDoublePages(current: ReaderPage) {

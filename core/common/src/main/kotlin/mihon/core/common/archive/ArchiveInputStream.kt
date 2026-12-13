@@ -64,22 +64,14 @@ class ArchiveInputStream private constructor(
     constructor(source: RandomAccessSource, encrypted: Boolean) : this(1, 0, 0, source, encrypted)
     // SY <--
 
-    private fun read(buffer: ByteBuffer) {
-        buffer.clear()
-        Archive.readData(archive, buffer)
-        buffer.flip()
-    }
-
     override fun read(): Int {
-        read(oneByteBuffer)
-        return if (oneByteBuffer.hasRemaining()) oneByteBuffer.get().toUByte().toInt() else -1
+        oneByteBuffer.clear()
+        Archive.readData(archive, oneByteBuffer)
+        return if (oneByteBuffer.position() == 0) -1 else oneByteBuffer.get(0).toUByte().toInt()
     }
 
-    override fun read(b: ByteArray, off: Int, len: Int): Int {
-        val buffer = ByteBuffer.wrap(b, off, len)
-        read(buffer)
-        return if (buffer.hasRemaining()) buffer.remaining() else -1
-    }
+    override fun read(b: ByteArray, off: Int, len: Int): Int =
+        readArchiveRange(b, off, len) { Archive.readData(archive, it) }
 
     override fun close() {
         synchronized(lock) {
@@ -110,11 +102,10 @@ class ArchiveInputStream private constructor(
     // SY -->
     /**
      * 回调式读取的共享状态：libarchive 的 Read/Seek/Skip 回调都操作同一个 [position]。
-     * [buffer]/[scratch] 复用，避免每页大量分配。
+     * 复用回调缓冲，直接从随机读取结果拷贝一次。
      */
     private class CallbackState(val source: RandomAccessSource) {
         val buffer = ByteBuffer.allocate(READ_CHUNK)
-        val scratch = ByteArray(READ_CHUNK)
         var position = 0L
     }
 
@@ -123,10 +114,7 @@ class ArchiveInputStream private constructor(
             val st = data ?: error("null client data")
             st.buffer.clear()
             val bytes = st.source.read(st.position, READ_CHUNK)
-            if (bytes.isNotEmpty()) {
-                System.arraycopy(bytes, 0, st.scratch, 0, bytes.size)
-                st.buffer.put(st.scratch, 0, bytes.size)
-            }
+            st.buffer.put(bytes)
             st.buffer.flip()
             st.position += bytes.size
             return st.buffer
@@ -171,4 +159,19 @@ class ArchiveInputStream private constructor(
         }
     }
     // SY <--
+}
+
+// Archive.readData advances the position. Clearing a wrapped buffer would expose
+// the entire destination to libarchive, including bytes before the offset.
+internal inline fun readArchiveRange(
+    bytes: ByteArray,
+    offset: Int,
+    length: Int,
+    transfer: (ByteBuffer) -> Unit,
+): Int {
+    val target = ByteBuffer.wrap(bytes, offset, length) // validate even an empty range
+    if (length == 0) return 0
+    transfer(target)
+    val count = target.position() - offset
+    return if (count == 0) -1 else count
 }

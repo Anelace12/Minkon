@@ -1114,10 +1114,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(KOMIHA_REBUILD_TAG, "rebuild adapter (coalesced)")
             // Komiho: 重建会换掉所有 holder，先收尾翻书会话（同 setChaptersInternal）。
             pageFlip.end()
-            val currentItem = pager.currentItem
             preparedCache.clear() // SY: 图像配置变更（分割/裁剪/背景等）后旧结果全部失效
             clearWidePageCache()
             adapter.refresh()
+            val currentItem = pager.currentItem
             pager.adapter = adapter
             pager.setCurrentItem(currentItem, false)
         }

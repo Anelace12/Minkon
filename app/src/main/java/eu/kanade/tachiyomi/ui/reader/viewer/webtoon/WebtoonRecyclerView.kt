@@ -257,7 +257,7 @@ class WebtoonRecyclerView @JvmOverloads constructor(
             if (immediateTapDownTimes.remove(ev.downTime)) {
                 return false
             }
-            if (!tapDuringManualScroll) {
+            if (isAttachedToWindow && !tapDuringManualScroll) {
                 tapListener?.invoke(ev)
             }
             return false
