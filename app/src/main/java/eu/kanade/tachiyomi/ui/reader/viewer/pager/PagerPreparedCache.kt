@@ -473,16 +473,19 @@ object PagerPagePreparer {
     ): PagerPreparedPage? {
         val config = viewer.config
         if (!config.dualPageSplitActive || config.dualPageRotateToFit || config.imageCropBorders ||
-            config.automaticBackground || enhancementMode != 0 || Injekt.get<ReaderPreferences>().denoiseLevel.get() != 0 ||
-            !source.rangeEquals(0, jpegHeader)
+            config.automaticBackground || enhancementMode != 0 || Injekt.get<ReaderPreferences>().denoiseLevel.get() != 0
         ) return null
         val ui = Injekt.get<UiPreferences>()
         if (!ui.isEinkModeActive) return null
+        val type = ImageUtil.findImageType { source.peek().inputStream() }
+        val jpeg = type == ImageUtil.ImageType.JPEG
+        if (!jpeg && type != ImageUtil.ImageType.PNG) return null
         val side = splitSideFor(viewer, page)
         val gamma = ToneCurveLut.appliesAtDecode() && Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
         val bitmap: Bitmap?
         val region: Rect?
         if (ui.isEinkGrayscaleActive || gamma) {
+            if (!jpeg) return null
             // Keep filtering and sampling in the existing Coil pipeline.
             bitmap = maybePreDecodeEnhanced(
                 viewer, source, false, enhancementMode, false, page.index, page.skipEnhance, side,
@@ -493,8 +496,10 @@ object PagerPagePreparer {
             val (width, height) = ImageUtil.readImageSize { source.peek().inputStream() } ?: return null
             if (width <= height) return null
             val columns = splitColumns(width, side)
-            region = Rect(columns.first, 0, columns.last + 1, height)
-            bitmap = null
+            val bounds = Rect(columns.first, 0, columns.last + 1, height)
+            bitmap = decodeSplitBitmap(viewer.activity, source, bounds)
+            if (bitmap == null && !jpeg) return null
+            region = if (bitmap == null) bounds else null
         }
         return PagerPreparedPage(
             source = if (region != null) source else Buffer(),
@@ -510,8 +515,6 @@ object PagerPagePreparer {
             layoutApplied = true,
         )
     }
-
-    private val jpegHeader = okio.ByteString.of(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())
 
     private fun splitInHalfPure(viewer: PagerViewer, page: ReaderPage, imageSource: BufferedSource): BufferedSource =
         ImageUtil.splitInHalf(imageSource, splitSideFor(viewer, page), 0)

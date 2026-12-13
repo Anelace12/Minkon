@@ -329,14 +329,29 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private var ownsTiles = false
+    private var discarded = false
 
-    // Only a discarded pager item may release these tiles. Cached bitmaps can still
-    // belong to other holders. Avoid taking the decoder lock during load or zoom.
+    // A discarded pager item is never reused. Silence its late ready/error callbacks,
+    // including when another holder already displays the same physical page.
     internal fun releaseFinishedTiles() {
+        discarded = true
         val image = pageView as? SubsamplingScaleImageView ?: return
-        if (ownsTiles && image.isImageLoaded && image.scale <= image.minScale) {
-            image.recycle()
-            ownsTiles = false
+        image.setOnImageEventListener(null)
+        if (!ownsTiles) return
+        if (image.isImageLoaded) {
+            if (image.scale <= image.minScale) image.recycle()
+        } else {
+            // Avoid blocking the UI on an in-flight decoder lock. A detached View
+            // can no longer drain View.post, so defer cleanup on the main looper.
+            image.setOnImageEventListener(
+                object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
+                    override fun onImageLoaded() {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            if (image.isImageLoaded && image.scale <= image.minScale) image.recycle()
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -550,6 +565,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         data: Any,
         config: Config,
     ) = (pageView as? SubsamplingScaleImageView)?.apply {
+        if (discarded) return@apply
         setDoubleTapZoomDuration(config.zoomDuration.getSystemScaledDuration())
         setMinimumScaleType(config.minimumScaleType)
         setMinimumDpi(1) // Just so that very small image will be fit for initial load
@@ -577,7 +593,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 isVisible = true
             }
             is BitmapDrawable -> {
-                setImage(ImageSource.bitmap(data.bitmap))
+                setImage(ImageSource.cachedBitmap(data.bitmap))
                 isVisible = true
             }
             // MihonSY: when enhancement is on, decode through Coil so the enhancer

@@ -12,10 +12,10 @@ import java.io.FileNotFoundException
 class KomgaPageRequestTest {
 
     @Test
-    fun adjacentTurnsExtendTheWindowAndJumpsRestoreTheOpeningBudget() {
+    fun openingAndAdjacentTurnsHaveFourAheadButJumpsStayBounded() {
         val indices = 0..30
         val opening = KomgaReadAhead().move(emptySet(), setOf(10), indices)
-        assertEquals(listOf(10, 11, 12, 9), opening.window(setOf(10), false).toList())
+        assertEquals(listOf(10, 11, 12, 9, 13, 14), opening.window(setOf(10), false).toList())
         val turn = opening.move(setOf(10), setOf(11), indices)
         assertEquals(listOf(11, 12, 13, 14, 15, 10), turn.window(setOf(11), false).toList())
         assertEquals(setOf(11), turn.window(setOf(11), true))
@@ -23,6 +23,19 @@ class KomgaPageRequestTest {
         val jump = turn.move(setOf(11), setOf(24), indices)
         assertEquals(listOf(25, 26), jump.ahead)
         assertEquals(false, jump.sequential)
+    }
+
+    @Test
+    fun openingKeepsPreviousPagePriorityAndOnlyFillsExtraSlotsWhenIdle() {
+        val opening = KomgaReadAhead().move(emptySet(), setOf(10), 0..20)
+        val visible = setOf(10)
+        val pending = setOf(9, 13, 14)
+        assertEquals(false, opening.sequential)
+        assertEquals(9, nextKomgaPageRequest(pending, emptySet(), visible, false, ahead = opening.priority))
+        assertNull(nextKomgaPageRequest(pending, setOf(12), visible, false, ahead = opening.priority))
+        assertEquals(13, nextKomgaPageRequest(pending - 9, emptySet(), visible, false, ahead = opening.priority))
+        assertEquals(visible, opening.window(visible, paused = true))
+        assertEquals(listOf(1, 2), KomgaReadAhead().move(emptySet(), setOf(0), 0..2).priority)
     }
 
     @Test

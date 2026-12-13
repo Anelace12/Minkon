@@ -309,7 +309,7 @@ internal class KomgaPageLoader(
             val index = nextKomgaPageRequest(
                 pending.keys, jobs.keys, visible, prefetchPaused,
                 openingIndex = openingIndex.takeUnless { openingFinished },
-                ahead = readAhead.ahead,
+                ahead = readAhead.priority,
                 parallel = parallel,
             ) ?: return
             start(checkNotNull(pending.remove(index)))
@@ -471,7 +471,12 @@ internal class KomgaReadAhead(
     val sequential: Boolean = false,
     val ahead: List<Int> = emptyList(),
     private val behind: Int? = null,
+    opening: Boolean = false,
 ) {
+    // After the opening image, keep the old order for the two nearest pages
+    // and the previous page. Use idle time to fill the rest of the forward window.
+    val priority = if (opening) ahead.take(2) + listOfNotNull(behind) + ahead.drop(2) else ahead
+
     fun move(previous: Set<Int>, selected: Set<Int>, indices: IntRange): KomgaReadAhead {
         if (previous == selected) return this
         val step = when {
@@ -483,17 +488,18 @@ internal class KomgaReadAhead(
         val first = if (step > 0) selected.min() else selected.max()
         val last = if (step > 0) selected.max() else selected.min()
         val adjacent = first - step in previous
-        val distance = if (adjacent) 4 else 2
+        val distance = if (previous.isEmpty() || adjacent) 4 else 2
         return KomgaReadAhead(
             step,
             adjacent,
             (1..distance).map { last + it * step }.filter { it in indices },
             (first - step).takeIf { it in indices },
+            opening = previous.isEmpty(),
         )
     }
 
     fun window(visible: Set<Int>, paused: Boolean): Set<Int> =
-        if (paused || visible.isEmpty()) visible else visible + ahead + listOfNotNull(behind)
+        if (paused || visible.isEmpty()) visible else visible + priority + listOfNotNull(behind)
 }
 
 // Select from the live window whenever a transfer finishes or the reader turns a page.
