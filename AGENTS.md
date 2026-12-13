@@ -3,7 +3,7 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.1`（`versionCode 26`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.1 版本说明](release-notes/v0.7.1.md)
+当前构建版本为 Minkon `0.7.2-dev`（`versionCode 27`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.2-dev 版本说明](release-notes/v0.7.2-dev.md)
 <!-- project-versions:end -->
 
 ## 阅读体验优先级
@@ -64,13 +64,14 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 - 离线替换检查空包、缺页、损坏图片、截断文件、错误网页和中途取消。记录替换前后 SHA-256、可用数量及残留文件。旧索引缺少总数时只展示已下载数。短屏用 640 × 320 dp、英文 1.3 倍字复查定位、多选、结果提示、书签和带数字键盘的跳页。
 - UI 改前、改后、关键操作和异常截图按 `docs/ui-qa/<迭代>/{emulator,device}/` 分类，文件名含设备、提交或 APK 哈希前缀、界面和状态。索引记录系统、固件、ABI、模式、样本、完整 SHA-256、步骤、预期和观察。移除地址、凭据与个人书目。
 - 合成书的整页截图可用 `python3 tools/check_qa_chart.py <PNG> 5-8 64` 核对图内卷号、页号和位置标记，再单独检查页脚及服务器记录。要求 ImageMagick 7、竖屏单页、正色、未裁切并收起菜单。用 `python3 tools/test_qa_chart.py` 检查正反样本。跨卷时把菜单切卷和卷内翻页的应用帧分开统计。
+- [大图快翻](docs/ui-qa/v0.7.2-dev/README.md)用 `tools/qa_komga.py --series 28 --pages 32 --scan 25-1:wide --scan 26-1:single --scan 27-1:mixed` 预生成 JPEG。拆页后右半张有黑方块，左半张没有。已知宽图可用 `tools/check_qa_chart.py` 的 `--half right` 或 `--half left` 核对。按图中数字、方块、页脚和进度核对方向及落点。灰阶量化开关分别走位图和分块解码，须分开验收。
 - 性能对照固定设备、固件、供电、显示模式、素材和缓存状态。区分冷启动、开卷、预取命中和需加载翻页，报告样本量、中位数、P95、失败数、请求量及内存。用 `KomgaStartup`、`MinkonFrame` 和 `dumpsys gfxinfo` 核对应用帧，实体刷新方向和残影单独目视。[历史采样命令](docs/releases/agents-v0.4.0.md#性能定位和优化)
 
 分页与条漫共用 [ReaderPageKeys](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageKeys.kt)。在阅读工具栏展开和隐藏时分别验证按下、松开及长按。标准模式开启动画，从第 32 页开始每 300 毫秒独立按一次向前翻页键，10 次应到第 42 页。再连续前进 8 页、回翻 6 页，停手后核对图中页码、页脚和退出后的服务器进度。用尚未预载邻卷的 64 页合成卷，从第 59 页以 300 毫秒间隔前进两次。确认预载完成后显示第 61 页，再翻过卷末过渡页。关闭音量键翻页后音量键应交给系统，独立翻页键仍可翻页。
 
 ## 真机边界
 
-- 日常回归保留 Air 3 Pro 正式包 `app.minkon.reader`，只使用独立调试包 `app.minkon.reader.debug`。用户另行批准的独立调试安装仅限获批当轮。用 `adb devices -l` 确认目标，所有操作指定 `-s SERIAL`。签名不符时保留原安装和数据。
+- 日常回归保留 Air 3 Pro 正式包 `app.minkon.reader`，只使用独立调试包 `app.minkon.reader.debug`。用户已长期授权后续各轮更新这台设备上的独立调试版，无需逐轮询问。用 `adb devices -l` 确认目标，所有操作指定 `-s SERIAL`。核对包名和版本，确认与已装调试包签名一致后，用 `install -r` 保留数据更新，回读 APK 哈希和首次安装时间。此授权不包括卸载、清空数据、正式包升级或扩大真实书库测试范围。签名不符时保留原安装和数据。
 - 真实书库仅允许打开「样本 A」「样本 B」。在「最近」严禁复用固定坐标，每次开卷前重新执行 `uiautomator dump`，动态匹配本地授权清单中的标题节点，未匹配立即中止。
 - 未获授权不得清空数据、变更设备级网络设置。测试结束复原网络、显示、阅读设置和临时端口映射。正式包覆盖升级、干净安装在隔离的 ARM 模拟器验证。真机正式升级仅限用户明确授权的当次发行，核实旧包、签名、版本和设备后使用 `install -r`，记录首次安装时间与回读哈希。
 

@@ -2,6 +2,7 @@
 """Loopback-only Komga subset for disposable Minkon tests. No real credentials needed.
 
     python3 tools/qa_komga.py --port 25600
+    python3 tools/qa_komga.py --pages 64 --scan 1-1:wide --scan 2-1:single --scan 2-2:mixed
     adb -s SERIAL reverse tcp:25600 tcp:25600
     # In Minkon Debug use HTTP, host 127.0.0.1, port 25600, optional path /komga.
     python3 tools/qa_komga.py --control --page 1-1:8 --delay-ms 500
@@ -31,6 +32,10 @@ Use --file-mode error, empty, truncated or corrupt to test failed replacement of
 --page-list alters only the selected book's page metadata. "duplicate" repeats
 the previous page at the end, "short" skips the last page, "swap" reverses the
 last two entries. The actual images, progress and media.pagesCount stay intact.
+--scan prepares grainy grayscale JPEGs for selected books before serving. Requires
+cjpeg or ImageMagick 7. The right half has a black square below the title. Mixed
+books alternate single and wide pages, starting with a single page. Use fresh
+book IDs for cold tests. Changing --edition at runtime encodes new pages on demand.
 --mark-fault targets one read-progress endpoint. 503 rejects the write, lost applies
 it then closes the connection without a response (logged as APPLIED_DROP). The
 fault persists until replaced or switched off. GET and /_qa remain available.
@@ -44,6 +49,7 @@ Restore with --file-mode valid --page-list off --mark-fault off --list-fault off
 """
 
 import argparse
+import contextlib
 import datetime as dt
 import functools
 import hashlib
@@ -51,8 +57,12 @@ import http.client
 import http.server
 import io
 import json
+from pathlib import Path
+import shutil
 import socket
 import struct
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -64,14 +74,22 @@ DIGITS = ("75557", "26227", "71747", "71717", "55711", "74717",
           "74757", "71111", "75757", "75717", "00700")
 LOG_LOCK = threading.Lock()
 LIST_FIELDS = {"collections": "seriesIds", "readlists": "bookIds"}
+SCAN_SCALE = 13
+scans = {}
+scan_files = {}
 
 
-@functools.lru_cache(maxsize=64)
-def png(book, page, thumb, edition=0):
+def chart(book, page, scale, edition, scan=False):
     """Original grayscale test chart. Top digits show book ID, bottom digits page."""
-    scale = 1 if thumb else 4
     width, height = 192 * scale, 256 * scale
     pixels = [bytearray([255]) * width for _ in range(height)]
+    if scan:
+        # Deterministic paper grain exercises JPEG decoding without obscuring the markers.
+        texture = hashlib.shake_256(f"{book}/{page}".encode())
+        grain = texture.digest(width * 128).translate(bytes(226 + i % 30 for i in range(256)))
+        for y in range(60 * scale, 224 * scale):
+            x = y % 128 * width
+            pixels[y][:] = grain[x:x + width]
 
     def box(x, y, w, h, gray):
         fill = bytes([gray]) * (w * scale)
@@ -99,6 +117,13 @@ def png(book, page, thumb, edition=0):
             box(20 + n * 12, 80 + n * 12, 152 - n * 24, 130 - n * 24, n * 51)
     for n in range(16):
         box(n * 12, 224, 12, 32, n * 17)
+    return pixels
+
+
+@functools.lru_cache(maxsize=64)
+def png(book, page, thumb, edition=0):
+    pixels = chart(book, page, 1 if thumb else 4, edition)
+    width, height = len(pixels[0]), len(pixels)
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -108,11 +133,64 @@ def png(book, page, thumb, edition=0):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
 
 
-def archive(book, edition=0):
+def scan_layouts(specs):
+    layouts = {}
+    for spec in specs:
+        book, _, layout = spec.partition(":")
+        if book not in books or book in layouts or layout not in ("single", "wide", "mixed"):
+            raise ValueError("expected one --scan SERIES-VOLUME:single|wide|mixed per selected book")
+        layouts[book] = layout
+    return layouts
+
+
+def page_info(book, page):
+    layout = scans.get(book)
+    if not layout:
+        return dict(number=page, fileName=f"{page:03}.png", mediaType="image/png", width=768, height=1024)
+    wide = layout == "wide" or (layout == "mixed" and page % 2 == 0)
+    return dict(number=page, fileName=f"{page:03}.jpg", mediaType="image/jpeg",
+                width=(384 if wide else 192) * SCAN_SCALE, height=256 * SCAN_SCALE)
+
+
+def scan_jpeg(book, page, edition):
+    info = page_info(book, page)
+    rows = chart(book, page, SCAN_SCALE, edition, scan=True)
+    if info["width"] > info["height"]:
+        for row in rows:
+            row.extend(bytes(row))
+        left = (192 + 10) * SCAN_SCALE
+        for row in rows[65 * SCAN_SCALE:75 * SCAN_SCALE]:
+            row[left:left + 10 * SCAN_SCALE] = bytes(10 * SCAN_SCALE)
+    header = f"P5\n{info['width']} {info['height']}\n255\n".encode()
+    cmd = (["cjpeg", "-quality", "85"] if shutil.which("cjpeg") else
+           ["magick", "pgm:-", "-quality", "85", "jpg:-"])
+    return subprocess.check_output(cmd, input=header + b"".join(rows))
+
+
+def prepare_scans(directory):
+    for book in scans:
+        edition = edition_for(book)
+        for page in range(1, args.pages + 1):
+            path = Path(directory) / f"{book}-{page}.jpg"
+            path.write_bytes(scan_jpeg(book, page, edition))
+            scan_files[book, page, edition] = path
+
+
+def full_page(book, page, edition):
+    if book not in scans:
+        return png(book, page, False, edition)
+    path = scan_files.get((book, page, edition))
+    return path.read_bytes() if path else scan_jpeg(book, page, edition)
+
+
+def archive(book, edition=0, corrupt=False):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as cbz:
+        if corrupt:
+            cbz.writestr("notes.txt", "No pages")
         for page in range(1, args.pages + 1):
-            cbz.writestr(f"{page:03}.png", png(book, page, False, edition))
+            image = b"bad" if corrupt and page == 2 else full_page(book, page, edition)
+            cbz.writestr(page_info(book, page)["fileName"], image)
     return out.getvalue()
 
 
@@ -227,7 +305,9 @@ def book_data(book):
     edition = edition_for(book)
     # Synthetic identity changes only with content, never with read progress.
     identity = f"{book}/{args.pages}/{edition}".encode()
-    extra = {"fileHash": hashlib.sha256(identity).hexdigest()} if edition else {}
+    if book in scans:
+        identity += f"/scan-v1/{scans[book]}".encode()
+    extra = {"fileHash": hashlib.sha256(identity).hexdigest()} if edition or book in scans else {}
     return dict(**extra, id=book, name=name + ".cbz", number=int(volume), libraryId="1",
                 seriesId=series, seriesTitle=title(series), readProgress=progress.get(book),
                 metadata=dict(title=name, number=volume),
@@ -524,14 +604,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif tail == ["file"]:
             if mode == "error":
                 return self.send(b"<html>Login required</html>", "text/html")
-            if mode in ("empty", "corrupt"):
+            if mode == "empty":
                 buffer = io.BytesIO()
                 with zipfile.ZipFile(buffer, "w") as out:
                     out.writestr("notes.txt", "No pages")
-                    if mode == "corrupt":
-                        for page in range(1, args.pages + 1):
-                            out.writestr(f"{page:03}.png", png(book, page, False, edition) if page != 2 else b"bad")
                 return self.send(buffer.getvalue(), "application/zip")
+            if mode == "corrupt":
+                return self.send(archive(book, edition, corrupt=True), "application/zip")
             payload = archive(book, edition)
             return self.send(payload[:len(payload)//2] if mode == "truncated" else payload,
                              "application/vnd.comicbook+zip")
@@ -546,12 +625,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     numbers.pop()
                 elif page_list[1] == "swap":
                     numbers[-2], numbers[-1] = numbers[-1], numbers[-2]
-            return self.send([dict(number=p, fileName=f"{p:03}.png", mediaType="image/png",
-                                   width=768, height=1024) for p in numbers])
+            return self.send([page_info(book, p) for p in numbers])
         elif tail[0] == "pages" and 1 <= int(tail[1]) <= args.pages:
             if delay_page and delay_page[:2] == (book, int(tail[1])) and tail[-1] != "thumbnail":
                 time.sleep(delay_page[2] / 1000)
-            return self.send(png(book, int(tail[1]), tail[-1] == "thumbnail", edition), "image/png")
+            page = int(tail[1])
+            if tail[-1] == "thumbnail":
+                return self.send(png(book, page, True, edition), "image/png")
+            return self.send(full_page(book, page, edition), page_info(book, page)["mediaType"])
         return self.send({}, code=404)
 
 
@@ -565,6 +646,8 @@ if __name__ == "__main__":
     parser.add_argument("--series", type=int, default=2)
     parser.add_argument("--books", type=int, default=3, help="volumes per series")
     parser.add_argument("--pages", type=int, default=24)
+    parser.add_argument("--scan", action="append", default=[], metavar="SERIES-VOLUME:LAYOUT",
+                        help="prebuild 2496x3328 single, 4992x3328 wide or mixed JPEGs (repeatable)")
     parser.add_argument("--control", action="store_true", help="change running fixture and report current state")
     parser.add_argument("--page", metavar="SERIES-VOLUME:PAGE")
     parser.add_argument("--edition", metavar="SERIES-VOLUME:1..9|off",
@@ -587,6 +670,8 @@ if __name__ == "__main__":
                 "mark_fault", "list_fault", "fail_get")
     update = {k: v for k, v in vars(args).items() if k in settings and v is not None}
     if args.control:
+        if args.scan:
+            parser.error("--scan is a startup option")
         client = http.client.HTTPConnection("127.0.0.1", args.port, timeout=5)
         client.request("POST", "/_qa", json.dumps(update))
         response = client.getresponse()
@@ -606,10 +691,16 @@ if __name__ == "__main__":
         mark("2-1", 1)
     mark("1-1", min(3, args.pages - 1))
     try:
+        scans = scan_layouts(args.scan)
         configure(update)
     except ValueError as error:
         parser.error(str(error) or "invalid fixture settings")
-    with http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    if scans and not (shutil.which("cjpeg") or shutil.which("magick")):
+        parser.error("--scan requires cjpeg or ImageMagick 7")
+    with contextlib.ExitStack() as stack:
+        if scans:
+            prepare_scans(stack.enter_context(tempfile.TemporaryDirectory(prefix="qa-komga-")))
+        server = stack.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler))
         print(f"Serving synthetic library at http://127.0.0.1:{args.port}", flush=True)
         try:
             server.serve_forever()

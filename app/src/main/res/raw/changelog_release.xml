@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.2-dev" changeDate="December 13,2026">
+        <changelogtext>优化宽幅 JPEG 漫画拆页时的解码，减少中间图像转换。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.7.1" changeDate="December 13,2026">
         <changelogtext>Komga「主页」和「库」优先显示已缓存的内容，从后台返回时减少重复加载。点「刷新」可查看服务器上的最新内容。</changelogtext>
         <changelogtext>打开 Komga 漫画时，如果第一张图加载较慢，翻到别页后，阅读器可以提前请求新选的页面。</changelogtext>

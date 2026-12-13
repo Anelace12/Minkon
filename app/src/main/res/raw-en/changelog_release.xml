@@ -6,6 +6,9 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.2-dev" changeDate="December 13,2026">
+        <changelogtext>Reduce image conversions when reading wide JPEG pages in split mode.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.7.1" changeDate="December 13,2026">
         <changelogtext>Home and Library show cached Komga content first and reload less often when you return to Minkon. Tap Refresh to check for updates.</changelogtext>
         <changelogtext>If the first image loads slowly when you open a Komga book, turning to another page can start a request for that page while the first image is still loading.</changelogtext>

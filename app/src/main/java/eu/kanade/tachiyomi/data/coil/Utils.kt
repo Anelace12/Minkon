@@ -9,6 +9,7 @@ import coil3.size.Scale
 import coil3.size.Size
 import coil3.size.isOriginal
 import coil3.size.pxOrElse
+import tachiyomi.core.common.util.system.ImageUtil
 
 internal inline fun Size.widthPx(scale: Scale, original: () -> Int): Int {
     return if (isOriginal) original() else width.toPx(scale)
@@ -53,6 +54,15 @@ val Options.customDecoder: Boolean
     get() = getExtra(customDecoderKey)
 
 private val customDecoderKey = Extras.Key(default = false)
+
+private val splitSideKey = Extras.Key<ImageUtil.Side?>(default = null)
+
+internal fun ImageRequest.Builder.splitSide(side: ImageUtil.Side?) = apply {
+    extras[splitSideKey] = side
+}
+
+internal val Options.splitSide: ImageUtil.Side?
+    get() = getExtra(splitSideKey)
 
 // MihonSY: signal the decoder to run Lanczos3 enhancement on the decoded bitmap.
 fun ImageRequest.Builder.enhanced(enable: Boolean) = apply {

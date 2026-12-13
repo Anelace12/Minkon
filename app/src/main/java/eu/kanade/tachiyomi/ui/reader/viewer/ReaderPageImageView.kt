@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
@@ -279,6 +280,19 @@ open class ReaderPageImageView @JvmOverloads constructor(
         return ratio in SPREAD_MIN_RATIO..SPREAD_MAX_RATIO
     }
 
+    protected fun setImageRegion(source: BufferedSource, region: Rect, config: Config) {
+        this.config = config
+        enhanceStatusView?.visibility = View.GONE
+        showStartedAt = android.os.SystemClock.uptimeMillis()
+        showKind = "region"
+        prepareNonAnimatedImageView()
+        val provider = object : InputProvider {
+            override fun openStream(): InputStream = source.peek().inputStream()
+        }
+        // Each tile decoder owns its rectangle. Do not let it mutate the cached bounds.
+        setNonAnimatedImage(ImageSource.provider(provider).region(Rect(region)), config)
+    }
+
     fun setImage(drawable: Drawable, config: Config) {
         this.config = config
         // MihonSY: hide any leftover enhancement status from the previous image.
@@ -311,6 +325,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
         } else {
             prepareNonAnimatedImageView()
             setNonAnimatedImage(source, config)
+        }
+    }
+
+    private var ownsTiles = false
+
+    // Only a discarded pager item may release these tiles. Cached bitmaps can still
+    // belong to other holders. Avoid taking the decoder lock during load or zoom.
+    internal fun releaseFinishedTiles() {
+        val image = pageView as? SubsamplingScaleImageView ?: return
+        if (ownsTiles && image.isImageLoaded && image.scale <= image.minScale) {
+            image.recycle()
+            ownsTiles = false
         }
     }
 
@@ -542,7 +568,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
             },
         )
 
+        ownsTiles = false
         when (data) {
+            is ImageSource -> {
+                ownsTiles = true
+                setHardwareConfig(false)
+                setImage(data)
+                isVisible = true
+            }
             is BitmapDrawable -> {
                 setImage(ImageSource.bitmap(data.bitmap))
                 isVisible = true
@@ -582,6 +615,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     isStandardImageStream(data)
                 if (!enhancementOn) {
                     val einkActive = Injekt.get<UiPreferences>().isEinkModeActive
+                    ownsTiles = einkActive
                     setHardwareConfig(!einkActive && ImageUtil.canUseHardwareBitmap(data))
                     if (data is okio.Buffer) {
                         val hasBytes = runCatching { data.peek().request(1) }.getOrDefault(false)

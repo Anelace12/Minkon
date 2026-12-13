@@ -5,6 +5,9 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.2-dev" changeDate="December 13,2026">
+        <changelogtext>改善寬幅 JPEG 漫畫拆頁時的解碼，減少中間影像轉換。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.7.1" changeDate="December 13,2026">
         <changelogtext>Komga「主頁」和「庫」優先顯示快取內容，從背景返回時減少重複載入。點選「重新整理」可查看伺服器上的最新內容。</changelogtext>
         <changelogtext>開啟 Komga 漫畫時，如果第一張圖載入較慢，翻到別頁後，閱讀器可以提前請求新選的頁面。</changelogtext>

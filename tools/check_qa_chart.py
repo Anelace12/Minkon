@@ -13,7 +13,7 @@ from pathlib import Path
 from qa_komga import DIGITS
 
 
-def check_chart(png, book, page, edition=None):
+def check_chart(png, book, page, edition=None, half=None):
     """Return an explanation for a mismatch or None for the expected chart."""
     if not re.fullmatch(r"[0-9]+-[0-9]+", book) or len(book) > 11 or not 1 <= page <= 999:
         return "Expected a numeric series-volume and a page from 1 through 999"
@@ -67,6 +67,11 @@ def check_chart(png, book, page, edition=None):
         return "Page mismatch"
     if sample(14 + (page * 17) % 164, 197) > 84:
         return "Page marker mismatch"
+    if half is not None:
+        # A wide --scan JPEG has a dark square only on its right half.
+        marker = sample(15, 70)
+        if not ((half == "right" and marker < 84) or (half == "left" and marker > 172)):
+            return "Split half mismatch"
     return None
 
 
@@ -76,8 +81,9 @@ if __name__ == "__main__":
     parser.add_argument("book", help="Series and volume, for example 5-8")
     parser.add_argument("page", type=int)
     parser.add_argument("--edition", type=int, choices=range(1, 10))
+    parser.add_argument("--half", choices=("left", "right"), help="expected half of a split wide --scan JPEG")
     args = parser.parse_args()
-    problem = check_chart(args.screenshot.read_bytes(), args.book, args.page, args.edition)
+    problem = check_chart(args.screenshot.read_bytes(), args.book, args.page, args.edition, args.half)
     if problem:
         raise SystemExit(problem)
     print("Verified", args.book, args.page)

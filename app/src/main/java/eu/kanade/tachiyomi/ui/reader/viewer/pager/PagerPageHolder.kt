@@ -467,7 +467,11 @@ class PagerPageHolder(
                         "enhanceMs=${result.enhanceElapsedMillis} visible=$visible " +
                         "count=${++setImageCount}",
                 )
-                if (bitmap != null && !bitmap.isRecycled) {
+                if (result.splitRegion != null) {
+                    appliedSource = null
+                    appliedAnimated = false
+                    setImageRegion(result.source, result.splitRegion, viewerImageConfig())
+                } else if (bitmap != null && !bitmap.isRecycled) {
                     // 增强预解码已完成：直接走 bitmap 路径（与旧增强成功路径等价）
                     setImage(
                         android.graphics.drawable.BitmapDrawable(resources, bitmap),
@@ -510,7 +514,15 @@ class PagerPageHolder(
                     // 增强结果由 onDecodeCompleted 回执后置位（成功则顺手释放源）。
                     appliedAnimated = result.isAnimated
                     appliedSource = result.source
-                    setImage(result.source.peek(), result.isAnimated, viewerImageConfig(), page?.skipEnhance ?: false)
+                    // Keep Buffer-backed pages on the provider path. A peek wrapper
+                    // would force an extra readByteArray on the UI thread.
+                    val source = result.source
+                    setImage(
+                        if (source is Buffer) source.clone() else source.peek(),
+                        result.isAnimated,
+                        viewerImageConfig(),
+                        page.skipEnhance,
+                    )
                 }
                 if (!result.isAnimated) {
                     pageBackground = result.background
@@ -605,7 +617,20 @@ class PagerPageHolder(
      */
     private suspend fun applyLegacyLayout(raw: PagerPreparedPage, identity: Any): PagerPreparedPage? {
         return try {
-            val layout = withIOContext { layoutPage(raw.source, identity) { raw.source2 } }
+            // A deferred split is a known wide page. Register its second slot before
+            // decoding so a quick turn can already select it. Keep the stream intact
+            // for the existing split path if region decoding is unavailable.
+            val split = viewer.config.dualPageSplitActive && !viewer.config.dualPageRotateToFit &&
+                page !is InsertPage && raw.source2 == null
+            if (split) {
+                onPageSplit(page)
+                withIOContext {
+                    PagerPagePreparer.prepareSplit(viewer, page, raw.source, raw.enhancementMode, raw.enhancementKey)
+                }?.let { return it }
+            }
+            val layout = withIOContext {
+                if (split) PageLayout(splitInHalf(raw.source)) else layoutPage(raw.source, identity) { raw.source2 }
+            }
             val itemSource = layout.source
             val isAnimated = ImageUtil.isAnimatedAndSupported(itemSource)
             val background = if (!isAnimated) {
@@ -812,34 +837,9 @@ class PagerPageHolder(
         }
     }
 
-    private fun splitInHalf(imageSource: BufferedSource): BufferedSource {
-        var side = when {
-            viewer is L2RPagerViewer && page is InsertPage -> ImageUtil.Side.RIGHT
-            viewer !is L2RPagerViewer && page is InsertPage -> ImageUtil.Side.LEFT
-            viewer is L2RPagerViewer && page !is InsertPage -> ImageUtil.Side.LEFT
-            viewer !is L2RPagerViewer && page !is InsertPage -> ImageUtil.Side.RIGHT
-            else -> error("We should choose a side!")
-        }
-
-        if (viewer.config.dualPageInvert) {
-            side = when (side) {
-                ImageUtil.Side.RIGHT -> ImageUtil.Side.LEFT
-                ImageUtil.Side.LEFT -> ImageUtil.Side.RIGHT
-            }
-        }
-
-        val sideMargin = if ((viewer.config.centerMarginType and PagerConfig.CenterMarginType.DOUBLE_PAGE_CENTER_MARGIN) >
-            0 &&
-            viewer.config.doublePages &&
-            !viewer.config.imageCropBorders
-        ) {
-            48
-        } else {
-            0
-        }
-
-        return ImageUtil.splitInHalf(imageSource, side, sideMargin)
-    }
+    // dualPageSplitActive excludes paired pages, so there is no center padding.
+    private fun splitInHalf(imageSource: BufferedSource): BufferedSource =
+        ImageUtil.splitInHalf(imageSource, splitSideFor(viewer, page), 0)
 
     private fun onPageSplit(page: ReaderPage) {
         val newPage = InsertPage(page)

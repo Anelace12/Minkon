@@ -1,13 +1,26 @@
 """Pixel checks for local device QA. Run with ImageMagick 7 on PATH."""
 import shutil
+import subprocess
 import unittest
+from unittest.mock import patch
 
+import qa_komga
 from check_qa_chart import check_chart
 from qa_komga import png
 
 
 @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
 class ChartTest(unittest.TestCase):
+    def test_split_scan_half_is_independent_of_page_and_edition(self):
+        with patch.object(qa_komga, "scans", {"25-1": "wide"}), patch.object(qa_komga, "SCAN_SCALE", 3):
+            spread = qa_komga.scan_jpeg("25-1", 8, 2)
+        for x, half, other in ((0, "left", "right"), (576, "right", "left")):
+            frame = subprocess.check_output(
+                ["magick", "jpeg:-", "-crop", f"576x768+{x}+0", "+repage", "png:-"], input=spread,
+            )
+            self.assertIsNone(check_chart(frame, "25-1", 8, 2, half))
+            self.assertEqual("Split half mismatch", check_chart(frame, "25-1", 8, 2, other))
+
     def test_correct_page_and_volume(self):
         for book, page in (("5-8", 1), ("5-10", 64), ("201-11", 128)):
             with self.subTest(book=book, page=page):

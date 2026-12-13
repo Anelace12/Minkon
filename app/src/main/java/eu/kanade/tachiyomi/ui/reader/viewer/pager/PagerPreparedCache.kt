@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import coil3.BitmapImage
 import coil3.imageLoader
@@ -15,7 +16,10 @@ import eu.kanade.tachiyomi.data.coil.customDecoder
 import eu.kanade.tachiyomi.data.coil.enhanced
 import eu.kanade.tachiyomi.data.coil.pageIndex
 import eu.kanade.tachiyomi.data.coil.prewarm
+import eu.kanade.tachiyomi.data.coil.splitColumns
+import eu.kanade.tachiyomi.data.coil.splitSide
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.PdfRenderPostProcess
@@ -87,6 +91,8 @@ class PagerPreparedPage(
     val retryable: Boolean = false,
     /** True only when both images were merged into this output, including on cache hits. */
     val mergedSecond: Boolean = false,
+    /** Unmodified JPEG, decoded as tiles relative to this half only. */
+    val splitRegion: Rect? = null,
 )
 
 /**
@@ -283,6 +289,11 @@ object PagerPagePreparer {
                     (source2 != null && ImageUtil.isAnimatedAndSupported(source2))
 
                 if (config.dualPageSplitActive) {
+                    if (page is InsertPage && !config.dualPageRotateToFit) {
+                        prepareSplit(viewer, page, source1, enhancementMode, enhancementKey)?.let {
+                            return@withIOContext it
+                        }
+                    }
                     val itemSource = processPure(viewer, page, source1)
                         // C 方案：副作用分支（宽图分割需 onPageSplit 插 InsertPage）——
                         // 通用预处理照常缓存，布局处理留给 holder 补跑；增强预解码跳过
@@ -442,9 +453,9 @@ object PagerPagePreparer {
         return if (
             !isAnimated &&
             viewHeight > 0 &&
-            ImageUtil.isWideImage(imageSource) &&
             config.centerMarginType and PagerConfig.CenterMarginType.WIDE_PAGE_CENTER_MARGIN > 0 &&
-            !config.imageCropBorders
+            !config.imageCropBorders &&
+            ImageUtil.isWideImage(imageSource)
         ) {
             ImageUtil.addHorizontalCenterMargin(imageSource, viewHeight, viewer.config.pageCanvasColor)
         } else {
@@ -452,31 +463,58 @@ object PagerPagePreparer {
         }
     }
 
-    /** 对应 PagerPageHolder.splitInHalf() 的纯版本（仅 InsertPage 分支会走到）。 */
-    private fun splitInHalfPure(viewer: PagerViewer, page: ReaderPage, imageSource: BufferedSource): BufferedSource {
-        var side = when {
-            viewer is L2RPagerViewer && page is eu.kanade.tachiyomi.ui.reader.model.InsertPage -> ImageUtil.Side.RIGHT
-            viewer !is L2RPagerViewer && page is eu.kanade.tachiyomi.ui.reader.model.InsertPage -> ImageUtil.Side.LEFT
-            viewer is L2RPagerViewer -> ImageUtil.Side.LEFT
-            else -> ImageUtil.Side.RIGHT
-        }
-        if (viewer.config.dualPageInvert) {
-            side = when (side) {
-                ImageUtil.Side.RIGHT -> ImageUtil.Side.LEFT
-                ImageUtil.Side.LEFT -> ImageUtil.Side.RIGHT
-            }
-        }
-        val sideMargin = if (
-            (viewer.config.centerMarginType and PagerConfig.CenterMarginType.DOUBLE_PAGE_CENTER_MARGIN) > 0 &&
-            viewer.config.doublePages &&
-            !viewer.config.imageCropBorders
-        ) {
-            48
+    /** Only the holder may register a split. An inserted half already has a slot. */
+    internal suspend fun prepareSplit(
+        viewer: PagerViewer,
+        page: ReaderPage,
+        source: BufferedSource,
+        enhancementMode: Int,
+        enhancementKey: String,
+    ): PagerPreparedPage? {
+        val config = viewer.config
+        if (!config.dualPageSplitActive || config.dualPageRotateToFit || config.imageCropBorders ||
+            config.automaticBackground || enhancementMode != 0 || Injekt.get<ReaderPreferences>().denoiseLevel.get() != 0 ||
+            !source.rangeEquals(0, jpegHeader)
+        ) return null
+        val ui = Injekt.get<UiPreferences>()
+        if (!ui.isEinkModeActive) return null
+        val side = splitSideFor(viewer, page)
+        val gamma = ToneCurveLut.appliesAtDecode() && Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
+        val bitmap: Bitmap?
+        val region: Rect?
+        if (ui.isEinkGrayscaleActive || gamma) {
+            // Keep filtering and sampling in the existing Coil pipeline.
+            bitmap = maybePreDecodeEnhanced(
+                viewer, source, false, enhancementMode, false, page.index, page.skipEnhance, side,
+            ) ?: return null
+            region = null
         } else {
-            0
+            // SSIV can keep the original JPEG for full-resolution tiles at deeper zoom.
+            val (width, height) = ImageUtil.readImageSize { source.peek().inputStream() } ?: return null
+            if (width <= height) return null
+            val columns = splitColumns(width, side)
+            region = Rect(columns.first, 0, columns.last + 1, height)
+            bitmap = null
         }
-        return ImageUtil.splitInHalf(imageSource, side, sideMargin)
+        return PagerPreparedPage(
+            source = if (region != null) source else Buffer(),
+            splitRegion = region,
+            source2 = null,
+            isAnimated = false,
+            background = null,
+            decodedBitmap = bitmap,
+            enhancementMode = enhancementMode,
+            cropBorders = false,
+            enhancementKey = enhancementKey,
+            enhanceElapsedMillis = -1L,
+            layoutApplied = true,
+        )
     }
+
+    private val jpegHeader = okio.ByteString.of(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())
+
+    private fun splitInHalfPure(viewer: PagerViewer, page: ReaderPage, imageSource: BufferedSource): BufferedSource =
+        ImageUtil.splitInHalf(imageSource, splitSideFor(viewer, page), 0)
 
     /**
      * 增强预解码：与 ReaderPageImageView 增强路径同参（customDecoder + enhanced + 屏幕尺寸），
@@ -490,6 +528,7 @@ object PagerPagePreparer {
         cropBorders: Boolean,
         pageIndex: Int,
         skipEnhance: Boolean,
+        side: ImageUtil.Side? = null,
     ): Bitmap? {
         // Komiho: E-Ink 灰阶化也要走预解码 —— 否则预热产出的位图与 holder 请求产出的
         // 不是同一张，首帧会先闪一下未灰阶化的图再跳一次。
@@ -516,6 +555,7 @@ object PagerPagePreparer {
                 // 不该因此把解码目标抬到 2048 再回缩（白跑一趟高分辨率解码）。
                 .enhanced(enhancementMode != 0 && !skipEnhance)
                 .customDecoder(true)
+                .splitSide(side)
                 // Komiho 诊断：标出「这是预载请求」+ 页号，便于与 holder 侧请求区分。
                 .prewarm(true)
                 .pageIndex(pageIndex)
@@ -533,3 +573,9 @@ object PagerPagePreparer {
             .getOrNull()
     }
 }
+
+internal fun splitSideFor(viewer: PagerViewer, page: ReaderPage): ImageUtil.Side =
+    splitSideFor(viewer is L2RPagerViewer, page is InsertPage, viewer.config.dualPageInvert)
+
+internal fun splitSideFor(leftToRight: Boolean, inserted: Boolean, inverted: Boolean): ImageUtil.Side =
+    if (leftToRight xor inserted xor inverted) ImageUtil.Side.LEFT else ImageUtil.Side.RIGHT

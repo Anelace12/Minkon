@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.coil
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import coil3.ImageLoader
 import coil3.asImage
@@ -31,6 +32,13 @@ import java.io.BufferedInputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+// Keep the same odd-width gutter as ImageUtil.splitInHalf.
+internal fun splitColumns(width: Int, side: ImageUtil.Side): IntRange {
+    require(width >= 2)
+    val half = width / 2
+    return if (side == ImageUtil.Side.LEFT) 0 until half else width - half until width
+}
 
 /**
  * A [Decoder] that uses built-in [ImageDecoder] to decode images that is not supported by the system.
@@ -97,6 +105,21 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         }
 
         val dec = decoder!!
+        val side = options.splitSide
+        if (side != null) {
+            // Sample against the half-page dimensions. The native JPEG decoder
+            // can read this rectangle without allocating a full spread bitmap.
+            try {
+                check(detectedType == ImageUtil.ImageType.JPEG && !options.cropBorders && dec.width > dec.height)
+                val columns = splitColumns(dec.width, side)
+                val region = Rect(columns.first, 0, columns.last + 1, dec.height)
+                return decodeWith(region.width(), dec.height, skipTransparentCheck = true) { sample ->
+                    dec.decode(region, sample)
+                }
+            } finally {
+                dec.recycle()
+            }
+        }
         return decodeWith(
             dec.width,
             dec.height,

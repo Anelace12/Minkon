@@ -139,6 +139,10 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         return joinedItems.size
     }
 
+    override fun destroyView(container: ViewGroup, position: Int, view: View) {
+        (view as? PagerPageHolder)?.releaseFinishedTiles()
+    }
+
     /**
      * Creates a new view for the item at the given [position].
      */

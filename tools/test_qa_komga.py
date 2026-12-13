@@ -5,9 +5,11 @@ import http.client
 import io
 import json
 import socket
+import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -19,7 +21,7 @@ class KomgaFixtureTest(unittest.TestCase):
         volumes = {str(s): [f"{s}-{v}" for v in range(1, 4)] for s in range(1, 5)}
         settings = patch.multiple(
             qa, create=True, volumes=volumes, books=dict.fromkeys(b for group in volumes.values() for b in group),
-            lock=threading.Lock(), progress={}, lists=qa.FixtureLists("A", volumes),
+            lock=threading.Lock(), progress={}, lists=qa.FixtureLists("A", volumes), scans={}, scan_files={},
             args=SimpleNamespace(label="A", long_titles=False, tagged=False, lists=False, pages=24),
             state=dict(delay_ms=0, offline=0, disconnect=0, file_mode="valid", mark_fault="off", list_fault="off"),
         )
@@ -51,12 +53,71 @@ class KomgaFixtureTest(unittest.TestCase):
                 body = response.read()
                 handler.result()
                 self.etag = response.getheader("ETag")
-                if response.getheader("Content-Type") == "image/png":
+                self.mime = response.getheader("Content-Type")
+                if self.mime != "application/json":
                     return body
                 return json.loads(body) if body else None
 
     def control(self, **settings):
         return self.request("POST", "/_qa", settings)
+
+    def test_scan_layout_is_per_book_and_part_of_file_identity(self):
+        qa.args.pages = 3
+        qa.scans = qa.scan_layouts(["1-1:single", "1-2:wide", "1-3:mixed"])
+        for book, widths in (("1-1", [2496] * 3), ("1-2", [4992] * 3), ("1-3", [2496, 4992, 2496])):
+            pages = self.request("GET", f"/api/v1/books/{book}/pages")
+            for number, (page, width) in enumerate(zip(pages, widths), 1):
+                self.assertEqual(page, dict(fileName=f"{number:03}.jpg", mediaType="image/jpeg",
+                                            number=number, width=width, height=3328))
+        original = qa.book_data("1-3")["fileHash"]
+        self.control(page="1-3:2", page_list="1-3:swap")
+        self.assertEqual(qa.book_data("1-3")["fileHash"], original)
+        self.assertEqual([p["width"] for p in self.request("GET", "/api/v1/books/1-3/pages")],
+                         [2496, 2496, 4992])
+        qa.scans["1-3"] = "single"
+        self.assertNotEqual(qa.book_data("1-3")["fileHash"], original)
+        self.assertNotIn("fileHash", qa.book_data("2-1"))
+        self.assertEqual(self.request("GET", "/api/v1/books/2-1/pages/1"), qa.png("2-1", 1, False))
+        for invalid in (["1-1"], ["1-1:other"], ["5-1:wide"], ["1-1:single", "1-1:wide"]):
+            with self.assertRaises(ValueError):
+                qa.scan_layouts(invalid)
+
+    def test_prepared_scans_match_download_and_leave_thumbnails_small(self):
+        qa.args.pages = 2
+        qa.scans = {"1-3": "mixed"}
+        path = "/api/v1/books/1-3"
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(qa, "scan_jpeg", side_effect=[b"single", b"spread"]):
+                qa.prepare_scans(directory)
+            with patch.object(qa, "scan_jpeg", return_value=b"replacement") as encode:
+                self.assertEqual(self.request("GET", path + "/pages/2"), b"spread")
+                self.assertEqual(self.mime, "image/jpeg")
+                self.assertEqual(self.request("GET", path + "/pages/2/thumbnail"), qa.png("1-3", 2, True))
+                self.assertEqual(self.mime, "image/png")
+                with zipfile.ZipFile(io.BytesIO(self.request("GET", path + "/file"))) as archive:
+                    self.assertEqual(archive.read("001.jpg"), b"single")
+                    self.assertEqual(archive.read("002.jpg"), b"spread")
+                self.control(file_mode="corrupt")
+                with zipfile.ZipFile(io.BytesIO(self.request("GET", path + "/file"))) as archive:
+                    self.assertEqual(archive.read("002.jpg"), b"bad")
+                encode.assert_not_called()
+                self.control(edition="1-3:2")
+                self.assertEqual(self.request("GET", path + "/pages/2"), b"replacement")
+                encode.assert_called_once_with("1-3", 2, 2)
+
+    def test_spread_preserves_chart_and_marks_only_the_right_half(self):
+        qa.scans = {"1-3": "mixed"}
+        with patch.object(qa, "SCAN_SCALE", 1), patch.object(qa.subprocess, "check_output") as encode:
+            qa.scan_jpeg("1-3", 2, 0)
+            pgm = encode.call_args.kwargs["input"]
+        header, pixels = pgm.split(b"\n255\n", 1)
+        self.assertEqual(header, b"P5\n384 256")
+        self.assertEqual(len(pixels), 384 * 256)
+        self.assertGreater(pixels[70 * 384 + 15], 200)
+        self.assertEqual(pixels[70 * 384 + 192 + 15], 0)
+        for y in (21, 145, 197, 239):
+            row = pixels[y * 384:(y + 1) * 384]
+            self.assertEqual(row[:192], row[192:])
 
     def test_same_length_edition_changes_only_selected_book_and_pixels(self):
         base = "/api/v1/books/4-2"
