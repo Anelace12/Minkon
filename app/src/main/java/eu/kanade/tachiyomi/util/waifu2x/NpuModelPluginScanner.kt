@@ -148,8 +148,8 @@ object NpuModelPluginScanner {
             null
         }
         enumerated?.forEach { info -> info.packageName?.let(names::add) }
-        diag.append("installed packages: ").append(enumerated?.size ?: -1)
-            .append(" -> [").append(names.joinToString(",")).append("]\n")
+        // Record the count only. Model candidates are logged separately below.
+        diag.append("installed packages: ").append(enumerated?.size ?: -1).append('\n')
 
         var probed = 0
         for (arch in PROBE_ARCH_CODES) {

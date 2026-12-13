@@ -273,30 +273,43 @@ object Cloud115ConnectionStore {
         }
     }
 
+    internal fun conflictingOwners(local: List<Cloud115SyncConn>, incoming: List<Cloud115SyncConn>): Boolean {
+        val owners = (local + incoming).groupBy { it.id }
+        return owners.any { (_, profiles) -> profiles.map { it.userId }.distinct().size > 1 }
+    }
+
     /**
-     * 合并来自备份/同步的连接。
+     * 合并来自备份/同步的连接。返回备份 ID 到本机 ID 的映射，账号冲突时返回 null 且不写入。
      *
      * 主键是 [Cloud115SyncConn.userId]（账号级）：命中就保留本机 id 与令牌，只更新名称/根目录；
      * 本机没有则新建一条**无令牌**的连接（用户需要重新授权才能用）。
      *
      * 因为章节 URL 用的是 userId，历史/进度不需要改写 connId —— 这一点与 WebDAV/SMB 不同。
      */
-    fun mergeFromSync(items: List<Cloud115SyncConn>) {
-        if (items.isEmpty()) return
-        synchronized(lock) {
-            val list = loadLocked()
+    internal fun mergeFromSync(
+        items: List<Cloud115SyncConn>,
+        connections: Preference<String>? = null,
+    ): Map<String, String>? {
+        if (items.isEmpty()) return emptyMap()
+        return synchronized(lock) {
+            // A damaged local record must not turn into an empty list and lose all its tokens.
+            val stored = connections ?: prefs.getString(key, "[]")
+            val list = json.decodeFromString<List<StoredConnection>>(stored.get()).toMutableList()
+            val local = list.map { Cloud115SyncConn(id = it.id, userId = it.userId) }
+            if (conflictingOwners(local, items)) return@synchronized null
+            val ids = mutableMapOf<String, String>()
             items.forEach { item ->
-                val key = item.userId.ifBlank { item.id }
-                // 主键优先 userId；再加一条「id 相同也算同一条」的兜底 ——
-                // 本机是旧数据（userId 还没取到）时，靠 id 也能命中，不会合并出重复来源。
-                val idx = list.indexOfFirst { s ->
-                    (s.userId.isNotBlank() && s.userId == key) || s.id == item.id
+                val exact = list.indexOfFirst { it.id == item.id }
+                val idx = if (exact >= 0 || item.userId.isBlank()) {
+                    exact
+                } else {
+                    list.indexOfFirst { it.userId == item.userId }
                 }
                 if (idx >= 0) {
                     val old = list[idx]
+                    ids[item.id] = old.id
                     list[idx] = old.copy(
                         name = item.name.takeIf { it.isNotBlank() } ?: old.name,
-                        userId = item.userId.ifBlank { old.userId },
                         rootCid = normalizeCid(item.rootCid),
                     )
                 } else {
@@ -310,9 +323,11 @@ object Cloud115ConnectionStore {
                             refreshTokenEnc = "",
                         ),
                     )
+                    ids[item.id] = list.last().id
                 }
             }
-            saveLocked(list)
+            stored.set(json.encodeToString(list))
+            ids
         }
     }
 }

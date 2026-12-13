@@ -1,23 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
-    <changelogversion versionName="0.7.0-dev" changeDate="December 13,2026">
-        <changelogtext>搜索结果可继续加载，墨水屏可以逐屏翻到最后一套。书架保留标题尾部，把系列和卷名分行显示。</changelogtext>
-        <changelogtext>系列页显示已读、在读、未读数量，可直接定位续读卷。主页同一来源多栏暂时离线时，只需重试一次。</changelogtext>
-        <changelogtext>双页阅读显示起止页。展开阅读菜单可打开书签列表，也可以检查并重试待同步的 Komga 进度。</changelogtext>
-        <changelogtext>翻页失败并保留上一页时，轻点中央仍可打开菜单，长按不会操作尚未显示的页面。</changelogtext>
-        <changelogtext>离线返回已打开的系列时，卷封面下方和续读栏会按本机阅读记录更新页码。</changelogtext>
-        <changelogtext>阅读设置区分本册、系列和全局。页眉与页脚编辑时可以撤销隐藏或清空操作。</changelogtext>
-        <changelogtext>清除文件历史前显示记录数量，保留 Komga 历史。WebDAV 拉取时会提示没有备份，推送前检查未选中的数据。</changelogtext>
-        <changelogtext>阅读器按系列目录顺序切卷，首次打开时会尝试核对其他设备的进度。新页面显示后即可使用书签。</changelogtext>
-        <changelogtext>批量标记部分成功时保留可重试项。标记未确认时请先在 Komga 核对。收藏和阅读列表可分别重试。</changelogtext>
-        <changelogtext>在「列表 → 下载」中可逐卷重新下载或删除本地副本。新文件通过校验后再替换旧副本。横屏高度有限时，定位、多选和跳页更方便。</changelogtext>
-        <changelogtext>更换版本后如果页数有变，阅读器会尝试刷新目录和图片，避免提前标记整卷已读。</changelogtext>
-        <changelogtext>长按可从收藏或阅读列表移除单项。删除整个列表前会显示名称和数量。如果列表已变化，请刷新后再操作。</changelogtext>
-        <changelogtext>进度不同时可对照本机和服务器页码。服务器页码超出本地副本范围时，会显示本册总页数，方便核对版本。</changelogtext>
-        <changelogtext>添加 Komga 来源后，库和列表会切到新来源。配置多个账号时，可在顶栏和删除确认框核对来源。</changelogtext>
-        <changelogtext>切换应用语言后保留外观设置的位置。清理缓存时会说明范围，保留正在写入的临时文件。</changelogtext>
-        <changelogtext>未安装 Android 系统 WebView 的设备也能启动应用并阅读 Komga 漫画。网页登录仍需 WebView。</changelogtext>
-        <changelogtext>修复 Android 12 和 12L 上调节伽马后画面不变的问题。Android 13 以下的设备会在关闭设置后更新画面。</changelogtext>
+    <changelogversion versionName="0.7.0" changeDate="December 13,2026">
+        <changelogtext>搜索可翻到第 100 套以后的结果。书架分行显示系列和卷名，系列页点「定位」可找到续读卷。</changelogtext>
+        <changelogtext>第一次打开一卷时会尝试核对其他设备的进度。预载目录不会记作读过第 1 页。</changelogtext>
+        <changelogtext>离线返回系列页也能看到本机页码。联网后可从阅读菜单补传进度，或对照本机和服务器页码再选续读位置。</changelogtext>
+        <changelogtext>双页阅读显示起止页。修复拆分宽图时相邻卷的半页混入当前卷、条漫跳页时误记上一页的问题。</changelogtext>
+        <changelogtext>服务器换版后，页数或文件标识有变时会重新核对页面。修复部分压缩包读取时跳过图片数据的问题。</changelogtext>
+        <changelogtext>批量标记跳过有待传进度的书。只保留可重试项的勾选，结果未确认的书请先在 Komga 核对。</changelogtext>
+        <changelogtext>在「列表 → 下载」可逐卷重新下载或删除本地副本。新文件通过校验后再替换旧副本。</changelogtext>
+        <changelogtext>WebDAV 推送前会检查备份范围和账号冲突。新备份回读核对后保留前一份。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>「最近」、主页和库已有书目时，服务器暂时连不上只在标题行显示小图标和「重试」，书目留在原位。</changelogtext>

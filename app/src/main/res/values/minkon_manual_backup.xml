@@ -1,4 +1,5 @@
 <resources>
+    <string name="backup_115_account_conflict">备份中的 115 账号与本机来源不符。请核对账号并选择对应的备份。</string>
     <string name="backup_name_collision">已存在同名备份，请重试。</string>
     <string name="backup_cannot_write">无法创建或写入备份文件。</string>
     <string name="backup_cannot_publish">无法完成备份，请检查目录权限和剩余空间。</string>

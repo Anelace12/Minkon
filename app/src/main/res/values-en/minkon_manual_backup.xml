@@ -1,4 +1,5 @@
 <resources>
+    <string name="backup_115_account_conflict">The 115 account in the backup conflicts with a local source. Check the account and choose the matching backup.</string>
     <string name="backup_name_collision">A backup with this name already exists. Try again.</string>
     <string name="backup_cannot_write">Cannot create or write the backup file.</string>
     <string name="backup_cannot_publish">Could not finish saving the backup. Check folder access and available space.</string>

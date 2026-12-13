@@ -1,7 +1,7 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon cat and book icon"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">An Android comic reader designed for E Ink, phones and tablets.</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.5.2/Minkon-0.5.2.apk"><strong>Download Minkon 0.5.2</strong></a> · <a href="release-notes/v0.5.2.md">What’s new in 0.5.2</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.7.0/Minkon-0.7.0.apk"><strong>Download Minkon 0.7.0</strong></a> · <a href="release-notes/v0.7.0.md">What’s new in 0.7.0</a> · <a href="README.md">简体中文</a></p>
 
 Minkon grew out of reading a personal Komga library on an iReader Air 3 Pro. Browse the shelf one screen at a time and pick up your last book from Recent. Bring your own comics from a server, a NAS or a folder on your device. Local reading works without a server.
 
@@ -13,14 +13,14 @@ Minkon grew out of reading a personal Komga library on an iReader Air 3 Pro. Bro
 
 ## Install or upgrade
 
-For reading comics, install the first APK only. See the [v0.5.2 release](https://github.com/Anelace12/Minkon/releases/tag/v0.5.2) or download the [SHA-256 checksums](https://github.com/Anelace12/Minkon/releases/download/v0.5.2/SHA256SUMS.txt).
+For reading comics, install the first APK only. See the [v0.7.0 release](https://github.com/Anelace12/Minkon/releases/tag/v0.7.0) or download the [SHA-256 checksums](https://github.com/Anelace12/Minkon/releases/download/v0.7.0/SHA256SUMS.txt).
 
 | File | What to install |
 | --- | --- |
-| [Minkon-0.5.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.2/Minkon-0.5.2.apk) | The reader. One APK covers ARM64 and ARMv7 devices running Android 8.0 or later. |
-| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.5.2/Minkon-Settings-1.2.apk) | Optional [iReader Settings Entry](settings-entry/README.md). Open device information, developer options or system settings and check USB debugging status. |
+| [Minkon-0.7.0.apk](https://github.com/Anelace12/Minkon/releases/download/v0.7.0/Minkon-0.7.0.apk) | The reader. One APK covers ARM64 and ARMv7 devices running Android 8.0 or later. |
+| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.7.0/Minkon-Settings-1.2.apk) | Optional [iReader Settings Entry](settings-entry/README.md). Open device information, developer options or system settings and check USB debugging status. |
 
-To upgrade from the official 0.5.1 release, back up important data and install the new reader APK over the existing app. If Android reports a signature mismatch, keep the installed app and check where the APK came from. Debug and release builds store their data separately.
+To upgrade from the official 0.5.2 release, back up important data and install the new reader APK over the existing app. If Android reports a signature mismatch, keep the installed app and check where the APK came from. Debug and release builds store their data separately.
 
 ## Open your first book
 
@@ -65,7 +65,7 @@ When [reporting an issue](https://github.com/Anelace12/Minkon/issues), include t
 
 ## Development and credits
 
-[0.5.2 device review](docs/releases/v0.5.2-review.md) · [0.6–0.7 development notes](release-notes/v0.7.0-dev.md) · [Road to 1.0](docs/roadmap.md)
+[0.5.2 device review](docs/releases/v0.5.2-review.md) · [0.6–0.7 development archive](release-notes/v0.7.0-dev.md) · [Road to 1.0](docs/roadmap.md)
 
 Minkon builds on Komiho’s Komga integration, progress sync, whole-book downloads and local and network reading. Thanks to the contributors to Komiho, MihonSY, TachiyomiSY and Mihon. Koharia informed the shelf and loading experience. Shihon and the iReader KOReader plugin informed SmartOS support.
 

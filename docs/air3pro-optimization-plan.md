@@ -1,23 +1,27 @@
 # Minkon 当前交接
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.0-dev`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0-dev 版本说明](../release-notes/v0.7.0-dev.md)
+当前构建版本为 Minkon `0.7.0`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0 版本说明](../release-notes/v0.7.0.md)
 <!-- project-versions:end -->
 
 目标是让读者从上次实际看到的页面继续阅读，并在休眠、断网和版本升级后保留数据。[构建与实测手册](../AGENTS.md) · [1.0 路线图](roadmap.md)
 
 发行对照为 `v0.5.2`（`0978eab`，versionCode 24）。[产品审查与复现步骤](releases/v0.5.2-review.md) · [27 张基线截图](ui-qa/v0.5.2-review/README.md)。旧版记录仅供对照。
 
+## 0.7.0 发布验收 · 2026-12-13
+
+从 `33d03cd` 和上一稳定版 `v0.5.2`（`0978eab`）接续。主代理负责升级、首次安装、连续快翻、签名和发布。releasecopy 核对三语日志、双语说明和链接，perms 复核权限和诊断，restoreqa 复核恢复时的账号归属和重试。测试使用独立合成数据，Air 3 Pro 正式包不升级。以下各轮开发预览为历史对照。
+
 ## 真机边界
 
 - 日常测试保留 Air 3 Pro 原正式包 `app.minkon.reader`，只使用 `app.minkon.reader.debug`，用户另行批准的独立调试安装仅限本轮。正式包升级和干净安装在隔离的 ARM 模拟器进行。
 - 优先使用合成库。真实书库仅可打开「样本 A」「样本 B」。在「最近」每次先用 `uiautomator dump` 动态匹配本地授权清单中的标题节点，未匹配立即中止，禁止复用固定坐标。写回、断网和恢复仅用隔离数据，结束后复原临时改动。
 
-## 0.6 书架与 0.7 阅读器
+## 开发预览归档 · 0.6 书架与 0.7 阅读器
 
-当前工作分支为 `codex/minkon-06-07`。两个阶段合并为一个本地开发预览，沿用版本号 0.5.2 的公开下载地址。每个阶段的构建、操作和结果见[开发验收记录](ui-qa/v0.7.0-dev/README.md)。交接时以提交和文件摘要辨认构建，调试包的版本后缀可能相同。
+在 `codex/minkon-06-07` 上，两个阶段曾合并为本地开发预览，当时沿用 0.5.2 的公开下载地址。每个阶段的构建、操作和结果见[开发验收记录](ui-qa/v0.7.0-dev/README.md)。交接时以提交和文件摘要辨认构建，调试包的版本后缀可能相同。
 
-**最新源码与本地包（2026-12-13）**　接续 `b7df127` 完成[上游复核和验收](ui-qa/v0.7.0-upstream/README.md)。源码 `98c67d819624b794d6a82ddd646db1cffd558d2b`，`0.7.0-dev-93` 存放在 `dist/v0.7.0-dev-upstream/Minkon-0.7.0-dev-arm64-debug.apk`，SHA-256 为 `d4e1402f653c57e6c402e82eb3d748e6be8b7005b0f545a48110516ebc9ef43a`。没有更新 Air 3 Pro，真机仍为下方 -91。未推送、打标签或发布。
+**预览源码与本地包（2026-12-13）**　接续 `b7df127` 完成[上游复核和验收](ui-qa/v0.7.0-upstream/README.md)。源码 `98c67d819624b794d6a82ddd646db1cffd558d2b`，`0.7.0-dev-93` 存放在 `dist/v0.7.0-dev-upstream/Minkon-0.7.0-dev-arm64-debug.apk`，SHA-256 为 `d4e1402f653c57e6c402e82eb3d748e6be8b7005b0f545a48110516ebc9ef43a`。没有更新 Air 3 Pro，真机仍为下方 -91。未推送、打标签或发布。
 
 **真机对照（2026-12-13，基线 e96dbf3）**　独立调试包已在 Air 3 Pro 保留数据更新至 `0.7.0-dev-91`。源码提交 `986fcae81d275662df35bee588fdc3d780478236`，本地与真机回读 SHA-256 均为 `f701b806ec9279ad47d8422bf004d2f1ec66ff2f1b7e37b097c0531384b22e61`。交付文件 `dist/v0.7.0-dev-shelf/Minkon-0.7.0-dev-arm64-debug.apk`，同目录有 `SHA256SUMS.txt` 与 `qa/package-checks.json`。请先看[本轮 91 张截图、应用帧和复现步骤](ui-qa/v0.7.0-shelf/README.md)与[整机供电短测](ui-qa/v0.7.0-shelf/power.md)。仅本地提交，没有推送、标签或发行。
 

@@ -20,6 +20,7 @@ import app.mihonsy.komga.data.smb.SmbConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
 import app.mihonsy.komga.source.KomgaSource
+import eu.kanade.tachiyomi.R
 import mihon.core.common.archive.WebDavRandomAccessSource
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.coroutines.Dispatchers
@@ -294,8 +295,7 @@ object KomihoBackup {
         if (push && selected != remote) return SyncPlan(problem = SyncProblem.CONTENT_MISMATCH)
         // The 115 store can also match a legacy device ID. Never let that fallback attach
         // the credentials on this device to a different user ID.
-        val owners = (cloud + selected.cloud115Connections).groupBy { it.id }
-        if (owners.any { (_, profiles) -> profiles.map { it.userId }.distinct().size > 1 }) {
+        if (Cloud115ConnectionStore.conflictingOwners(cloud, selected.cloud115Connections)) {
             return SyncPlan(problem = SyncProblem.ACCOUNT_CONFLICT)
         }
         val safe = excludeUnmappedLogins(selected, smb, dav)
@@ -657,6 +657,11 @@ object KomihoBackup {
         content: Set<String>,
         syncing: Boolean = false,
     ): BackupSummary {
+        // Both file imports and sync must reject ambiguous 115 owners before changing any preferences.
+        // The store checks ownership and retains the local tokens under the same lock.
+        val cloudIds = Cloud115ConnectionStore.mergeFromSync(payload.cloud115Connections)
+            ?: throw IOException(context.getString(R.string.backup_115_account_conflict))
+
         // 1) Komga 设置
         //    **导入端必须按同一判据过滤**：旧备份（以及远端已存在的快照）里带着显示偏好键，
         //    只在导出端过滤挡不住「远端旧快照把本地改回去」——那正是主题每次回跳默认的根因。
@@ -684,18 +689,8 @@ object KomihoBackup {
         val dav = readWebDavConnections()
         val smbIdRemap = restoreSmbConnections(smb, payload.smbConnections, fileEncrypted, payload.credentialsOmitted, syncing)
         val webdavIdRemap = restoreWebDavConnections(dav, payload.webDavConnections, fileEncrypted, payload.credentialsOmitted, syncing)
-        // Komiho: 115 连接（只含 userId / 名称 / 根目录，**不含令牌**）。
-        // 章节 URL 的主键本来就是 userId，所以这里不需要像 SMB/WebDAV 那样改写 connId。
-        Cloud115ConnectionStore.mergeFromSync(payload.cloud115Connections)
 
         // 3) 来源显隐 / 排序
-        val cloudIds = if (syncing && payload.cloud115Connections.isNotEmpty()) {
-            val local = Cloud115ConnectionStore.exportForSync()
-            payload.cloud115Connections.associate { c ->
-                val target = local.firstOrNull { c.userId.isNotBlank() && it.userId == c.userId }
-                c.id to (target?.id ?: c.id)
-            }
-        } else emptyMap()
         val ids = SourceRemap(smbIdRemap, webdavIdRemap, komgaIdRemap, cloudIds)
         val imported = buildSet {
             payload.cloud115Connections.forEach { add(ids.source("115:${it.id}")) }
@@ -1065,8 +1060,12 @@ object KomihoBackup {
             val linksByManga = payload.categoryLinks.groupBy { remapUrl(it.mangaUrl) }
             for ((mangaUrl, links) in linksByManga) {
                 val mangaId = mangaIdByUrl[mangaUrl] ?: continue
-                val catIds = links.mapNotNull { oldToNew[it.categoryId] }.distinct()
-                for (catId in catIds) {
+                // The join table has no unique constraint. A retry must not add duplicate
+                // memberships or bump the manga version for an already restored link.
+                val existing = db.categoriesQueries.getCategoriesByMangaId(mangaId).awaitAsList().mapTo(mutableSetOf()) { it.id }
+                for (link in links) {
+                    val catId = oldToNew[link.categoryId] ?: continue
+                    if (!existing.add(catId)) continue
                     db.mangas_categoriesQueries.insert(mangaId, catId)
                 }
             }

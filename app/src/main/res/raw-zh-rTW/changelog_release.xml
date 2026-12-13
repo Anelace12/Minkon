@@ -5,24 +5,15 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
-    <changelogversion versionName="0.7.0-dev" changeDate="December 13,2026">
-        <changelogtext>搜尋結果可繼續載入，電子紙可以逐頁翻到最後一套。書架保留標題尾端，將系列和冊名分行顯示。</changelogtext>
-        <changelogtext>系列頁顯示已讀、閱讀中、未讀數量，可直接定位續讀冊。首頁同一來源多欄暫時離線時，只需重試一次。</changelogtext>
-        <changelogtext>雙頁閱讀顯示起訖頁。展開閱讀選單可開啟書籤清單，也可以檢查並重試待同步的 Komga 進度。</changelogtext>
-        <changelogtext>翻頁失敗並保留上一頁時，輕點中央仍可開啟選單，長按不會操作尚未顯示的頁面。</changelogtext>
-        <changelogtext>離線返回已開啟的系列時，封面下方和續讀列會依本機閱讀紀錄更新頁碼。</changelogtext>
-        <changelogtext>閱讀設定區分本冊、系列和全域。編輯頁首與頁尾時可以復原隱藏或清空操作。</changelogtext>
-        <changelogtext>清除檔案歷史前顯示紀錄數量，保留 Komga 歷史。WebDAV 拉取時會提示沒有備份，推送前檢查未選取的資料。</changelogtext>
-        <changelogtext>閱讀器依系列目錄順序切換冊次，首次開啟時會嘗試核對其他裝置的進度。新頁面顯示後即可使用書籤。</changelogtext>
-        <changelogtext>批次標記部分成功時保留可重試的項目。標記未確認時請先在 Komga 核對。收藏與閱讀列表可分別重試。</changelogtext>
-        <changelogtext>在「列表 → 下載」中可逐冊重新下載或刪除本機副本。新檔案通過驗證後再取代舊副本。橫向螢幕高度有限時，定位、多選和跳頁更方便。</changelogtext>
-        <changelogtext>更換版本後若頁數有變，閱讀器會嘗試重新載入目錄和圖片，避免提早標記整冊已讀。</changelogtext>
-        <changelogtext>長按可從收藏或閱讀列表移除單一項目。刪除整份列表前會顯示名稱與數量。若列表已變更，請重新整理後再操作。</changelogtext>
-        <changelogtext>進度不同時可對照本機與伺服器頁碼。伺服器頁碼超出本機副本範圍時，會顯示本冊總頁數，方便核對版本。</changelogtext>
-        <changelogtext>新增 Komga 來源後，書庫和列表會切換到新來源。設定多個帳號時，可在頂欄和刪除確認視窗核對來源。</changelogtext>
-        <changelogtext>切換應用程式語言後保留外觀設定的位置。清理快取時會說明範圍，保留正在寫入的暫存檔。</changelogtext>
-        <changelogtext>未安裝 Android 系統 WebView 的裝置也能啟動應用程式並閱讀 Komga 漫畫。網頁登入仍需 WebView。</changelogtext>
-        <changelogtext>修正 Android 12 和 12L 上調整 Gamma 後畫面不變的問題。Android 13 以下的裝置會在關閉設定後更新畫面。</changelogtext>
+    <changelogversion versionName="0.7.0" changeDate="December 13,2026">
+        <changelogtext>搜尋可翻到第 100 套以後的結果。書架分行顯示系列和冊名，系列頁點選「定位」可找到續讀冊。</changelogtext>
+        <changelogtext>第一次開啟一冊時會嘗試核對其他裝置的進度。預載目錄不會記為讀過第 1 頁。</changelogtext>
+        <changelogtext>離線返回系列頁也能看到本機頁碼。連線後可從閱讀選單補傳進度，或對照本機和伺服器頁碼再選續讀位置。</changelogtext>
+        <changelogtext>雙頁閱讀顯示起訖頁。修正分割寬圖時相鄰冊的半頁混入本冊、條漫跳頁時誤記上一頁的問題。</changelogtext>
+        <changelogtext>伺服器更換版本後，頁數或檔案識別碼有變化時會重新核對頁面。修正讀取部分壓縮檔時跳過圖片資料的問題。</changelogtext>
+        <changelogtext>批次標記會略過有待上傳進度的書。只保留可重試項目的勾選，結果未確認的書請先在 Komga 核對。</changelogtext>
+        <changelogtext>在「列表 → 下載」可逐冊重新下載或刪除本機副本。新檔案通過驗證後再取代舊副本。</changelogtext>
+        <changelogtext>WebDAV 推送前會檢查備份範圍和帳號衝突。重新讀取並驗證新備份後，會保留前一份。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>「最近」、首頁和書庫已有書目時，若暫時無法連上伺服器，標題列只會顯示小圖示和「重試」，書目留在原位。</changelogtext>

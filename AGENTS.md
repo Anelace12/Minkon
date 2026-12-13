@@ -3,7 +3,7 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.0-dev`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0-dev 版本说明](release-notes/v0.7.0-dev.md)
+当前构建版本为 Minkon `0.7.0`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0 版本说明](release-notes/v0.7.0.md)
 <!-- project-versions:end -->
 
 ## 阅读体验优先级

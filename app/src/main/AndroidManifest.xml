@@ -12,7 +12,9 @@
          visibility; <queries> cannot express a package-name prefix and a no-code APK has no
          component to host an intent-filter, so we declare QUERY_ALL_PACKAGES and filter +
          signature-verify candidates in NpuModelPluginScanner. Sideload-only distribution. -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <!-- Foreground-service permissions kept because WorkManager's
          SystemForegroundService (dataSync type) is merged into the manifest
@@ -54,8 +56,10 @@
          SYSTEM_ALERT_WINDOW 来自 Shizuku api（无悬浮窗代码）。
          注：QUERY_ALL_PACKAGES 曾在此处被 remove，但那是无效写法（tools:node="remove" 只抵消
          依赖库合并进来的元素，不抵消主 manifest 自己的声明）——NPU 模型包扫描需要它，保留。 -->
+    <!-- Lint treats this removal marker as a camera request. The merged APK has no such permission. -->
     <uses-permission
         android:name="android.permission.CAMERA"
+        tools:ignore="PermissionImpliesUnsupportedChromeOsHardware"
         tools:node="remove" />
     <uses-permission
         android:name="android.permission.SYSTEM_ALERT_WINDOW"

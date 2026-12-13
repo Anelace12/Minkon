@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.util.system
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -22,6 +23,9 @@ fun Context.notify(id: Int, channelId: String, block: (NotificationCompat.Builde
     this.notify(id, notification)
 }
 
+// Minkon does not request POST_NOTIFICATIONS. Both overloads skip delivery without
+// the grant on Android 13+ and preserve notification delivery on older devices.
+@SuppressLint("MissingPermission", "NotificationPermission")
 fun Context.notify(id: Int, notification: Notification) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         PermissionChecker.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -33,6 +37,7 @@ fun Context.notify(id: Int, notification: Notification) {
     NotificationManagerCompat.from(this).notify(id, notification)
 }
 
+@SuppressLint("MissingPermission", "NotificationPermission")
 fun Context.notify(notificationWithIdAndTags: List<NotificationWithIdAndTag>) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         PermissionChecker.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=

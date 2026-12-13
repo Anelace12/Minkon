@@ -6,24 +6,15 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
-    <changelogversion versionName="0.7.0-dev" changeDate="December 13,2026">
-        <changelogtext>Search beyond the first 100 matches. E Ink search uses the same paged shelf as the library. Series names and volumes have separate lines.</changelogtext>
-        <changelogtext>See read, in-progress and unread counts, locate the current volume, and retry a connection once for multiple Home sections.</changelogtext>
-        <changelogtext>Spreads show both page numbers. Open the reader menu to find bookmarks or retry pending Komga progress.</changelogtext>
-        <changelogtext>When a page fails to load and the previous page stays visible, tap the center to open the menu. Long presses cannot act on the unseen page.</changelogtext>
-        <changelogtext>Return to an open series offline to see your local page numbers under the covers and in the resume bar.</changelogtext>
-        <changelogtext>Reading settings clarify which books are affected. Undo hiding or clearing an item in the header and footer editor.</changelogtext>
-        <changelogtext>Review the number of file history entries before clearing. Komga history is kept. WebDAV sync reports missing backups and checks excluded data before uploading.</changelogtext>
-        <changelogtext>Volumes follow series order. New volumes check for recent progress on other devices when possible. Bookmarks become available when the new page appears.</changelogtext>
-        <changelogtext>Batch updates keep retryable items selected. Check unconfirmed changes in Komga before retrying. Collections and reading lists can retry independently.</changelogtext>
-        <changelogtext>In Lists → Downloads, replace or remove individual copies. Replacements are verified first. On short landscape screens, locate books, select volumes and jump to a page more easily.</changelogtext>
-        <changelogtext>When a replacement volume has a different page count, the reader checks for updated pages and images before marking it as finished.</changelogtext>
-        <changelogtext>Long-press to remove one item from a collection or reading list. Review the name and count before deleting an entire list. Reload if the list has changed.</changelogtext>
-        <changelogtext>Compare the local and server positions before choosing where to resume. If the server page is outside the local copy, the dialog shows the local page count so you can check the edition.</changelogtext>
-        <changelogtext>Library and Lists switch to a newly added Komga source. With multiple accounts, check the source in the toolbar and before removing items.</changelogtext>
-        <changelogtext>Changing the app language keeps your place in Appearance. Cache dialogs explain what will be cleared. Temporary files in use are kept.</changelogtext>
-        <changelogtext>Minkon can start and open Komga books on devices without Android System WebView. Web sign-in still requires WebView.</changelogtext>
-        <changelogtext>Gamma now works on Android 12 and 12L. On versions before Android 13, close reader settings to see the change.</changelogtext>
+    <changelogversion versionName="0.7.0" changeDate="December 13,2026">
+        <changelogtext>Search beyond the first 100 matches. The shelf shows series and volume titles on separate lines. Tap Locate in a series to find your current volume.</changelogtext>
+        <changelogtext>When you first open a volume, Minkon checks for progress on other devices if possible. Preloading the chapter list no longer counts as reading page one.</changelogtext>
+        <changelogtext>Return to a series offline to see your local page numbers. Once connected, open the reader menu to retry an upload or compare positions before resuming.</changelogtext>
+        <changelogtext>Spreads show both page numbers. Split images stay in their original volume. Webtoon jumps no longer count the previous off-screen page.</changelogtext>
+        <changelogtext>Minkon rechecks pages when the page count or file identifier changes. Fixed an issue that skipped image data in some archives.</changelogtext>
+        <changelogtext>Batch updates skip books with pending uploads. Only retryable items stay selected. Check unconfirmed changes in Komga first.</changelogtext>
+        <changelogtext>In Lists → Downloads, download a volume again or delete its local copy. New files are verified before replacement.</changelogtext>
+        <changelogtext>WebDAV checks the backup scope and account conflicts before uploading. Minkon reads back the new backup to verify it and keeps the previous copy.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.5.2" changeDate="December 12,2026">
         <changelogtext>When the server is temporarily unavailable, Recent, Home and Library keep existing books in place and show a small icon and Retry in the header.</changelogtext>
