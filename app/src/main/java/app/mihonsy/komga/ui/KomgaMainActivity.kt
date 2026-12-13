@@ -2301,14 +2301,23 @@ private fun HomeContinueReadingRow(
                     }
                 }
             } else {
+                // On a short landscape screen the cover plus a wrapped sync label can
+                // push the book title entirely below the bottom bar. Keep the carousel.
+                val window = LocalWindowInfo.current.containerDpSize
+                val horizontal = mode != "COMPACT_GRID" && window.height < 480.dp && window.width >= 480.dp
+                val itemWidth = (window.width * 0.48f).coerceIn(244.dp, 320.dp)
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(books, key = { it.id }) { b ->
-                        HomeContinueReadingCard(
-                            client, b, statuses[client.bookUrl(b.id)], cardModifier, compact = mode == "COMPACT_GRID",
-                        ) { onBookClick(b.id, KomgaTitles.book(b)) }
+                        val status = statuses[client.bookUrl(b.id)]
+                        val open = { onBookClick(b.id, KomgaTitles.book(b)) }
+                        if (horizontal) {
+                            HomeContinueReadingListItem(client, b, status, Modifier.width(itemWidth), open)
+                        } else {
+                            HomeContinueReadingCard(client, b, status, cardModifier, mode == "COMPACT_GRID", open)
+                        }
                     }
                 }
             }
@@ -2367,18 +2376,18 @@ private fun HomeContinueReadingListItem(
     client: KomgaApiClient,
     b: BookDto,
     status: KomgaProgressSyncStatus?,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .width(48.dp)
                 .aspectRatio(3f / 4f),
         ) {
             KomgaCover(
