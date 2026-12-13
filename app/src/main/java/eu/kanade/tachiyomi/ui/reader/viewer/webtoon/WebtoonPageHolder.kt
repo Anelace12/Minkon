@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.showPageListError
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.Job
@@ -479,6 +480,11 @@ class WebtoonPageHolder(
                     page?.let { it.chapter.pageLoader?.retryPage(it) }
                 }
             }
+        }
+
+        val binding = requireNotNull(errorLayout)
+        if (binding.showPageListError(error, page)) {
+            return binding
         }
 
         val imageUrl = page?.imageUrl

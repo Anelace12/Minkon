@@ -5,4 +5,5 @@
     <string name="komga_reader_loading_page">正在加载第 %1$d 页</string>
     <string name="komga_reader_failed_page">第 %1$d 页加载失败</string>
     <string name="komga_reader_waiting_page">等待网络以加载第 %1$d 页</string>
+    <string name="komga_reader_page_list_changed">第 %1$d 页加载失败，服务器页码与本册不符。请重试，若仍失败请重新打开本册。</string>
 </resources>
