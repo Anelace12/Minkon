@@ -12,8 +12,16 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.core.animation.doOnEnd
 import androidx.viewpager.widget.ViewPager
 import eu.kanade.tachiyomi.diagnostic.DiagLog
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.ReaderTheme
+
+/** A neighbor refresh keeps the same page objects. A replacement edition may reuse every ID. */
+internal fun ReaderChapter.ownsTurnPage(page: ReaderPage): Boolean {
+    val original = (page as? InsertPage)?.parent ?: page
+    return original.chapter === this && pages?.getOrNull(original.index) === original
+}
 
 /** Komiho 诊断 TAG：翻书动画。 */
 private const val KOMIHA_FLIP_TAG = "PageFlip"
@@ -201,6 +209,15 @@ internal class PageFlipController(private val viewer: PagerViewer) {
         }
     }
 
+    /** A preload can rebuild the adapter while the pager is idle but a key turn is still animating. */
+    fun finishTurnWithin(chapter: ReaderChapter) {
+        if (tapAnimator == null) return
+        val active = session ?: return
+        if (chapter.ownsTurnPage(active.pinnedView.page) && chapter.ownsTurnPage(active.sheetView.page)) {
+            abortTapFlip()
+        }
+    }
+
     /** 新的触摸或翻页按键到达时，立即落位。 */
     fun abortTapFlip() {
         tapAnimator?.cancel() // cancel 也会走 doOnEnd → commitTapFlip
@@ -268,6 +285,9 @@ internal class PageFlipController(private val viewer: PagerViewer) {
         // 都只会让行为变得不一致 —— 所以不等待、不降级。
         val entering = findHolder(enteringItem) ?: return false
 
+        // A repeated key can attach the next holder in this same dispatch, before onLayout.
+        // In that case its left is still zero, even many pages into the book.
+        val offset = if (entering.isLaidOut) entering.left - pager.scrollX else pages * pager.width
         end()
         val prepared = if (viewer.config.pageTurnStyle == STYLE_FOLD) {
             // 翻书：被折走的是**当前页**（藏起来由叠加层画），下一页保持静止。
@@ -277,7 +297,7 @@ internal class PageFlipController(private val viewer: PagerViewer) {
             // 点击时 ViewPager 完全不滚，下一页还停在 ±页宽（屏幕外）——必须把它**平移进视口**，
             // 否则被揭开的那片区域没有任何东西可画，只剩底色。
             // 用平移而不是「叠加层重画」：与拖动路径同一条渲染路径，纸纹不会乘两次。
-            entering.translationX = -(entering.left - pager.scrollX).toFloat()
+            entering.translationX = -offset.toFloat()
             Session(
                 pinnedView = entering,
                 sheetView = leaving,
@@ -303,6 +323,7 @@ internal class PageFlipController(private val viewer: PagerViewer) {
             overlay.invalidate()
         } else {
             applyFrame(prepared, pager.scrollX, 0f)
+            overlay.sheetOffsetX = offset.toFloat()
         }
         return true
     }

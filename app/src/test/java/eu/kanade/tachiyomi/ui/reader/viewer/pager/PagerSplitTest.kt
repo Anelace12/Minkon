@@ -52,6 +52,17 @@ class PagerSplitTest {
     private fun PagerViewerAdapter.halves() = joinedItems.mapNotNull { it.first as? InsertPage }
 
     @Test
+    fun preloadKeepsLiveTurnPagesButRejectsNeighborsAndReplacementEditions() {
+        val half = InsertPage(current.first)
+        assertEquals(true, current.ownsTurnPage(current.last))
+        assertEquals(true, current.ownsTurnPage(half))
+        assertEquals(false, current.ownsTurnPage(next.first))
+        assertEquals(false, chapter(2, 2).ownsTurnPage(current.first))
+        current.state = ReaderChapter.State.Loaded(listOf(ReaderPage(0).apply { chapter = current }))
+        assertEquals(false, current.ownsTurnPage(half))
+    }
+
+    @Test
     fun longNeighborNeverInsertsItsLastHalfIntoShortCurrentBook() = withAdapter {
         onPageSplit(prev.last, InsertPage(prev.last))
         setChapters(window, false)

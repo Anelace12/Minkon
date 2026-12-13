@@ -955,6 +955,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Sets the active [chapters] on this pager.
      */
     private fun setChaptersInternal(chapters: ViewerChapters) {
+        // Only settle an in-book turn if both pages still belong to this exact edition.
+        pageFlip.finishTurnWithin(chapters.currChapter)
         // Komiho: 章节/页列表重建会让 holder 全部重造，进行中的翻书会话必须立刻收尾，
         // 否则它会攥着一个即将被回收的 View 去改 alpha。
         pageFlip.end()
