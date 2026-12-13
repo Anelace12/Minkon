@@ -64,7 +64,7 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 - 合成书的整页截图可用 `python3 tools/check_qa_chart.py <PNG> 5-8 64` 核对图内卷号、页号和位置标记，再单独检查页脚及服务器记录。要求 ImageMagick 7、竖屏单页、正色、未裁切并收起菜单。用 `python3 tools/test_qa_chart.py` 检查正反样本。跨卷时把菜单切卷和卷内翻页的应用帧分开统计。
 - 性能对照固定设备、固件、供电、显示模式、素材和缓存状态。区分冷启动、开卷、预取命中和需加载翻页，报告样本量、中位数、P95、失败数、请求量及内存。用 `KomgaStartup`、`MinkonFrame` 和 `dumpsys gfxinfo` 核对应用帧，实体刷新方向和残影单独目视。[历史采样命令](docs/releases/agents-v0.4.0.md#性能定位和优化)
 
-分页与条漫共用 [ReaderPageKeys](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageKeys.kt)。在阅读工具栏展开和隐藏时分别验证按下、松开及长按。关闭音量键翻页后音量键应交给系统，独立翻页键仍可翻页。
+分页与条漫共用 [ReaderPageKeys](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/ReaderPageKeys.kt)。在阅读工具栏展开和隐藏时分别验证按下、松开及长按。标准模式开启动画，从第 32 页开始每 300 毫秒独立按一次向前翻页键，10 次应到第 42 页。再连续前进 8 页、回翻 6 页，停手后核对图中页码、页脚和退出后的服务器进度。关闭音量键翻页后音量键应交给系统，独立翻页键仍可翻页。
 
 ## 真机边界
 

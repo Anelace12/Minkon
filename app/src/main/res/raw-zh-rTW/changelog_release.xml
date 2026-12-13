@@ -6,6 +6,7 @@
 -->
 <changelog bulletedList="true">
     <changelogversion versionName="0.7.0" changeDate="December 13,2026">
+        <changelogtext>連續按翻頁鍵時，上一頁的動畫不再擋住下一次按鍵。</changelogtext>
         <changelogtext>搜尋可翻到第 100 套以後的結果。書架分行顯示系列和冊名，系列頁點選「定位」可找到續讀冊。</changelogtext>
         <changelogtext>第一次開啟一冊時會嘗試核對其他裝置的進度。預載目錄不會記為讀過第 1 頁。</changelogtext>
         <changelogtext>離線返回系列頁也能看到本機頁碼。連線後可從閱讀選單補傳進度，或對照本機和伺服器頁碼再選續讀位置。</changelogtext>

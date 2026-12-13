@@ -201,14 +201,10 @@ internal class PageFlipController(private val viewer: PagerViewer) {
         }
     }
 
-    /** 动画途中用户触摸 → 立即落位，把控制权交回手势。 */
+    /** 新的触摸或翻页按键到达时，立即落位。 */
     fun abortTapFlip() {
         tapAnimator?.cancel() // cancel 也会走 doOnEnd → commitTapFlip
     }
-
-    /** 点击翻页动画是否正在进行（用于连点时忽略新点击，见 `PagerViewer.moveRight`）。 */
-    val isBusy: Boolean
-        get() = tapAnimator != null
 
     /**
      * Komiho (2026-10-26): 记下手指按下位置（相对 pager 高度）。

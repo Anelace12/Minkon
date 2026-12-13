@@ -7,6 +7,7 @@
 -->
 <changelog bulletedList="true">
     <changelogversion versionName="0.7.0" changeDate="December 13,2026">
+        <changelogtext>Pressing a page key during a page turn now finishes the animation and handles the next press.</changelogtext>
         <changelogtext>Search beyond the first 100 matches. The shelf shows series and volume titles on separate lines. Tap Locate in a series to find your current volume.</changelogtext>
         <changelogtext>When you first open a volume, Minkon checks for progress on other devices if possible. Preloading the chapter list no longer counts as reading page one.</changelogtext>
         <changelogtext>Return to a series offline to see your local page numbers. Once connected, open the reader menu to retry an upload or compare positions before resuming.</changelogtext>

@@ -527,19 +527,14 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     fun isDoubleSpread(position: Int): Boolean =
         adapter.joinedItems.getOrNull(position)?.second != null
 
-    /**
-     * Komiho: 双击缩放实时生效 —— 遍历当前页 View 逐个切换，不必重新加载图片。
-     *
-     * 页 View 的 `Config` 是加载那一刻的快照，只改设置不会影响已经渲染出来的页；
-     * 而 [Pager.tapImmediate] 是实时的，两者必须一起变。
-     */
-    /**
-     * Komiho: 上一次翻页是否还没结束（用于连点时忽略新点击）。
-     *
-     * - 平移：`ViewPager` 还在 DRAGGING / SETTLING（[isIdle] 为 false）；
-     * - 覆盖翻页：ViewPager 全程不动、[isIdle] 一直是 true，要看叠加层自己的动画。
-     */
-    private fun isBusyWithFlip(): Boolean = !isIdle || pageFlip.isBusy
+    // A key has no touch-down to settle the previous animation. Commit its target
+    // before checking the next edge or pan direction, including an immediate reversal.
+    // Leave an actual ViewPager drag or settle under the pager's control.
+    private fun preparePageTurn(): Boolean {
+        if (!isIdle) return false
+        pageFlip.abortTapFlip()
+        return isIdle
+    }
 
     /**
      * Komiho (2026-10-25): 本次换页是不是**手指拖动**造成的。
@@ -1027,10 +1022,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Moves to the page at the right.
      */
     protected open fun moveRight() {
-        // Komiho: 上一页还没翻完就忽略这次点击。
-        // 关掉双击缩放后点击是「抬手即派发」，连点会连着排好几次翻页：动画被不断重定向，
-        // 观感是一闪就过去；更要紧的是页面来不及解码 / 增强，状态会落到 skip 或 CPU 回退。
-        if (isBusyWithFlip()) return
+        if (!preparePageTurn()) return
         if (pager.currentItem != adapter.count - 1) {
             val holder = (currentPage as? ReaderPage)?.let(::getPageHolder)
             if (holder != null && config.navigateToPan && holder.canPanRight()) {
@@ -1053,8 +1045,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      * Moves to the page at the left.
      */
     protected open fun moveLeft() {
-        // Komiho: 同上 —— 上一页还没翻完就忽略这次点击。
-        if (isBusyWithFlip()) return
+        if (!preparePageTurn()) return
         if (pager.currentItem != 0) {
             val holder = (currentPage as? ReaderPage)?.let(::getPageHolder)
             if (holder != null && config.navigateToPan && holder.canPanLeft()) {

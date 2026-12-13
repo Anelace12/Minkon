@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
     <changelogversion versionName="0.7.0" changeDate="December 13,2026">
+        <changelogtext>连续按翻页键时，上一页的动画不再挡住下一次按键。</changelogtext>
         <changelogtext>搜索可翻到第 100 套以后的结果。书架分行显示系列和卷名，系列页点「定位」可找到续读卷。</changelogtext>
         <changelogtext>第一次打开一卷时会尝试核对其他设备的进度。预载目录不会记作读过第 1 页。</changelogtext>
         <changelogtext>离线返回系列页也能看到本机页码。联网后可从阅读菜单补传进度，或对照本机和服务器页码再选续读位置。</changelogtext>
