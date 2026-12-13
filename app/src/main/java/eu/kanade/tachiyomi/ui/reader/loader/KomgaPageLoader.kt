@@ -51,7 +51,7 @@ internal class KomgaPageLoader(
     private var visible = emptySet<Int>()
     private var anchor = -1
     private var openingIndex = -1
-    private var direction = 1
+    private var readAhead = KomgaReadAhead()
     private var prefetchPaused = false
     private val chapterKey = "${source.readerPartition}/${chapter.chapter.url}"
     private var imageKey = chapterKey
@@ -189,15 +189,11 @@ internal class KomgaPageLoader(
         val pages = chapter.pages ?: return
         if (index !in pages.indices || isRecycled) return
         if (anchor == -1) openingIndex = index
-        if (anchor >= 0 && index != anchor) direction = if (index > anchor) 1 else -1
+        val selected = setOfNotNull(index, visibleExtra?.takeIf { it in pages.indices })
+        readAhead = readAhead.move(visible, selected, pages.indices)
         anchor = index
-        visible = setOfNotNull(index, visibleExtra?.takeIf { it in pages.indices })
-        val window = if (prefetchPaused) {
-            visible
-        } else {
-            (visible + listOf(index + direction, index + 2 * direction, index - direction))
-                .filter { it in pages.indices }.toSet()
-        }
+        visible = selected
+        val window = readAhead.window(visible, prefetchPaused)
 
         cancelAutomaticRetriesExcept(visible)
         pending.keys.retainAll(window)
@@ -222,9 +218,7 @@ internal class KomgaPageLoader(
         } else {
             val pages = chapter.pages ?: return
             if (anchor in pages.indices) {
-                val window = (visible + listOf(anchor + direction, anchor + 2 * direction, anchor - direction))
-                    .filter { it in pages.indices }
-                window.forEach { enqueueIfNeeded(pages[it]) }
+                readAhead.window(visible, paused = false).forEach { enqueueIfNeeded(pages[it]) }
             }
         }
         drainRequests()
@@ -306,12 +300,18 @@ internal class KomgaPageLoader(
                 return // Completion releases the slot and drains the visible request first.
             }
         }
+        val pages = chapter.pages ?: return
+        if (chapter.pageLoader?.let { it !== this } == true) return
+        val parallel = readAhead.sequential && stale == null && visible.isNotEmpty() &&
+            visible.all { pages[it].status == Page.State.Ready } &&
+            readAhead.ahead.none { pages[it].status is Page.State.Error }
         while (true) {
-            val index = if (!openingFinished) {
-                openingIndex.takeIf { jobs.isEmpty() && it in pending }
-            } else {
-                nextKomgaPageRequest(pending.keys, jobs.keys, visible, prefetchPaused)
-            } ?: return
+            val index = nextKomgaPageRequest(
+                pending.keys, jobs.keys, visible, prefetchPaused,
+                openingIndex = openingIndex.takeUnless { openingFinished },
+                ahead = readAhead.ahead,
+                parallel = parallel,
+            ) ?: return
             start(checkNotNull(pending.remove(index)))
         }
     }
@@ -464,18 +464,62 @@ internal fun komgaRequestToYield(pending: Set<Int>, running: Set<Int>, visible: 
     return running.toList().asReversed().maxByOrNull { index -> visible.minOf { kotlin.math.abs(index - it) } }
 }
 
+/** Physical file order is independent of swipe direction. A split half or a
+ * repeated selection must not change the direction or reset a run of turns. */
+internal class KomgaReadAhead(
+    private val direction: Int = 1,
+    val sequential: Boolean = false,
+    val ahead: List<Int> = emptyList(),
+    private val behind: Int? = null,
+) {
+    fun move(previous: Set<Int>, selected: Set<Int>, indices: IntRange): KomgaReadAhead {
+        if (previous == selected) return this
+        val step = when {
+            previous.isEmpty() -> 1
+            selected.min() > previous.max() -> 1
+            selected.max() < previous.min() -> -1
+            else -> direction
+        }
+        val first = if (step > 0) selected.min() else selected.max()
+        val last = if (step > 0) selected.max() else selected.min()
+        val adjacent = first - step in previous
+        val distance = if (adjacent) 4 else 2
+        return KomgaReadAhead(
+            step,
+            adjacent,
+            (1..distance).map { last + it * step }.filter { it in indices },
+            (first - step).takeIf { it in indices },
+        )
+    }
+
+    fun window(visible: Set<Int>, paused: Boolean): Set<Int> =
+        if (paused || visible.isEmpty()) visible else visible + ahead + listOfNotNull(behind)
+}
+
 // Select from the live window whenever a transfer finishes or the reader turns a page.
 internal fun nextKomgaPageRequest(
     pending: Set<Int>,
     running: Set<Int>,
     visible: Set<Int>,
     prefetchPaused: Boolean,
+    openingIndex: Int? = null,
+    ahead: List<Int> = emptyList(),
+    parallel: Boolean = false,
 ): Int? {
     if (running.size >= 2) return null
+    // Start the opening image alone. If the reader turns away before it arrives,
+    // let the new visible page use the free slot without waiting for the old one.
+    if (openingIndex != null && openingIndex in visible) {
+        return openingIndex.takeIf { running.isEmpty() && it in pending }
+    }
     val visibleRequest = visible.firstOrNull { it in pending && it !in running }
     if (visibleRequest != null) return visibleRequest
-    if (prefetchPaused || running.any { it !in visible }) return null
-    return pending.firstOrNull { it !in running }
+    if (openingIndex != null || prefetchPaused) return null
+    val next = ahead.firstOrNull { it in pending && it !in running }
+    // A second speculative slot is only for a page in the current direction.
+    // A retained transfer can finish even if the reader just reversed course.
+    if (running.any { it !in visible } && (!parallel || next == null)) return null
+    return next ?: pending.firstOrNull { it !in running }
 }
 
 internal fun openKomgaCachedPage(file: File, reload: () -> Boolean) = try {

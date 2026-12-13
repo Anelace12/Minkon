@@ -291,8 +291,6 @@ import eu.kanade.presentation.util.LocalBackPress
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource as composeStringResource
 import app.mihonsy.komga.applyAppLanguageToPlatform
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -381,13 +379,22 @@ class KomgaMainActivity : KomgaBaseActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         splash.removeAtFirstContentFrame()
+        // Keep the starting window until the first shelf composition. Only local reads
+        // are on this path, with a separate deadline even if composition is interrupted.
+        var awaitingShelf = true
+        var deadline = 0L
+        splash.setKeepOnScreenCondition {
+            val now = SystemClock.elapsedRealtime()
+            if (deadline == 0L) deadline = now + SHELF_SPLASH_LIMIT_MS
+            awaitingShelf && now < deadline
+        }
         if (savedInstanceState == null) {
             intent?.shelfFilter()?.let { filterSignal.value = it }
             intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { tabSignal.value = it }
         }
         setContent {
             KomihoTheme {
-                KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal)
+                KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal) { awaitingShelf = false }
             }
         }
 
@@ -570,12 +577,17 @@ internal enum class MainTab(
     fun labelText(): String = composeStringResource(labelRes)
 }
 
+private const val SHELF_RESTORE_BUDGET_MS = 150L
+// The first pre-draw can precede restoration. Leave time for composition after a timeout.
+private const val SHELF_SPLASH_LIMIT_MS = 350L
+
 @Composable
 private fun KomgaMainScreen(
     refreshSignal: MutableStateFlow<Int>,
     catalogueSignal: MutableStateFlow<Int>,
     filterSignal: MutableStateFlow<ShelfFilter?>,
     tabSignal: MutableStateFlow<Int?>,
+    onEntryComposed: () -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -1020,8 +1032,8 @@ private fun KomgaMainScreen(
     var showAddSource by rememberSaveable { mutableStateOf(false) }
     // SY <--
 
-    // Refresh counter: bumped by tab re-tap and by Activity onResume (returning
-    // from the reader). Passed to tabs to trigger data reload.
+    // Only non-catalogue tabs observe the general resume counter. Catalogue
+    // revisions advance after a detail visit, a write, a timed check or manual refresh.
     val refreshTick by refreshSignal.collectAsState()
     val manualRefresh = remember { mutableStateMapOf<MainTab, Int>() }
     val catalogueRevision by catalogueSignal.collectAsState()
@@ -1035,17 +1047,19 @@ private fun KomgaMainScreen(
     val shelfCache = rememberTabDataCache<String, List<SeriesDto>>(activeConnection to sourceVersion, capacity = 2)
     val shelfPositions = rememberSaveableStateHolder()
     // A nested library opened from a series tag can switch or remove sources.
-    // Reconcile the selection with the new account list before showing the old tabs.
-    LaunchedEffect(refreshTick, sourceVersion) {
-        val accounts = prefs.connections()
-        val saved = storagePreferences.browseSourceId.get()
-        if (saved != currentSourceId || accounts != komgaConns) {
-            val restored = restoredSourceId(saved, accounts, prefs.activeConnectionId)
-            val entry = availableSource(restored, buildSourceEntries(accounts, localName))
-            komgaConns = accounts
-            discardOtherSourceFilter(entry)
-            currentSourceId = entry.id
-            if (entry.id != saved) storagePreferences.browseSourceId.set(entry.id)
+    // Reconcile the selection on resume without invalidating unchanged shelves.
+    LaunchedEffect(refreshSignal, sourceVersion) {
+        refreshSignal.collect {
+            val accounts = prefs.connections()
+            val saved = storagePreferences.browseSourceId.get()
+            if (saved != currentSourceId || accounts != komgaConns) {
+                val restored = restoredSourceId(saved, accounts, prefs.activeConnectionId)
+                val entry = availableSource(restored, buildSourceEntries(accounts, localName))
+                komgaConns = accounts
+                discardOtherSourceFilter(entry)
+                currentSourceId = entry.id
+                if (entry.id != saved) storagePreferences.browseSourceId.set(entry.id)
+            }
         }
     }
     // M3.12: search collapsed to an icon in the title row; expands the field.
@@ -1107,13 +1121,10 @@ private fun KomgaMainScreen(
     val initialLibraryRevision = remember(connectionOwner) { directoryRevision }
     val directoryCache = rememberTabDataCache<String, List<LibraryDto>>(activeConnection to sourceVersion, capacity = 1)
 
-    fun applyDirectory(result: List<LibraryDto>): String? {
+    fun applyDirectory(result: List<LibraryDto>) {
         val saved = prefs.lastLibraryFor(client.readerScope)
-        selectedLibraryId = selectedLibraryId?.takeIf { id -> result.any { it.id == id } }
-            ?: saved?.takeIf { id -> result.any { it.id == id } }
-            ?: result.firstOrNull()?.id
+        selectedLibraryId = result.selectedLibrary(selectedLibraryId, saved)
         libraries = result
-        return selectedLibraryId
     }
 
     suspend fun refreshDirectory(): List<LibraryDto>? {
@@ -1128,9 +1139,13 @@ private fun KomgaMainScreen(
         }
     }
 
-    val libraryVisible = !resuming && startupApplied && currentTab == MainTab.Library.ordinal && !showAddSource
+    var entryReady by remember { mutableStateOf(false) }
+    val landing = if (startupApplied) remember { MainTab.entries[currentTab] } else null
+    val openingShelf = !entryReady && !resuming && (landing == MainTab.Home || landing == MainTab.Library)
+    val libraryVisible = !openingShelf && !resuming && startupApplied && currentTab == MainTab.Library.ordinal && !showAddSource
     LaunchedEffect(activeConnection, currentIsFileSource, directoryRevision, libraryVisible) {
         if (!libraryVisible || activeConnection == null || currentIsFileSource) return@LaunchedEffect
+        if (libraries != null && libraries === directoryCache.current(client.readerScope, directoryRevision)) return@LaunchedEffect
         restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope, directoryRevision.takeIf { it == initialLibraryRevision })?.let(::applyDirectory)
         refreshDirectory()
     }
@@ -1207,33 +1222,37 @@ private fun KomgaMainScreen(
     // SY <--
 
 
-    var entryReady by remember { mutableStateOf(false) }
-    LaunchedEffect(startupApplied) {
-        if (!startupApplied || entryReady) return@LaunchedEffect
-        val landing = MainTab.entries[currentTab]
-        if (komgaConnected && isCatalogueTab(landing) && StartupPreferences.behavior() != StartupPreferences.Behavior.CONTINUE_READING) {
-            // Hydrate the landing page from local storage. Its ordinary page loader handles cache misses.
-            // Neither unrelated shelves nor a server response should hold the starting window.
+    // Restore one account's local data before the pane is composed. Preparing
+    // the other shelf only after the first frame avoids hidden requests and cover loads.
+    suspend fun restoreHome() = restoreHomeSections(
+        homeCache, tabDisk, client.readerScope, homeSections, homeSectionLimit,
+        homeRevision.takeIf { it == initialHomeRevision },
+    )
+
+    suspend fun restoreLibrary() {
+        val directory = restoreLibraryShelf(
+            directoryCache, shelfCache, tabDisk, client.readerScope, prefs.lastLibraryFor(client.readerScope),
+            librarySortMode.toPref(), librarySortMode.komgaSort, libraryReadFilter,
+            directoryRevision.takeIf { it == initialLibraryRevision },
+        )
+        if (directory != null && libraries == null) applyDirectory(directory)
+    }
+
+    if (startupApplied && !openingShelf) androidx.compose.runtime.SideEffect(onEntryComposed)
+    LaunchedEffect(landing, activeConnection, connectionOwner) {
+        if (landing == null || entryReady) return@LaunchedEffect
+        val restoreCatalogue = komgaConnected && isCatalogueTab(landing) &&
+            StartupPreferences.behavior() != StartupPreferences.Behavior.CONTINUE_READING
+        if (restoreCatalogue) {
             try {
-                kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                kotlinx.coroutines.withTimeoutOrNull(if (openingShelf) SHELF_RESTORE_BUDGET_MS else 2_500L) {
                     when (landing) {
                         MainTab.Sources -> restoreRecentStartup(
                             context.applicationContext, tabDisk, komgaConns, dashboardEntries,
                             dashboardLocalCache, dashboardRemoteCache, revision(MainTab.Sources), dashboardHistoryRevision,
                         )
-                        MainTab.Home -> coroutineScope {
-                            visibleHomeSections(prefs.homeSectionOrder).map { section ->
-                                async { restoreHomeSnapshot(homeCache, tabDisk, HomeQuery(client.readerScope, section, homeSectionLimit), homeRevision.takeIf { it == initialHomeRevision }) }
-                            }.awaitAll()
-                        }
-                        MainTab.Library -> {
-                            val directory = restoreLibraryDirectory(directoryCache, tabDisk, client.readerScope, directoryRevision.takeIf { it == initialLibraryRevision })
-                            val id = directory?.let(::applyDirectory)
-                            if (id != null) {
-                                LibraryShelfQuery(client.readerScope, id, null, null, librarySortMode.toPref(), librarySortMode.komgaSort, ReadFilter.All)
-                                    .restore(shelfCache, tabDisk, directoryRevision.takeIf { it == initialLibraryRevision })
-                            }
-                        }
+                        MainTab.Home -> restoreHome()
+                        MainTab.Library -> if (filter == null) restoreLibrary()
                         else -> Unit
                     }
                 }
@@ -1244,6 +1263,18 @@ private fun KomgaMainScreen(
             }
         }
         entryReady = true
+    }
+
+    // Recent history can take seconds to query. Once the landing pane is on screen,
+    // read the remaining snapshots independently of that query.
+    LaunchedEffect(landing, openingShelf, activeConnection, connectionOwner) {
+        if (landing == null || openingShelf || !isCatalogueTab(landing) || !komgaConnected ||
+            currentIsFileSource || filter != null || showAddSource ||
+            StartupPreferences.behavior() == StartupPreferences.Behavior.CONTINUE_READING
+        ) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        if (landing != MainTab.Home && currentTab != MainTab.Home.ordinal) launch { restoreHome() }
+        if (landing != MainTab.Library && currentTab != MainTab.Library.ordinal) launch { restoreLibrary() }
     }
 
     // Retain a viewport only after it has been visited. Cold resume must not start
@@ -1275,7 +1306,7 @@ private fun KomgaMainScreen(
         }
     }
 
-    if (!startupApplied) return
+    if (!startupApplied || openingShelf) return
     if (resuming) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(composeStringResource(R.string.dashboard_resume), style = MaterialTheme.typography.titleLarge)
@@ -1928,14 +1959,27 @@ private fun CataloguePane(visible: Boolean, content: @Composable () -> Unit) {
 
 // ---------- Home tab ----------
 
-private enum class HomeResult { Server, Local, Display }
-private data class HomeQuery(val connection: String, val section: HomeSection, val limit: Int, val result: HomeResult = HomeResult.Server)
+internal enum class HomeResult { Server, Local, Display }
+internal data class HomeQuery(val connection: String, val section: HomeSection, val limit: Int, val result: HomeResult = HomeResult.Server)
 
 private fun visibleHomeSections(order: String) = order.split(',').mapNotNull { name ->
     HomeSection.entries.find { it.name == name }
 }.distinct()
 
 private val HomeQuery.diskKey get() = "home-v1-${section.name}-$limit"
+
+internal suspend fun restoreHomeSections(
+    cache: TabDataCache<HomeQuery, HomeSectionContent>,
+    disk: TabSnapshotDisk,
+    scope: String,
+    sections: List<HomeSection>,
+    limit: Int,
+    revision: Int?,
+) = coroutineScope {
+    for (section in sections) launch {
+        restoreHomeSnapshot(cache, disk, HomeQuery(scope, section, limit), revision)
+    }
+}
 
 private suspend fun restoreHomeSnapshot(
     cache: TabDataCache<HomeQuery, HomeSectionContent>, disk: TabSnapshotDisk, query: HomeQuery, revision: Int? = null,
@@ -2855,6 +2899,8 @@ private fun LibraryTab(
     LaunchedEffect(cache, queryKey, refreshTick, retry, active, lifecycle) {
         if (!active || (libraryId == null && filterType.isNullOrBlank())) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Only unfinished pagination needs its viewer back on resume.
+            if (snapshot != null && snapshot === cache.current(queryKey, refreshTick)) return@repeatOnLifecycle
             loadError = null
             try {
                 query.restore(cache, disk, restoreRevision)?.let { snapshot = it }

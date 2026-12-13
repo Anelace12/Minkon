@@ -6,13 +6,42 @@ import app.mihonsy.komga.data.model.MediaDto
 import app.mihonsy.komga.data.model.ReadProgressDto
 import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.model.SeriesMetadataDto
+import java.io.File
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class EntryTabSnapshotsTest {
+    @Test
+    fun homeRestoresOnlyVisibleSectionsForTheRequestedAccountAndLimit(@TempDir folder: File) = runTest {
+        val disk = TabSnapshotDisk(folder)
+        val cache = TabDataCache<HomeQuery, HomeSectionContent>(this, 8)
+        val saved = HomeShelfSnapshot(42, listOf(BookDto("b", "Book")), emptyList())
+        disk.write("alice", "home-v1-ContinueReading-5", HomeShelfSnapshot.serializer(), saved)
+        disk.write("alice", "home-v1-OnDeck-5", HomeShelfSnapshot.serializer(), saved)
+        val query = HomeQuery("alice", HomeSection.ContinueReading, 5)
+        val visible = listOf(HomeSection.ContinueReading, HomeSection.RecentlyReadBooks)
+        restoreHomeSections(cache, disk, "alice", visible, 5, 0)
+        assertEquals(saved.staleContent(), cache.current(query, 0))
+        assertEquals(null, cache.current(query, 1))
+        assertEquals(null, cache.peek(query.copy(section = HomeSection.OnDeck)))
+        assertEquals(null, cache.peek(query.copy(section = HomeSection.RecentlyReadBooks)))
+        assertEquals(null, cache.peek(query.copy(result = HomeResult.Display)))
+        restoreHomeSections(cache, disk, "bob", visible, 5, 0)
+        restoreHomeSections(cache, disk, "alice", visible, 10, 0)
+        assertEquals(null, cache.peek(query.copy(connection = "bob")))
+        assertEquals(null, cache.peek(query.copy(limit = 10)))
+
+        val refreshed = HomeSectionContent(revision = 1, requestedAt = 100)
+        cache.load(query, 1) { refreshed }
+        restoreHomeSections(cache, disk, "alice", visible, 5, 0)
+        assertEquals(refreshed, cache.current(query, 1))
+    }
+
     @Test fun legacyRecentSnapshotRetainsBooksWithoutClaimingTimestampAccuracy() {
         val schema = RecentListSnapshot.serializer()
         val old = Json.decodeFromString(schema, """{"requestedAt":42,"books":[{"bookId":"b","title":"Book","page":8,"totalPages":23,"readAt":12}]}""")

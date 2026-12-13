@@ -43,6 +43,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.util.lang.launchIO
@@ -50,6 +52,13 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
 import kotlin.math.abs
 import kotlin.math.min
+
+// Physical chapter order works for both RTL and LTR and never advances into another volume.
+internal fun ReaderPage.decodeAhead(forward: Boolean): ReaderPage? {
+    val pages = chapter.pages ?: return null
+    if (pages.getOrNull(index) !== this) return null
+    return pages.getOrNull(index + if (forward) 2 else -2)
+}
 
 /**
  * Implementation of a [Viewer] to display pages with a [ViewPager].
@@ -819,6 +828,35 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private fun prewarmAdjacentPages(forward: Boolean) {
         lastPrewarmForward = forward
         if (prefetchPaused) return
+        val enhancementOn = readerPrefs.enhancementMode.get() != 0
+        val current = currentPage as? ReaderPage
+        if (current != null && current.chapter.pageLoader is KomgaPageLoader &&
+            !enhancementOn && readerPrefs.denoiseLevel.get() == 0 &&
+            uiPreferences.isEinkGrayscaleActive && !config.doublePages
+        ) {
+            // Both direct neighbours already have holders. Use one serial slot for the
+            // next physical image, sharing its result with the holder if the user catches up.
+            val generation = prewarmGeneration.incrementAndGet()
+            val next = current.decodeAhead(forward) ?: return
+            val key = preparedCache.key(next, null)
+            if (preparedCache.get(key) != null) return
+            val height = pager.height
+            scope.launchIO {
+                // Never wait for the network while holding the decoder slot.
+                val status = withTimeoutOrNull(1_200L) {
+                    next.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                }
+                if (status != Page.State.Ready) return@launchIO
+                prewarmMutex.withLock {
+                    if (generation != prewarmGeneration.get() || !key.matches(next, null) ||
+                        next.status != Page.State.Ready || preparedCache.get(key) != null ||
+                        readerPrefs.enhancementMode.get() != 0 || readerPrefs.denoiseLevel.get() != 0
+                    ) return@withLock
+                    prepareShared(next, null, height)
+                }
+            }
+            return
+        }
         // Komiho (2026-10-25): **只在连点期间**让位，其余情况照常预载。
         // 预载的意义就是「翻过去时已经算完」，正常阅读（每页停留 1~3 秒）完全来得及；
         // 但连点时节奏 200~400ms/页，预载追不上，只会占住引擎让可见页排在自己后面，
@@ -829,7 +867,6 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             prewarmLog("defer pos=${pager.currentItem} reason=bursting")
             return
         }
-        val enhancementOn = readerPrefs.enhancementMode.get() != 0
         val generation = prewarmGeneration.incrementAndGet()
 
         if (enhancementOn) {

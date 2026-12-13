@@ -5,6 +5,12 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.7.1" changeDate="December 13,2026">
+        <changelogtext>Komga「主頁」和「庫」優先顯示快取內容，從背景返回時減少重複載入。點選「重新整理」可查看伺服器上的最新內容。</changelogtext>
+        <changelogtext>開啟 Komga 漫畫時，如果第一張圖載入較慢，翻到別頁後，閱讀器可以提前請求新選的頁面。</changelogtext>
+        <changelogtext>分割寬圖閱讀時，往回翻到寬圖的後半張也能依原圖頁碼記錄進度。</changelogtext>
+        <changelogtext>連續翻頁時，Komga 會沿閱讀方向提前準備最多四頁，往回翻時優先準備前面的頁面。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.7.0" changeDate="December 13,2026">
         <changelogtext>連續按翻頁鍵時，上一頁的動畫不再擋住下一次按鍵。</changelogtext>
         <changelogtext>搜尋可翻到第 100 套以後的結果。書架分行顯示系列和冊名，系列頁點選「定位」可找到續讀冊。</changelogtext>

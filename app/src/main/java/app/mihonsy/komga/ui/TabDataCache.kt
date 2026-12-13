@@ -51,6 +51,10 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
     fun peek(key: K): V? = entries[key]?.value
 
     @Synchronized
+    fun current(key: K, revision: Any): V? =
+        entries[key]?.takeIf { it.pending == null && it.revision == revision }?.value
+
+    @Synchronized
     fun progress(key: K, revision: Any): TabLoadProgress<V> {
         val entry = entryFor(key)
         val current = entry.progress

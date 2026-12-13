@@ -1,12 +1,16 @@
 # Minkon 当前交接
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.0`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0 版本说明](../release-notes/v0.7.0.md)
+当前构建版本为 Minkon `0.7.1`（`versionCode 26`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.1 版本说明](../release-notes/v0.7.1.md)
 <!-- project-versions:end -->
 
 目标是让读者从上次实际看到的页面继续阅读，并在休眠、断网和版本升级后保留数据。[构建与实测手册](../AGENTS.md) · [1.0 路线图](roadmap.md)
 
-上个正式版为 `v0.5.2`（`0978eab`，versionCode 24）。[产品审查与复现步骤](releases/v0.5.2-review.md) · [27 张基线截图](ui-qa/v0.5.2-review/README.md)。旧版记录仅供对照。
+历史版本为 `v0.5.2`（`0978eab`，versionCode 24）。[产品审查与复现步骤](releases/v0.5.2-review.md) · [27 张基线截图](ui-qa/v0.5.2-review/README.md)。旧版记录仅供对照。
+
+## 0.7.1 验收 · 2026-12-13
+
+主代理负责 Air 3 Pro 正式版两部授权样本、真机独立调试版、模拟器、签名和发布。分工审查书架恢复、阅读调度、进度与交付。0.7.0 样本 B 缓存后 300 ms × 10 终点正确，仅记录到 3 次显示，末帧用时 839 ms。样本 A 拆页回翻退出后已复验第 24 页。待验收跨卷、优化前后对照与升级。真实书目、图像及地址不入库。
 
 ## 0.7.0 发布验收 · 2026-12-13
 

@@ -8,6 +8,10 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import java.util.WeakHashMap
 
+/** A split has two independent holders but only one page in the book and the journal. */
+internal val ReaderPage.physicalPage: ReaderPage
+    get() = (this as? InsertPage)?.parent ?: this
+
 /** A failed or superseded toolbar request must never seek within the chapter left on screen. */
 internal fun firstPageAfterSwitch(
     previous: ReaderChapter?,
@@ -61,7 +65,17 @@ internal class RenderedPageProgress(
     private var lastPage: ReaderPage? = null
     private var lastPosition: Position? = null
     private var lastEnd = -1
+    private var lastSplitImage: Any? = null
     private var jump: Pair<ReaderPage, BookProgress>? = null
+
+    /** A turn can supersede a candidate before pre-draw. Only deduplicate actual draws. */
+    fun repeatedSplitDraw(page: ReaderPage): Boolean {
+        val original = page.physicalPage
+        val image = original.renderIdentity.takeIf { original.hasSplitPage && selectedSecond == null }
+        val repeated = image != null && image === lastSplitImage
+        lastSplitImage = image
+        return repeated
+    }
 
     /** The journal stays untouched until a matching visible image reaches the write queue. */
     fun requestServer(target: ReaderPage, expected: BookProgress): ReaderPage? {
@@ -81,7 +95,7 @@ internal class RenderedPageProgress(
     }
 
     private fun displays(page: ReaderPage, target: ReaderPage): Boolean =
-        visiblePosition(page) != null && (page === target || displayedSecond(page) === target)
+        visiblePosition(page) != null && (page.physicalPage === target || displayedSecond(page) === target)
 
     fun displayedSecond(page: ReaderPage): ReaderPage? =
         selectedSecond?.takeIf { page === selected && rendered[page] == it.index && it.chapter === page.chapter }
@@ -101,7 +115,7 @@ internal class RenderedPageProgress(
 
     fun select(page: ReaderPage, second: ReaderPage?): Position? {
         val target = jump?.first
-        if (target !== page && target !== second) cancelServer()
+        if (target !== page.physicalPage && target !== second) cancelServer()
         selected = page
         selectedSecond = second
         return progress(page)
@@ -117,6 +131,7 @@ internal class RenderedPageProgress(
         selected = null
         selectedSecond = null
         lastPage = null
+        lastSplitImage = null
     }
 
     fun render(page: ReaderPage, second: ReaderPage?): Position? {
@@ -130,7 +145,7 @@ internal class RenderedPageProgress(
         if (page !== selected) return null
         val end = rendered[page] ?: return null
         val pages = page.chapter.pages ?: return null
-        if (pages.getOrNull(page.index) !== page) return null
+        if (pages.getOrNull(page.index) !== page.physicalPage) return null
         if (end != page.index && pages.getOrNull(end) !== selectedSecond) return null
         val completed = end == pages.lastIndex
         // Keep the first page as the resume anchor except when the spread finishes the book.

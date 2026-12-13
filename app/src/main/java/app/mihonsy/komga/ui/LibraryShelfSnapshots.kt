@@ -120,3 +120,27 @@ internal suspend fun loadLibraryDirectory(
         result
     }
 }
+
+internal fun List<LibraryDto>.selectedLibrary(current: String?, saved: String?): String? =
+    current?.takeIf { id -> any { it.id == id } }
+        ?: saved?.takeIf { id -> any { it.id == id } }
+        ?: firstOrNull()?.id
+
+/** Restore the directory and its selected shelf together. No server client is needed. */
+internal suspend fun restoreLibraryShelf(
+    directoryCache: TabDataCache<String, List<LibraryDto>>,
+    shelfCache: TabDataCache<String, List<SeriesDto>>,
+    disk: TabSnapshotDisk,
+    scope: String,
+    saved: String?,
+    sortPreference: String,
+    apiSort: String?,
+    readFilter: ReadFilter,
+    revision: Int?,
+): List<LibraryDto>? {
+    val directory = restoreLibraryDirectory(directoryCache, disk, scope, revision) ?: return null
+    val id = directory.selectedLibrary(null, saved) ?: return directory
+    LibraryShelfQuery(scope, id, null, null, sortPreference, apiSort, readFilter)
+        .restore(shelfCache, disk, revision)
+    return directory
+}

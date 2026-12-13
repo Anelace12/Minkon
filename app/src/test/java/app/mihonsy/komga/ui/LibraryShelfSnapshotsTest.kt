@@ -101,6 +101,55 @@ class LibraryShelfSnapshotsTest {
     }
 
     @Test
+    fun warmShelfIsReadyBeforeFirstVisitAndOnlyRefreshesOnANewRevision() = runTest {
+        val disk = TabSnapshotDisk(folder)
+        val client = mockk<KomgaApiClient>()
+        every { client.readerScope } returns "alice"
+        val libraries = listOf(LibraryDto("A", "First"), LibraryDto("B", "Last visited"))
+        val query = LibraryShelfQuery("alice", "B", null, null, "name,asc", "name,asc", ReadFilter.All)
+        val series = listOf(SeriesDto("1", "Saved"))
+        coEvery { client.getLibraries() } returns libraries
+        coEvery { client.getSeries(libraryId = "B", page = 0, size = 200, sort = "name,asc") } returns
+            PageableDto(series, totalElements = 1, totalPages = 1)
+        loadLibraryDirectory(TabDataCache(this, 1), disk, client, 7)
+        query.load(TabDataCache(this, 2), disk, client, 7)
+
+        val directory = TabDataCache<String, List<LibraryDto>>(this, 1)
+        val shelf = TabDataCache<String, List<SeriesDto>>(this, 2)
+        suspend fun warm(scope: String) =
+            restoreLibraryShelf(directory, shelf, disk, scope, "B", "name,asc", "name,asc", ReadFilter.All, 0)
+        assertNull(warm("bob"))
+        assertEquals(libraries, warm("alice"))
+        assertEquals(libraries, directory.current("alice", 0))
+        val snapshot = shelf.current(query.key(), 0)
+        assertEquals(series, snapshot)
+        assertNull(shelf.peek(query.copy(libraryId = "A").key()))
+        assertNull(shelf.peek(query.copy(scope = "bob").key()))
+        assertNull(shelf.peek(query.copy(readFilter = ReadFilter.Unread).key()))
+        repeat(2) {
+            assertEquals(libraries, loadLibraryDirectory(directory, disk, client, 0))
+            assertSame(snapshot, query.load(shelf, disk, client, 0))
+        }
+        coVerify(exactly = 1) { client.getLibraries() }
+        coVerify(exactly = 1) { client.getSeries(libraryId = "B", page = 0, size = 200, sort = "name,asc") }
+
+        assertNull(shelf.current(query.key(), 1))
+        loadLibraryDirectory(directory, disk, client, 1)
+        assertSame(snapshot, query.load(shelf, disk, client, 1))
+        coVerify(exactly = 2) { client.getLibraries() }
+        coVerify(exactly = 2) { client.getSeries(libraryId = "B", page = 0, size = 200, sort = "name,asc") }
+    }
+
+    @Test
+    fun selectionPrefersVisibleLibraryThenSavedThenFirstRemainingLibrary() {
+        val directory = listOf(LibraryDto("A", "First"), LibraryDto("B", "Saved"))
+        assertEquals("A", directory.selectedLibrary("A", "B"))
+        assertEquals("B", directory.selectedLibrary("gone", "B"))
+        assertEquals("A", directory.selectedLibrary(null, "gone"))
+        assertNull(emptyList<LibraryDto>().selectedLibrary("A", "B"))
+    }
+
+    @Test
     fun emptyDirectoryIsReadyAndServerPathsNeverReachDisk() = runTest {
         val disk = TabSnapshotDisk(folder)
         val cache = TabDataCache<String, List<LibraryDto>>(this, 2)

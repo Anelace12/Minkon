@@ -26,6 +26,14 @@ class KomgaLauncherActivity : KomgaBaseActivity() {
         super.onCreate(savedInstanceState)
         // A routing Activity has no content of its own. Hand the starting window to its destination.
         splash.setKeepOnScreenCondition { true }
+        // Some launchers start this router again over an existing task, especially
+        // after a component-only launch. Reveal the reader or shelf already underneath.
+        if (!isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+            return
+        }
         val prefs = KomgaPreferences(applicationContext)
         val storagePreferences = Injekt.get<StoragePreferences>()
         // 任一来源可用（Komga 已连接 / 本地根目录已设 / WebDAV 有连接 / SMB 有连接）→ 直接进主界面。

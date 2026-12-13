@@ -54,7 +54,32 @@ class TabDataCacheTest {
         val error = runCatching { cache.load("library", 2) { throw IOException() } }
         assertTrue(error.exceptionOrNull() is IOException)
         assertEquals("old", cache.peek("library"))
+        assertNull(cache.current("library", 2))
         assertEquals("new", cache.load("library", 2) { "new" })
+    }
+
+    @Test
+    fun resumeOnlySkipsCompletedLoadsForTheCurrentRevision() = runTest {
+        val cache = TabDataCache<String, String>(this, 2)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        cache.seed("library", "old", revision = 0)
+        assertEquals("old", cache.current("library", 0))
+        val loading = async {
+            cache.load("library", 1) {
+                started.complete(Unit)
+                release.await()
+                "new"
+            }
+        }
+        started.await()
+        assertEquals("old", cache.peek("library"))
+        assertNull(cache.current("library", 0))
+        assertNull(cache.current("library", 1))
+        release.complete(Unit)
+        assertEquals("new", loading.await())
+        assertEquals("new", cache.current("library", 1))
+        assertNull(cache.current("library", 0))
     }
 
     @Test

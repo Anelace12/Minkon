@@ -33,6 +33,17 @@ class PagerSplitTest {
     private val ReaderChapter.first get() = pages!!.first()
     private val ReaderChapter.last get() = pages!!.last()
 
+    @Test
+    fun decodeAheadFollowsPhysicalOrderAndStopsAtChapterBoundaries() {
+        val middle = prev.pages!![2]
+        assertEquals(prev.last, middle.decodeAhead(true))
+        assertEquals(prev.first, middle.decodeAhead(false))
+        assertEquals(null, prev.last.decodeAhead(true))
+        assertEquals(null, current.first.decodeAhead(false))
+        assertEquals(null, InsertPage(middle).decodeAhead(true))
+        assertEquals(null, ReaderPage(2).apply { chapter = prev }.decodeAhead(false))
+    }
+
     private fun withAdapter(rtl: Boolean = false, block: PagerViewerAdapter.(PagerViewer) -> Unit) {
         mockkStatic("eu.kanade.tachiyomi.util.system.ContextExtensionsKt") {
             val viewer: PagerViewer = if (rtl) {

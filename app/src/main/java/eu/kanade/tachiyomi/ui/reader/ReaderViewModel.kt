@@ -332,7 +332,7 @@ class ReaderViewModel @JvmOverloads constructor(
         if (pageLoader == null) return
         val other = extra?.takeIf { it !is InsertPage && it.chapter === page.chapter }
         pageLoader.select(page.index, other?.index)
-        val targets = listOfNotNull(page, other)
+        val targets = listOfNotNull(page.physicalPage, other)
         val iterator = visibleKomgaPages.iterator()
         while (iterator.hasNext()) {
             val (old, job) = iterator.next()
@@ -1240,8 +1240,9 @@ class ReaderViewModel @JvmOverloads constructor(
         page: ReaderPage,
         extraPage: ReaderPage? = null,
     ) {
-        // InsertPage doesn't change page progress
+        // Backtracking can land on the second half before the first half is visible.
         if (page is InsertPage) {
+            refreshVisibleKomgaPages(page, null)
             return
         }
 
@@ -2619,6 +2620,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun persistDrawnPage(page: ReaderPage, position: Position) {
         // Take the lock in selection order before dispatching disk IO.
         val choice = renderedProgress.confirmServer(page)
+        if (renderedProgress.repeatedSplitDraw(page) && choice == null) return
         val second = renderedProgress.displayedSecond(page)
         val anchorSecondNumber = renderedProgress.anchorSecondNumber(page)
         var serverPageCount = 0

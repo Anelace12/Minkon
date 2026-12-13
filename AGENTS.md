@@ -3,12 +3,14 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.0`（`versionCode 25`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.0 版本说明](release-notes/v0.7.0.md)
+当前构建版本为 Minkon `0.7.1`（`versionCode 26`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.1 版本说明](release-notes/v0.7.1.md)
 <!-- project-versions:end -->
 
 ## 阅读体验优先级
 
 Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻时频繁等图的问题。保留积极预取，让后续页在读者翻到前尽量准备好。借鉴上游调度、降低功耗或减少请求时，先检查快翻体验，避免照搬更保守的加载策略。
+
+[0.7.1 验收](docs/ui-qa/v0.7.1/README.md)分开核对终点、每次实际显示的回调数和退出后重开位置。宽图拆页共用物理页号，需单独复验从下一页回到后半张时退出。书架要同时测进程冷启、短暂后台、手动刷新和来源切换。
 
 ## 接手与交付
 

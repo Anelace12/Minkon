@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader
 import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.sync.BookProgress
 import eu.kanade.tachiyomi.data.database.models.Chapter
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import io.mockk.mockk
@@ -13,6 +14,51 @@ import org.junit.jupiter.api.Test
 class RenderedPageProgressTest {
     private val progress = RenderedPageProgress()
     private val pages = chapterPages()
+
+    @Test
+    fun switchingHalvesOnlyWritesOnceButReturningFromAnotherPageWritesAgain() {
+        val half = InsertPage(pages[2])
+        for (page in listOf(pages[2], half, pages[3])) progress.render(page, null)
+        progress.select(pages[2], null)
+        progress.select(half, null) // Superseded the first half before it drew.
+        assertEquals(false, progress.repeatedSplitDraw(half))
+        progress.select(pages[2], null)
+        assertEquals(true, progress.repeatedSplitDraw(pages[2]))
+        progress.select(half, null)
+        assertEquals(true, progress.repeatedSplitDraw(half))
+        progress.select(pages[3], null)
+        assertEquals(false, progress.repeatedSplitDraw(pages[3]))
+        progress.select(half, null)
+        assertEquals(false, progress.repeatedSplitDraw(half))
+        progress.select(pages[2], pages[3])
+        assertEquals(false, progress.repeatedSplitDraw(pages[2]))
+    }
+
+    @Test
+    fun backtrackingToAReadySplitHalfReopensItsPhysicalPage() {
+        val half = InsertPage(pages[2])
+        progress.select(pages[3], null)
+        assertEquals(Position(4, true), progress.render(pages[3], null))
+        assertNull(progress.render(half, null))
+        assertEquals(Position(3), progress.select(half, null))
+        assertEquals(Position(3), progress.visiblePosition(half))
+        assertNull(progress.visiblePosition(pages[3]))
+    }
+
+    @Test
+    fun splitHalfNeedsItsOwnDrawAndItsOriginalEdition() {
+        val half = InsertPage(pages[2])
+        progress.render(pages[2], null)
+        assertNull(progress.select(half, null))
+        assertEquals(Position(3), progress.render(half, null))
+        progress.invalidate(half)
+        assertNull(progress.visiblePosition(half))
+
+        val chapter = half.chapter
+        chapter.state = ReaderChapter.State.Loaded(List(4) { ReaderPage(it).apply { this.chapter = chapter } })
+        assertNull(progress.render(half, null))
+        assertNull(progress.visiblePosition(half))
+    }
 
     @Test
     fun processRestoreCannotTurnAClampedShortEditionIntoABackwardSeek() {
