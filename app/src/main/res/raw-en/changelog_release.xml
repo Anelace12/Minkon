@@ -8,6 +8,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
         <changelogtext>Home sections can load more than 200 entries. Keep your place if loading fails, and retry tag or author lookups directly.</changelogtext>
+        <changelogtext>On Android 8 through 12L, recent reading times and the last automatic backup time follow the app language.</changelogtext>
         <changelogtext>Paste a full Komga or WebDAV address. Review a backup before restoring it and retry a wrong password without picking the file again.</changelogtext>
         <changelogtext>Clear a file search or press Back to close it. Files already found stay available if some folders cannot be read.</changelogtext>
         <changelogtext>E Ink readers with enough memory can prepare more nearby pages for large scans. Fixed webtoon retries, revised pages and standalone denoising.</changelogtext>

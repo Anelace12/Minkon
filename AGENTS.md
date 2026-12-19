@@ -54,7 +54,7 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 - [搜索与分页](app/src/main/java/app/mihonsy/komga/ui/EmbeddedSearch.kt)按账号、书库和筛选隔离。用 201 套合成库检查自动翻屏、失败重试和返回位置。系列页按实际阅读日期定位，目录预载不算本机阅读。改动进度时，至少跑一次「邻卷预载 → 另一设备读到第 6 页 → 本机首次开卷」和一次「本机已读 → 服务器变更 → 延迟目标页 → 中途退出」。
 - 最低版本用无 WebView 的 API 26 ARM64 镜像检查冷启动、添加 Komga、开卷和翻页。网络层的 `AndroidCookieJar` 延迟获取系统 Cookie，系统组件不可用时不读写 Cookie。需要网页认证的路径必须另用装有 WebView 的系统测试。
 - [来源恢复和归属](app/src/main/java/app/mihonsy/komga/ui/ShelfAccount.kt)需要同时检查激活账号和正在浏览的来源。新增 Komga 后在「库」「列表」及删除确认中核对来源名。由收藏进入系列，再点标签进入新书库。从另一个账号移除原测试来源，返回时旧详情页应退出。保留原来源时，确认框仍应显示对应原账号。另测从本地或 SMB 冷启动，避免被上次的 Komga 账号覆盖。
-- [语言选择](app/src/main/java/app/mihonsy/komga/AppLanguagePlatform.kt)在 API 33 及以上与系统同步。切换简中、繁中、英文和跟随系统后，检查「外观」位置、冷启动和备份中显式选择的语言。API 26 至 32 用应用内切换复验。
+- [语言选择](app/src/main/java/app/mihonsy/komga/AppLanguagePlatform.kt)在 API 33 及以上与系统同步。切换简中、繁中、英文和跟随系统后，检查「外观」位置、冷启动和备份中显式选择的语言。API 26 至 32 用应用内切换复验。在英文系统上用至少一分钟前的进度，核对「最近」的[相对时间](app/src/main/java/eu/kanade/presentation/util/TimeUtils.kt)随应用语言变化，避免「刚刚」掩盖问题。
 - [缓存设置](app/src/main/java/app/mihonsy/komga/ui/KomgaPreviewPreference.kt)分别清理 Komga 预览图、文件封面和远程缓存。人工清理和限额淘汰共用 [CacheInventory](app/src/main/java/app/mihonsy/komga/data/remote/CacheInventory.kt)。检查临时文件、页面元数据和独立下载卷保留，清理后重新访问以核对索引。缓存上限为 0 时跳过启动清理，暂存仍受默认预算约束。
 - 「阅读设置 → 图像」的伽马调节在 API 26–32 经 `ToneCurveLut` 处理，关闭设置后更新。API 33 起使用 `RuntimeShader`。用合成页下方 16 档灰阶核对调整、翻页、回翻及关闭后的读数。同步检查预载、解码缓存和 PDF 路径。
 - [WebDAV 测试服务](tools/qa_webdav.py)只接隔离模拟器的合成账号。先验证空目录拉取、连续推送和缩小同步范围，再看目录内的临时文件及新旧副本数。文件历史清理先跑 `python3 tools/test_history_scope.py`。

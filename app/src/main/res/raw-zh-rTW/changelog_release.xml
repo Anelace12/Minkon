@@ -7,6 +7,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
         <changelogtext>「首頁」的「全部」可繼續載入 200 項以後的內容，失敗時保留已載入的清單。搜尋標籤和作者時可直接重試。</changelogtext>
+        <changelogtext>在 Android 8 至 12L 上，「最近」的閱讀時間和上次自動備份時間會跟隨應用程式語言。</changelogtext>
         <changelogtext>新增 Komga 和 WebDAV 來源時可貼上完整網址。手動還原備份前可核對內容，密碼輸錯後可重新輸入。</changelogtext>
         <changelogtext>檔案搜尋可清空關鍵字或按返回鍵離開。部分目錄無法讀取時，已找到的檔案仍可開啟。</changelogtext>
         <changelogtext>電子紙閱讀大型單頁掃描圖時，記憶體充足的裝置可預先準備更多相鄰頁面。修正條漫換版、重試和單獨使用降噪的問題。</changelogtext>

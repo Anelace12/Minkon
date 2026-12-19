@@ -86,7 +86,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 // SY --> Komiho: 来源仪表盘
-import android.text.format.DateUtils
 import androidx.compose.material.icons.filled.Dashboard
 import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.source.KomgaSource
@@ -283,6 +282,7 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.toShareIntent
 // SY <--
 import eu.kanade.presentation.util.LocalBackPress
+import eu.kanade.presentation.util.relativeTimeSpanString
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource as composeStringResource
@@ -10018,12 +10018,7 @@ private fun DashboardRecentRow(
     } else {
         composeStringResource(R.string.dashboard_recent_page, page)
     }
-    val ago = when {
-        item.readAt <= 0 -> null
-        kotlin.math.abs(System.currentTimeMillis() - item.readAt) < DateUtils.MINUTE_IN_MILLIS ->
-            stringResource(MR.strings.updates_last_update_info_just_now)
-        else -> DateUtils.getRelativeTimeSpanString(item.readAt).toString()
-    }
+    val ago = if (item.readAt > 0) relativeTimeSpanString(item.readAt) else null
     var menuExpanded by remember(item.chapterId) { mutableStateOf(false) }
 
     Row(
