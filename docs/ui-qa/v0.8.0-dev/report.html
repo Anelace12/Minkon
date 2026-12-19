@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Minkon 0.8.0-dev · 阅读体验实测</title>
+<style>
+:root{--paper:#faf9f6;--ink:#171b1a;--sub:#555d5d;--edge:#d7dad5;--back:#eeefea;--old:#818988;--accent:#a42d1d;--good:#016654;--surface:#fff;--text-on:#fff;color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC","Microsoft Yahei",sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+@media(prefers-color-scheme:dark){:root{--paper:#151817;--ink:#f0f1eb;--sub:#c2c6bf;--edge:#404743;--back:#282f2c;--old:#97a199;--accent:#ff9a82;--good:#79ddbc;--surface:#202622;--text-on:#131a18}}
+*{box-sizing:border-box}
+html{scroll-padding-top:24px}
+body,figure,h1,h2,h3,p,ul,dl,dd{margin:0}
+body{line-height:1.65;font-size:16px}
+header,main,footer{width:min(1080px,92%);margin:auto}
+header,.row,.top,.legend,nav,.switch,.metric,.topic{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header{padding:14px 0;border-bottom:1px solid var(--ink);justify-content:space-between}
+header .row{min-width:0}header svg{width:39px;height:39px}
+header b{letter-spacing:-.4px;font-size:22px}
+header small{font-size:13px;border-left:1px solid var(--edge);padding-left:14px;font-weight:500}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:.3em}
+nav{gap:22px}
+nav a{font-size:14px;text-decoration:none;padding:7px 0}
+nav a:hover,footer a:hover{color:var(--accent);text-decoration:underline}
+small,.sub,figcaption,details,footer{color:var(--sub);font-size:14px}
+h1{font-size:clamp(30px,4.4vw,55px);line-height:1.2;letter-spacing:-.035em;margin:10px 0 15px}
+h2{font-size:clamp(24px,3.5vw,32px);line-height:1.35;letter-spacing:-.035em}
+h3{font-size:18px}
+.eyebrow,.number{font-size:13px;letter-spacing:.065em;text-transform:uppercase;font-weight:680;color:var(--accent)}
+.intro{padding:42px 0 0}
+.intro>p{max-width:810px;line-height:1.8}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);margin:30px 0 0;border-top:1px solid var(--edge);padding:20px 0 0}
+.stats div{padding:0 24px;border-left:1px solid var(--edge)}
+.stats div:first-child{padding-left:0;border:0}
+.stats dd:not(.desc){white-space:nowrap;font-size:clamp(26px,4vw,43px);letter-spacing:-.035em;font-weight:630;line-height:1.4}
+.stats dt,.stats .desc{font-size:14px;color:var(--sub)}
+.stats span{color:var(--sub);font-weight:395}
+.stats i{font-weight:400;font-style:normal;font-size:16px;margin-left:5px}
+.stats b{font-size:.64em;font-weight:380;vertical-align:8%;padding:0 8px;color:var(--old)}
+section{padding:30px 0 36px;border-bottom:1px solid var(--ink)}
+.topic{align-items:baseline;gap:14px;margin-bottom:16px}
+.top{justify-content:space-between;gap:18px;margin:16px 0}
+.switch{gap:6px}
+button{font:inherit;font-size:14px;cursor:pointer;appearance:none;background:transparent;color:var(--ink);padding:7px 14px;border-radius:6px;border:1px solid var(--edge);min-height:38px}
+button:hover{background:var(--back)}
+button[aria-pressed=true]{background:var(--ink);color:var(--text-on);border-color:var(--ink);font-weight:550}
+:focus-visible{outline-offset:3px;outline:3px solid var(--accent)}
+.legend{gap:16px}
+.legend span{font-size:14px;white-space:nowrap}
+.legend span:before{content:"";display:inline-block;width:16px;height:9px;margin-right:6px;background:var(--old)}
+.legend span:last-child:before,.bar.new{background:var(--good)}
+.bar{height:9px;background:var(--old);width:0}
+.lane{background:var(--back);width:100%}
+.barline{display:grid;grid-template-columns:minmax(0,1fr) 72px;align-items:center;gap:10px;font-size:14px;line-height:1.4;text-align:right}
+.plot{display:grid;grid-template-columns:168px minmax(0,1fr) 84px;align-items:center;column-gap:15px;border-block:1px solid var(--edge)}
+.plot>div{grid-column:1/-1;display:grid;grid-template-columns:inherit;grid-template-columns:subgrid;column-gap:inherit;align-items:center;padding:9px 0}
+.plot>div+div{border-top:1px solid var(--edge)}
+.plot small{display:block;font-size:12px}
+.difference{text-align:right;font-weight:570;font-size:15px;white-space:nowrap}
+.gain{color:var(--good)}
+.loss{color:var(--accent)}
+.lead{margin:15px 0 5px;line-height:1.85;max-width:935px}
+details{margin-top:19px;border-top:1px solid var(--edge)}
+summary{cursor:pointer;font-weight:570;color:var(--ink);padding:13px 0 6px}
+.grid{display:grid;gap:26px;grid-template-columns:repeat(2,minmax(0,1fr));margin:22px 0}
+.grid p{font-size:15px;margin-top:6px;color:var(--sub)}
+.scroll{max-width:100%;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:12px 9px;vertical-align:middle;text-align:right;border-bottom:1px solid var(--edge)}
+td:first-child,th:first-child{text-align:left;padding-left:0}
+td:last-child,th:last-child{padding-right:0}
+th{color:var(--sub);font-size:13px;font-weight:550}
+td{white-space:nowrap}
+.pictures{display:grid;gap:24px;grid-template-columns:repeat(var(--count),minmax(0,1fr));margin-top:18px}
+.pictures figure{min-width:0}
+.shot{margin:0;padding:10px 0;width:100%;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:var(--back);border:0;border-radius:3px;cursor:zoom-in}
+.shot img{display:block;max-height:385px;width:auto;max-width:96%;height:auto;box-shadow:0 0 0 1px #7774}
+figcaption{margin-top:9px;line-height:1.5}
+figcaption b{display:block;color:var(--ink);font-size:15px;margin-bottom:3px}
+dialog{background:var(--surface);color:var(--ink);border:1px solid var(--edge);padding:14px;width:fit-content;max-width:96vw;max-height:96vh}
+dialog::backdrop{background:#0a0c0db0}
+dialog img{display:block;max-height:77vh;max-width:86vw;object-fit:contain;margin:auto}
+dialog button{flex-shrink:0}dialog span{overflow-wrap:anywhere}
+dialog form{display:flex;gap:15px;align-items:center;justify-content:space-between;margin-top:10px}
+.note{padding:16px 19px;background:var(--back);margin-top:20px;font-size:15px;line-height:1.75}
+code{font-size:.88em;overflow-wrap:anywhere}
+ul{padding-left:1.3em}
+li+li{margin-top:8px}
+footer{padding:22px 0 45px;line-height:1.9}
+[hidden]{display:none!important}
+@media(pointer:coarse){button,nav a{min-height:44px}}
+@media(max-width:780px){header{gap:3px}nav{gap:19px}.stats div{padding:0 12px}.stats .desc,.stats dt{font-size:13px}.stats dd:not(.desc){font-size:clamp(22px,3.7vw,32px)}.stats b{padding:0 4px}.stats i{font-size:13px;margin-left:3px}.plot{grid-template-columns:120px minmax(0,1fr) 70px;column-gap:8px}.pictures{gap:10px}td,th{padding:10px 6px}}
+@media(max-width:620px){body{font-size:15px}.intro{padding-top:28px}.grid,.pictures{grid-template-columns:minmax(0,1fr);gap:18px}.stats{display:block;margin-top:20px;padding:0}.stats div{padding:10px 0;display:grid;grid-template-columns:1fr auto;align-items:center;border:0;border-bottom:1px solid var(--edge)}.stats div:last-child{border-bottom:0}.stats dd:not(.desc){grid-column:2;grid-row:1/3;font-size:25px}.stats .desc{font-size:12px}.stats dt{font-weight:570;color:var(--ink)}.stats i{font-size:12px}.plot{grid-template-columns:1fr auto}.plot .bars{grid-column:1/3;grid-row:2;margin-top:6px}.plot small{display:inline;margin-left:8px}.difference{font-size:14px}.legend{gap:10px}nav{gap:17px}section{padding:25px 0}.switch{gap:5px}button{padding:7px 10px}th,td{font-size:13px}.note{padding:13px}.topic{gap:9px}.shot img{max-height:390px}.top{margin-bottom:12px;gap:12px}}
+@media(max-width:370px){nav{gap:12px}header small{padding-left:7px;font-size:12px}.stats dd:not(.desc){font-size:22px}.stats .desc{font-size:11px}.switch button{padding-inline:8px}table{font-size:13px}}
+@media print{:root{color-scheme:light;--ink:#191919;--paper:white;--surface:white;--edge:#bbb;--sub:#333;--accent:#9b2410;--good:#006654;--old:#818988;--back:#eee}body{background:white;color:black;print-color-adjust:exact}button:not(.shot),nav{display:none}.pictures{break-inside:avoid}h2,.topic{break-after:avoid}.shot img{max-height:260px}.stats dd:not(.desc){font-size:28px}section{break-inside:auto}.plot,table{break-inside:avoid}header,main,footer{width:100%}}
+</style>
+</head>
+<body>
+<header>
+<div class="row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <title>Minkon · 探头</title>
+  <g fill="currentColor" transform="translate(54 54) scale(.91) translate(-37 -38)">
+    <!-- The eye openings also work when Android tints the foreground. -->
+    <path fill-rule="evenodd" d="
+      M14 38.6 Q12.1 32.7 15.7 24.5 L15.6 12
+      Q15.6 8.6 18.3 10.2 L29.4 17.2 Q37 14.4 44.6 17.2
+      L55.7 10.2 Q58.4 8.6 58.4 12 L58.3 24.5
+      Q61.9 32.7 60 38.6 Q48 38.5 37 43.6 Q26 38.5 14 38.6 Z
+      M23.6 29.9 a3.6 3.9 0 1 0 7.2 0 a3.6 3.9 0 1 0 -7.2 0 Z
+      M43.2 29.9 a3.6 3.9 0 1 0 7.2 0 a3.6 3.9 0 1 0 -7.2 0 Z"/>
+    <!-- The bookmark is cut into the page so it survives monochrome tinting. -->
+    <path d="
+      M7 44.2 Q7 42.2 9 42.2 Q22.5 42.2 34.6 48.2
+      V65 Q22.8 59.1 9 58.7 Q7 58.7 7 56.7 Z
+      M39.4 48.2 Q46 44.9 53 43.5 V53 L56.5 50.3 L60 53 V42.4
+      Q62.5 42.2 65 42.2 Q67 42.2 67 44.2 V56.7 Q67 58.7 65 58.7
+      Q51.2 59.1 39.4 65 Z"/>
+  </g>
+</svg>
+<b>Minkon</b><small>0.8.0-dev　开发预览</small></div>
+<nav aria-label="报告目录"><a href="#speed">翻页</a><a href="#memory">内存</a><a href="#ui">界面</a><a href="#energy">耗电</a><a href="#boot">启动</a><a href="#scope">验证范围</a></nav>
+</header>
+<main>
+<noscript><p class="note">启用 JavaScript 后可切换指标与查看截图。下方仍可展开翻页计数表并核对启动结果。</p></noscript>
+<section class="intro">
+<div class="eyebrow">Air 3 Pro　/　Android 14　/　2026.12.19</div>
+<h1>大图快翻的等待明显缩短</h1>
+<p>同一台墨水屏、五类合成页面，按固定节奏快翻和回翻。交付调试包 -114 的 266 次按键，目标页在选中时都已准备好。4096 像素高的大单页改善最大。反复开关拆页卷后，旧阅读页面也能正常释放。</p>
+<dl class="stats">
+<div><dt>选中时提前就绪</dt><dd><span>150</span><b>→</b>266<i>次</i></dd><dd class="desc">两轮各按键 266 次</dd></div>
+<div><dt>翻页回调 P95</dt><dd><span>392</span><b>→</b>67<i>ms</i></dd><dd class="desc">五类页面按回调合并</dd></div>
+<div><dt>一分钟阅读请求</dt><dd><span>20</span><b>→</b>4<i>次</i></dd><dd class="desc">已缓存，每 3 秒翻一页</dd></div>
+</dl>
+</section>
+<section id="speed">
+<div class="topic"><span class="number">01</span><h2>不同页面的快翻表现</h2></div>
+<div class="top"><div class="switch" id="metric" role="group" aria-label="测量指标"></div><div class="legend"><span>0.7.2</span><span>0.8.0-dev</span></div></div>
+<div class="plot" id="plot" aria-live="polite"></div>
+<p class="lead" id="caption" aria-live="polite"></p>
+<p class="sub">拆宽图的 P95 从 63 升到 67 毫秒。分开看，9 组中每次停顿后第一下的中位数从 49 升到 66 毫秒，组内其余 51 次回调 P95 从 53 到 55 毫秒。此前的 -112 同样跑了 266 次，合并 P95 为 70 毫秒，拆宽图为 90 毫秒。当前包另做三轮拆页，共 180 次，有 1 次选中时还需加载，最长 163 毫秒。</p>
+<p class="sub">每组开始前等图像稳定，连续翻页间隔约 300 毫秒，拆页起步处另有单次操作。P95 取应用回调中第 95 百分位的耗时。墨水屏实体刷新和残影需要现场观察。</p>
+<details><summary>核对回调数、提前就绪和退出位置</summary>
+<div class="scroll"><table><thead><tr><th>页面</th><th>按键</th><th>显示回调</th><th>提前就绪</th><th>退出页码</th></tr></thead><tbody><tr><td>普通页 · 33-1</td><td>56</td><td>56 → 56</td><td>56 → 56</td><td>32</td></tr><tr><td>大单页 · 36-1</td><td>56</td><td>56 → 56</td><td>7 → 56</td><td>8</td></tr><tr><td>大单页 · 38-1</td><td>56</td><td>54 → 56</td><td>8 → 56</td><td>8</td></tr><tr><td>拆宽图 · 35-1</td><td>60</td><td>60 → 60</td><td>60 → 60</td><td>8</td></tr><tr><td>混排 · 37-1</td><td>38</td><td>38 → 38</td><td>19 → 38</td><td>7</td></tr></tbody></table></div>
+<p class="sub">旧版少了两次回调，未纳入耗时分布。新旧两轮各 33 个组末的图内页码和位置标记都通过，退出时服务器记录一致。</p></details>
+<div class="grid"><div><h3>连续翻大图，五次往返</h3><p>第 8 页翻到 40 页再回来。320 次全部提前就绪，P95 为 54 ms。各组末 PSS 约 682–697 MiB，无法据此判断数小时连读。</p></div><div><h3>连续读四卷</h3><p>200 次卷内翻页全部提前就绪，P95 为 48 ms。三次卷末过渡另查，前三卷均完成，第 4 卷停在 15 / 64。</p></div></div>
+<div class="note"><b>每次响应增加 900 毫秒，能跟上快翻吗？</b>　两种分辨率，三卷各 16 次。上一轮开发包只收到 23 次回调，停手后末张超过 1 秒。当前包 48 次全部提前就绪。</div>
+<details><summary>对照慢请求下的显示、等待与取图代价</summary>
+<div class="scroll"><table><thead><tr><th>开发包</th><th>回调</th><th>提前就绪</th><th>P95（ms）</th><th>三卷末张（ms）</th></tr></thead><tbody><tr><td>-113</td><td>23</td><td>18</td><td>1136</td><td>1101、1136、1143</td></tr><tr><td>仅增加并发</td><td>36</td><td>16</td><td>411</td><td>322、285、214</td></tr><tr><td>-114</td><td>48</td><td>48</td><td>62</td><td>47、37、43</td></tr></tbody></table></div>
+<p class="sub">间隔 300 毫秒，P95 仅统计收到的回调。-114 在前方已有多个慢请求时才增至最多四个并行传输，并多备一张文件。若快翻后停手，每卷可能多取一张。接着以 650 毫秒间隔再翻 16 次，两版前后都只取 32 张。</p>
+<p class="sub">此前在 -113 上，合成服务给每次请求增加 500 毫秒等待，从第 40 页翻到 56 再回来，重复两轮。64 次按键均收到回调且提前就绪，P95 为 67 毫秒。两个方向的预取和缓存条件不同，不能据此推断真实弱网表现。</p></details>
+</section>
+<section id="memory">
+<div class="topic"><span class="number">02</span><h2>关书后，内存还在增加吗？</h2></div>
+<p>在开发中发现，旧的阅读设置任务会留下阅读页面。只打开同一卷第 8 页再退出，连续 6 次，修复前的进程多留了 6 个 Activity。修复后每次都只剩书架的 1 个。</p>
+<div class="top"><div class="switch" role="group" aria-label="拆页反复退出" id="memory-controls"></div><div class="legend"><span>修复前的开发包</span><span>修复后的开发包</span></div></div>
+<div class="plot" id="memory-chart" aria-live="polite"></div>
+<p class="lead" id="memory-note" aria-live="polite"></p>
+<p class="sub">原生堆按进程的 Native Heap PSS 统计，内存修复后的两项复测均使用 -114。每轮 60 次翻页的试验取退出后约 2.3 秒的读数，未强制回收。退出约 16 秒后，三轮原生堆在 26.5–27.3 MiB。</p>
+</section>
+<section id="ui">
+<div class="topic"><span class="number">03</span><h2>界面与异常恢复</h2></div>
+<div class="switch" role="group" aria-label="查看界面场景" id="choices"></div>
+<p class="lead" id="story" aria-live="polite"></p>
+<div id="pictures" class="pictures"></div>
+<p class="sub" style="margin-top:15px">可点图放大。均为真机或隔离模拟器的合成数据，图注的短哈希标识各次构建。中间包用于对照问题。</p>
+</section>
+<section id="energy">
+<div class="topic"><span class="number">04</span><h2>外接电源下的应用负载</h2></div>
+<p>预取仍保持积极。减少的工作主要是重复提交进度和空闲时的诊断轮询。本机仍按已经显示的页面记进度。</p>
+<div class="top"><div class="switch" id="power-controls" role="group" aria-label="活动场景"></div><div class="legend"><span>0.7.2</span><span>0.8.0-dev</span></div></div>
+<div id="activity" aria-live="polite"></div>
+<p id="activity-note" class="sub"></p>
+<p>在 -112 上改成每 15 秒翻一页，普通页 20 次操作发出 20 次进度写入。4096 高大单页 48 次中，48 次提前就绪。两段慢读的 68 次服务器进度都和图中页码对应。合并请求的效果与阅读节奏有关。</p>
+<div class="note"><b>为什么没有省电百分比？</b>　真机有外部供电，旧版测量时正在充电，新版时已充满。CPU 时间是进程各线程之和，调度次数只统计诊断线程，以上都不能直接换算成整机耗电或续航。</div>
+</section>
+<section id="boot">
+<div class="topic"><span class="number">05</span><h2>冷启动与安装</h2></div>
+<p>调试包 -114 刚升级后的 7 次冷启中位数为 3206 ms，同一文件经 Android 验证编译后为 1093 ms。原调试版为 1155 ms，原编译状态未留证。以下在 Android 15 模拟器上对比签名包，表中依次为 0.7.2 → 0.8.0-dev。</p>
+<div class="scroll" style="margin:13px 0"><table><thead><tr><th>签名包编译方式</th><th>各测次数</th><th>中位数 ms</th><th>P95 ms</th></tr></thead><tbody>
+<tr><td>verify</td><td>9</td><td>166 → 167</td><td>215 → 227</td></tr><tr><td>speed</td><td>9</td><td>151 → 162</td><td>161 → 188</td></tr><tr><td>speed-profile</td><td>15</td><td>146 → 139</td><td>162 → 286</td></tr><tr><td>speed-profile · 复测</td><td>40</td><td>141.5 → 148.0</td><td>283 → 169</td></tr>
+</tbody></table></div>
+<p class="sub">相同的合成书架，每次启动都发出 3 个请求。两版内置启动配置都通过安装和编译检查。每版 9 或 15 次时，P95 等于最大值。新建同配置模拟器各补测 40 次后，尾部耗时变化方向与首轮不同，无法认定启动普遍加快。</p>
+<div class="grid"><div><h3>覆盖升级保留数据</h3><p>Android 15 模拟器从 0.7.2 原地升级，原账号和进度保留。无可用 WebView 的 Android 8 模拟器全新安装本轮签名包。两边都核对了 7 → 8 → 7、连续两页失败、重试和后台补传。</p></div>
+<div><h3>默认权限少一项</h3><p>默认构建移除查询全部应用的权限。双 ABI 签名包为 33,093,215 字节，比旧版少 15,744 字节。可选增强引擎的清单保留兼容处理。</p></div></div>
+</section>
+<section id="scope">
+<div class="topic"><span class="number">06</span><h2>这次验证到了哪里</h2></div>
+<ul>
+<li>真机限独立调试包和合成来源。原正式版仍为 0.7.2。签名包安装和升级都在隔离模拟器上进行。</li>
+<li>另验 201 套合成书库、同址双账号、备份失败、下载替换、书签、页眉页脚、缩放、条漫和断网恢复。736 项 Android 工程单测与 36 项 Python 测试通过。Lint 未报错，仍有 260 条警告。</li>
+<li>尚未实测真实弱网、低内存硬件、电池供电下的续航、墨水屏物理刷新、真实 SMB 和 115 端到端。模拟器不能替代这些条件。</li>
+</ul>
+</section>
+</main>
+<footer>
+<b>本地验收版本</b>　0.8.0-dev-114　·　版本码 28　·　ARM64　·　提交 <code>724556a</code><br>
+<code>app.minkon.reader.debug</code>　·　SHA-256　<code>8e7f965e4f47c6f1654a61df2b2542d0079ac08ebb2916dacc153782bd66d108</code><br>
+仅供本次开发验收，未发布。全部图像和数值均取自本次合成测试。
+</footer>
+<dialog id="zoom"><img alt="" id="full"><form method="dialog"><span id="full-text"></span><button autofocus>关闭</button></form></dialog>
+<script>
+'use strict';
+const data={"frames":[{"name":"普通页","desc":"768 × 1024","n":56,"p95":[64,61],"ready":[56,56],"cpu":[15.97,16.09],"pss":[288.6,291.6],"images":[13,13]},{"name":"大单页","desc":"2496 × 3328","n":56,"p95":[273,74],"ready":[7,56],"cpu":[31.77,19.77],"pss":[629.4,547.7],"images":[13,12]},{"name":"大单页","desc":"3072 × 4096","n":56,"p95":[413,73],"ready":[8,56],"cpu":[38.29,23.65],"pss":[924.1,689.6],"images":[12,12]},{"name":"拆宽图","desc":"4992 × 3328","n":60,"p95":[63,67],"ready":[60,60],"cpu":[20.1,19.29],"pss":[1058.0,697.1],"images":[8,8]},{"name":"混排","desc":"单页与宽图","n":38,"p95":[196,75],"ready":[19,38],"cpu":[16.59,13.3],"pss":[1361.5,731.8],"images":[11,11]}],"cases":[{"name":"连续缺页","story":"第 13 页加载失败时，早期构建只剩下错误提示。修复后继续翻到缺失的第 14 页仍能看到第 12 页，回到 13 并重试成功后再更新画面。","pics":[{"src":"emulator/api35-c329184b4c-net-wait.png","alt":"修复前，旧画面消失","version":"0.8.0-dev-109","hash":"c329184b"},{"src":"emulator/api35-release-9eb536946f-edge35net-further.png","alt":"两页失败，仍保留第 12 页","version":"0.8.0-dev","hash":"9eb53694"},{"src":"emulator/api35-release-9eb536946f-edge35net-retry.png","alt":"回到第 13 页并重试成功","version":"0.8.0-dev","hash":"9eb53694"}]},{"name":"后台补传","story":"恢复到第 13 页后立即退出。本机先记录第 13 页，服务器仍在第 8 页。后台补传成功后，界面不再显示已经过期的服务端进度。","pics":[{"src":"emulator/api35-release-9eb536946f-edge35net-exit.png","alt":"上传前，本机 13、服务器 8","version":"0.8.0-dev","hash":"9eb53694"},{"src":"emulator/api35-release-9eb536946f-edge35net-confirmed.png","alt":"服务器确认 13，提示消失","version":"0.8.0-dev","hash":"9eb53694"}]},{"name":"横屏快捷面板","story":"640 × 320 dp，字号 1.3 倍。旧面板把应用操作挤到了屏幕外。为操作区预留位置后，方向与旋转选项可以滚动，底部两个操作始终可用。","pics":[{"src":"emulator/api35-release-d51d2af6a9-scope111-landlarge.png","alt":"修复前，操作区不可见","version":"0.8.0-dev","hash":"d51d2af6"},{"src":"emulator/api35-release-589af35ff4-ship-landlarge.png","alt":"修复后，可以应用和恢复继承","version":"0.8.0-dev","hash":"589af35f"},{"src":"emulator/api35-release-589af35ff4-ship-land-scroll.png","alt":"滚动后可选反向竖屏","version":"0.8.0-dev","hash":"589af35f"}]},{"name":"真机拆页","story":"Air 3 Pro 上打开 35-1，左右两半共用第 8 页页码。核对右半的黑方块，前进一次后左半没有方块，连续快翻后回到起点。","pics":[{"src":"device/air3pro-8e7f965e4f-edgeall-4-35-open.png","alt":"刚打开第 8 页，右半","version":"0.8.0-dev-114","hash":"8e7f965e"},{"src":"device/air3pro-8e7f965e4f-edgeall-4-35-1.png","alt":"前进一次，第 8 页左半","version":"0.8.0-dev-114","hash":"8e7f965e"},{"src":"device/air3pro-8e7f965e4f-edgeall-4-35-9.png","alt":"60 次后回到第 8 页右半","version":"0.8.0-dev-114","hash":"8e7f965e"}]},{"name":"阅读设置","story":"同一本书的设置分本册、系列和全局。切换范围时可以看清阅读方向和旋转设置继承自哪里。","pics":[{"src":"emulator/api35-release-d51d2af6a9-up111-read.png","alt":"本册跟随系列","version":"0.8.0-dev","hash":"d51d2af6"},{"src":"emulator/api35-release-d51d2af6a9-up111-series.png","alt":"系列跟随全局","version":"0.8.0-dev","hash":"d51d2af6"},{"src":"emulator/api35-release-d51d2af6a9-up111-global.png","alt":"全局阅读方向与旋转","version":"0.8.0-dev","hash":"d51d2af6"}]},{"name":"窄屏多选","story":"同一套文件，横屏 640 × 320 dp，英文 1.3 倍字。操作栏移到标题行后，多选时还能看到所选目录。","pics":[{"src":"emulator/api35-d5ee0a5d48-local-compact-select.png","alt":"修复前，操作栏挤占目录区","version":"0.8.0-dev-107","hash":"d5ee0a5d"},{"src":"emulator/api35-89a7347e8c-local-compact-select.png","alt":"修复后，选中的 A 仍然可见","version":"0.8.0-dev-107","hash":"89a7347e"}]},{"name":"筛选失败","story":"标签请求失败时，旧版会显示没有匹配项。新版区分服务错误和空结果，恢复后可在原处重试。","pics":[{"src":"emulator/api35-dcb9d98b7e-tags-error.png","alt":"旧版误报没有结果","version":"0.7.2-106","hash":"dcb9d98b"},{"src":"emulator/api35-e363b1ee62-filter-fail.png","alt":"给出失败原因和重试入口","version":"0.8.0-dev-107","hash":"e363b1ee"},{"src":"emulator/api35-e363b1ee62-filter-ok.png","alt":"重试后重新列出标签","version":"0.8.0-dev-107","hash":"e363b1ee"}]},{"name":"多端进度","story":"本机到第 59 页后确认上传，最近页不再显示已解决的差异。另一端又改到第 28 页时，同时显示本机和服务器位置，留给读者决定。","pics":[{"src":"emulator/api35-d5ee0a5d48-recent-ack.png","alt":"本机 59，服务器已确认","version":"0.8.0-dev-107","hash":"d5ee0a5d"},{"src":"emulator/api35-d5ee0a5d48-recent-changed.png","alt":"另一端再改成 28，重新提示","version":"0.8.0-dev-107","hash":"d5ee0a5d"}]},{"name":"双页跳转","story":"选择服务器进度，故意让其中一页延迟 16 秒。等待期间保留完整的旧跨页，两张新图都准备好后一起显示。","pics":[{"src":"emulator/api35-fc35b5e7c1-double-9.png","alt":"等待 9 秒，仍能看到第 16、17 页","version":"0.8.0-dev-107","hash":"fc35b5e7"},{"src":"emulator/api35-fc35b5e7c1-double-19.png","alt":"两张图都就绪，显示第 48、49 页","version":"0.8.0-dev-107","hash":"fc35b5e7"}]},{"name":"同页数换版","story":"同一卷页数不变，但图像和版本标记改变。新版页表异常时拒绝混读，恢复后可以在原地重试。","pics":[{"src":"emulator/api35-d5ee0a5d48-edition2.png","alt":"第 2 版第 8 页","version":"0.8.0-dev-107","hash":"d5ee0a5d"},{"src":"emulator/api35-d5ee0a5d48-edition3-blocked.png","alt":"第 3 版页表异常","version":"0.8.0-dev-107","hash":"d5ee0a5d"},{"src":"emulator/api35-d5ee0a5d48-edition3-retry.png","alt":"恢复后读到第 3 版第 13 页","version":"0.8.0-dev-107","hash":"d5ee0a5d"}]},{"name":"时间语言","story":"英文系统上的 Android 8。应用选择简中后，修复前的相对时间仍为英文。修改后，分钟、小时、昨天、同年和跨年日期都能跟随应用语言。","pics":[{"src":"emulator/api26-589af35ff4-ship26-lang-zh-CN-recent.png","alt":"修复前，时间仍为英文","version":"0.8.0-dev","hash":"589af35f"},{"src":"emulator/api26-9380af1b5b-local26-lang-zh-CN-recent.png","alt":"修复后，显示为 21 分钟前","version":"0.8.0-dev","hash":"9380af1b"},{"src":"emulator/api26-9380af1b5b-date26-zh-dates.png","alt":"同年省略年份，跨年保留年份","version":"0.8.0-dev","hash":"9380af1b"}]},{"name":"大图慢请求","story":"真机合成单页，每次响应增加 900 毫秒。第 18 页开始快翻 16 次，用 300 毫秒间隔，接着改为 650 毫秒再翻 16 次。图内数字与页脚、服务器进度一致。","pics":[{"src":"device/air3pro-8e7f965e4f-edgefinala-0-49-2.png","alt":"连续快翻到第 34 页","version":"0.8.0-dev-114","hash":"8e7f965e"},{"src":"device/air3pro-8e7f965e4f-edgefinala-0-49-3.png","alt":"放慢后到第 50 页","version":"0.8.0-dev-114","hash":"8e7f965e"}]},{"name":"恢复与清理","story":"恢复备份前可确认将会替换的账号和数据数量。清除文件封面缓存前，会列出涉及哪些来源以及仍会保留的内容。","pics":[{"src":"emulator/api35-cf02b7b508-old-backup-review.png","alt":"恢复前检查范围和数量","version":"0.8.0-dev-107","hash":"cf02b7b5"},{"src":"emulator/api35-cf02b7b508-cache-review.png","alt":"清理前说明原书和下载不受影响","version":"0.8.0-dev-107","hash":"cf02b7b5"}]},{"name":"同步失败","story":"第一次推送成功，第二次远端返回 507。设置页面分别说明本机已合并和远端写入未确认，便于判断是否需要再次推送。","pics":[{"src":"emulator/api26-370bcbf1e8-sync-first-push.png","alt":"WebDAV 首次同步成功","version":"0.8.0-dev-107","hash":"370bcbf1"},{"src":"emulator/api26-370bcbf1e8-sync-507.png","alt":"本机合并后，上传失败","version":"0.8.0-dev-107","hash":"370bcbf1"}]}],"activity":[{"name":"每 3 秒翻页","before":[8100,237,20],"after":[5310,213,4],"note":"同一卷从第 32 页开始，前翻和回翻各 10 次。两版都没有取图请求，旧版 10 次读和 10 次写，新版 2 次读和 2 次写。"},{"name":"阅读静置","before":[80,41,0],"after":[20,0,0],"note":"在相同的已缓存页面静置 60 秒，阅读和网络设置保持不变。"},{"name":"书架静置","before":[40,40,0],"after":[0,0,0],"note":"合成书架加载稳定后开始计时。CPU 的测量粒度为 10 毫秒。"},{"name":"切到后台","before":[90,40,0],"after":[10,0,0],"note":"从书架返回桌面 5 秒后开始计时，进程保持存活。"}],"memory":[{"name":"快翻后原生堆","unit":"MiB","digits":1,"note":"两组各 180 次翻页，分别有 180 和 179 次提前就绪。修复前每轮退出会多留约 95 MiB，修复后未再逐轮增加。两组回调 P95 依次为 65 和 77 毫秒，缓存条件可能不同。","rows":[{"name":"第 1 轮","desc":"每轮 60 次翻页","v":[122.3,122.0]},{"name":"第 2 轮","desc":"每轮 60 次翻页","v":[217.6,122.0]},{"name":"第 3 轮","desc":"每轮 60 次翻页","v":[312.9,121.8]}]},{"name":"留存的页面","unit":"个","digits":0,"note":"修复前的进程从 12 个 Activity 起步，随后每次多 1 个。修复包从 1 个起步，退出后始终只剩 1 个。两进程起点不同，重点比较每轮的增长。","rows":[{"name":"第 1 轮","desc":"开关一次，不翻页","v":[13,1]},{"name":"第 2 轮","desc":"开关一次，不翻页","v":[14,1]},{"name":"第 3 轮","desc":"开关一次，不翻页","v":[15,1]},{"name":"第 4 轮","desc":"开关一次，不翻页","v":[16,1]},{"name":"第 5 轮","desc":"开关一次，不翻页","v":[17,1]},{"name":"第 6 轮","desc":"开关一次，不翻页","v":[18,1]}]},{"name":"留存的视图","unit":"个","digits":0,"note":"反复开卷时修复前的进程每轮多 23 个 View，修复后始终回到 10 个。这里只统计退出回到书架后的视图数。","rows":[{"name":"第 1 轮","desc":"开关一次，不翻页","v":[306,10]},{"name":"第 2 轮","desc":"开关一次，不翻页","v":[329,10]},{"name":"第 3 轮","desc":"开关一次，不翻页","v":[352,10]},{"name":"第 4 轮","desc":"开关一次，不翻页","v":[375,10]},{"name":"第 5 轮","desc":"开关一次，不翻页","v":[398,10]},{"name":"第 6 轮","desc":"开关一次，不翻页","v":[421,10]}]}]};
+const get=id=>document.getElementById(id);
+function add(parent,tag,cls,txt){
+ const el=document.createElement(tag);
+ if(cls)el.className=cls;
+ if(txt!==undefined)el.textContent=txt;
+ parent.append(el);return el;
+}
+function choices(id,names,onSelect){
+ const root=get(id);
+ const buttons=names.map((n,i)=>{
+  const b=add(root,'button','',n);
+  b.type='button';
+  b.addEventListener('click',()=>select(i));
+  return b;
+ });
+ function select(i){
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  onSelect(i);
+ }
+ select(0);
+}
+function plot(root,rows,decimals,unit,up,maximum){
+ root.replaceChildren();
+ const cap=maximum||Math.max(1,...rows.flatMap(r=>r.v));
+ for(const row of rows){
+  const line=add(root,'div'),label=add(line,'div','',row.name);
+  add(label,'small','',row.desc);
+  const bars=add(line,'div','bars');
+  row.v.forEach((n,i)=>{
+   const pair=add(bars,'div','barline');
+   const lane=add(pair,'div','lane');
+   add(lane,'div',i?'bar new':'bar').style.width=(n*100/cap)+'%';
+   const display=row.show?row.show[i]:n.toFixed(decimals);
+   const number=add(pair,'span','',display);
+   const versions=root.id==='memory-chart'?['内存修复前','内存修复后']:['0.7.2','0.8.0-dev'];
+   number.setAttribute('aria-label',versions[i]+' '+display+' '+unit);
+  });
+  const displayed=row.totals||row.v;
+  const change=displayed[1]-displayed[0],direction=up?change:-change;
+  const result=change===0?'持平':(change>0?'+':'−')+Math.abs(change).toFixed(decimals)+' '+unit;
+  add(line,'div','difference '+(direction>0?'gain':direction<0?'loss':''),result);
+ }
+}
+const settings=[
+ ['P95 耗时','p95',0,'ms','4096 像素高的单页，卷内取图 12 → 12 次，P95 从 413 降到 73 毫秒。拆宽图两轮分别是 63 和 67 毫秒。'],
+ ['提前就绪','ready',0,'次','每行的满格对应本卷的按键数。新版五组共 266 次按键，选中时都已就绪。旧版普通页和拆宽图也已全部就绪。'],
+ ['CPU 时间','cpu',2,'秒','各组读取进程 CPU 时间后相加，含短暂停顿。4096 像素高的单页从 38.29 秒降至 23.65 秒。不同样本的按键总数不同。'],
+ ['内存 PSS','pss',1,'MiB','各组完成后读取进程内存，取该卷的最大采样值。随阅读顺序会累积缓存，采样间隔内的瞬时峰值未知。'],
+ ['图像请求','images',0,'次','仅统计卷内翻页。普通页取图 13 → 13 次，4096 高的大单页 12 → 12 次。开卷另计。各轮文件缓存可能不同。']
+];
+choices('metric',settings.map(k=>k[0]),i=>{
+ const [,key,decimals,unit,description]=settings[i];
+ const rows=data.frames.map(r=>({name:r.name,desc:r.desc,v:r[key]}));
+ if(key==='ready'){
+  rows.forEach((r,j)=>{
+   const n=data.frames[j].n;
+   r.totals=r.v;r.show=r.v.map(k=>k+' / '+n);
+   r.v=r.v.map(k=>k/n*100);
+  });
+ }
+ plot(get('plot'),rows,decimals,unit,key==='ready',key==='ready'?100:null);
+
+ get('caption').textContent=description;
+});
+choices('memory-controls',data.memory.map(m=>m.name),i=>{
+ const m=data.memory[i];
+ plot(get('memory-chart'),m.rows,m.digits,m.unit,false);
+ get('memory-note').textContent=m.note;
+});
+choices('choices',data.cases.map(c=>c.name),i=>{
+ const c=data.cases[i];
+ get('story').textContent=c.story;
+ const figures=get('pictures');figures.replaceChildren();
+ figures.style.setProperty('--count',c.pics.length);
+ for(const p of c.pics){
+  const fig=add(figures,'figure');
+  const button=add(fig,'button','shot');
+  button.type='button';button.setAttribute('aria-label','放大 · '+p.alt);
+  const img=add(button,'img');img.src=p.src;img.alt=p.alt;
+  const cap=add(fig,'figcaption');add(cap,'b','',p.alt);
+  add(cap,'span','',p.version+' · '+p.hash);
+  button.addEventListener('click',()=>{
+   get('full').src=img.src;get('full').alt=p.alt;
+   get('full-text').textContent=p.alt+' · '+p.hash;
+   get('zoom').showModal();
+  });
+ }
+});
+choices('power-controls',data.activity.map(c=>c.name),i=>{
+ const c=data.activity[i],view=get('activity');view.className='scroll';
+ const table=document.createElement('table'),line=add(add(table,'thead'),'tr');
+ ['60 秒采样','0.7.2','0.8.0-dev','变化'].forEach(t=>add(line,'th','',t));
+ const body=add(table,'tbody');
+ const names=['进程 CPU 时间','诊断线程调度','合成服务请求'];
+ names.forEach((title,j)=>{
+  const tr=add(body,'tr');add(tr,'td','',title);
+  const old=c.before[j],now=c.after[j],d=now-old;
+  const unit=j===0?' ms':' 次';
+  add(tr,'td','',old+unit);add(tr,'td','',now+unit);
+  add(tr,'td',d===0?'':d>0?'loss':'gain',d===0?'持平':(d>0?'+':'−')+Math.abs(d)+unit);
+ });
+ view.replaceChildren(table);
+ get('activity-note').textContent=c.note;
+});
+</script>
+</body>
+</html>

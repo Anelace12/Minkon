@@ -1,0 +1,7 @@
+test,group,delay_ms,target_page,images_seen
+shipdelay,1,0,40,
+shipdelay,2,500,56,45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60
+shipdelay,3,500,40,
+shipdelay,4,500,56,
+shipdelay,5,500,40,
+shipdelay,6,0,8,16 15 14 13 12 11 10 9 8 5 7 4 6

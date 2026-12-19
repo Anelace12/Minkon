@@ -1,0 +1,4 @@
+build,apk,classes,native,profile,architecture,nativeCount,dex,classes1Methods
+0.7.2,33108959,9716744,18256042,18720,arm64-v8a armeabi-v7a,28,4,34202
+0.8.0-dev,33093215,9665227,18256042,21962,arm64-v8a armeabi-v7a,28,4,24775
+settings 1.2,689926,663612,0,0,,0,1,12667
