@@ -2,35 +2,36 @@ package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Text
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import tachiyomi.presentation.core.i18n.stringResource
-import androidx.compose.ui.res.stringResource as androidString
-import eu.kanade.tachiyomi.R
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource as androidString
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
+import eu.kanade.presentation.reader.HudReading
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -40,7 +41,8 @@ internal fun readerSheetBorder(eink: Boolean): BorderStroke? =
     if (eink) BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface) else null
 
 @Composable
-fun ReaderSettingsDialog(
+internal fun ReaderSettingsDialog(
+    hudPreview: HudReading?,
     onDismissRequest: () -> Unit,
     onMenuVisibilityChange: (Boolean) -> Unit,
     screenModel: ReaderSettingsScreenModel,
@@ -87,7 +89,7 @@ fun ReaderSettingsDialog(
         ) {
             when (page) {
                 0 -> ReadingModePage(screenModel)
-                1 -> GeneralPage(screenModel)
+                1 -> GeneralPage(screenModel, hudPreview)
                 2 -> {
                     var enhance by rememberSaveable { mutableStateOf(false) }
                     ReaderOptionRow(modifier = Modifier.selectableGroup()) {

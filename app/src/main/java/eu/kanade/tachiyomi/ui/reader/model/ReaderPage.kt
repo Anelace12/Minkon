@@ -38,7 +38,11 @@ open class ReaderPage(
 
     // A recovered edition can reuse a slot. Keep the identity independent of
     // the page so cached bytes cannot pin an entire chapter.
-    @Volatile internal var renderIdentity = Any()
+    internal class RenderIdentity {
+        // Bound to these image bytes, not a page number. Never retain the source or the holder.
+        @Volatile var splitDigest: String? = null
+    }
+    @Volatile internal var renderIdentity = RenderIdentity()
         private set
 
     @Volatile internal var hasSplitPage = false
@@ -66,7 +70,7 @@ open class ReaderPage(
 
     @Synchronized
     internal fun resetForReplacement() {
-        renderIdentity = Any()
+        renderIdentity = RenderIdentity()
         stream = null
         publishKomgaStatus(State.Queue)
     }

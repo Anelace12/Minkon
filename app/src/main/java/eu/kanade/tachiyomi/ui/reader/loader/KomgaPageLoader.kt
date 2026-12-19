@@ -69,6 +69,11 @@ internal class KomgaPageLoader(
     private var replacementTarget: Int? = null
     private val retryLock = Mutex()
     @Volatile private var stale: StalePages? = null
+    // The cache generation already scopes images to the account and edition.
+    // Old, unversioned page lists cannot safely identify a previous half.
+    internal val splitEdition: String?
+        get() = imageKey.takeIf { it != chapterKey && stale == null && !isRecycled }
+
     internal var fetchedPageCount = 0
         private set
 

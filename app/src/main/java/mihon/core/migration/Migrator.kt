@@ -15,7 +15,7 @@ object Migrator {
     fun initialize(
         old: Int,
         new: Int,
-        migrations: List<Migration>,
+        migrations: () -> List<Migration>,
         dryrun: Boolean = false,
         onMigrationComplete: () -> Unit,
     ) {
@@ -23,7 +23,9 @@ object Migrator {
         val migrationJobFactory = MigrationJobFactory(migrationContext, scope)
         val migrationStrategyFactory = MigrationStrategyFactory(migrationJobFactory, onMigrationComplete)
         val strategy = migrationStrategyFactory.create(old, new)
-        result = strategy(migrations)
+        // Let the existing strategy select first installs and upgrades. A no-op
+        // never inspects the list, so avoid loading every migration on each boot.
+        result = strategy(if (strategy is NoopMigrationStrategy) emptyList() else migrations())
     }
 
     suspend fun await(): Boolean {

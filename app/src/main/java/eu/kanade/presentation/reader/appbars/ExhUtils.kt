@@ -209,7 +209,9 @@ fun ExhUtils(
                 modifier = Modifier.weight(if (crowded) 1.45f else 1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onEditHud != null) ReaderHudButton(onEditHud, showLabel = false)
+                if (onEditHud != null) {
+                    ReaderHudButton(onEditHud, showLabel = !crowded && !narrow, compact = true)
+                }
                 if (progressLabel != null) {
                     if (onReviewProgress == null) {
                         Text(

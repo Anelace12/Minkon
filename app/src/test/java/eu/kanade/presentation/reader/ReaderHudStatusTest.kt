@@ -1,14 +1,140 @@
 package eu.kanade.presentation.reader
 
+import eu.kanade.tachiyomi.ui.reader.setting.HudBandStyle
 import eu.kanade.tachiyomi.ui.reader.setting.HudField
 import eu.kanade.tachiyomi.ui.reader.setting.HudItem
 import eu.kanade.tachiyomi.ui.reader.setting.HudSlot
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderHudLayout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ReaderHudStatusTest {
+    @Test
+    fun longTitlesCanUseTheUnusedSpaceWithoutDisplacingThePageNumber() {
+        assertEquals(HudBandWidths(320, 0, 0), hudBandWidths(320, 4, 600, 0, 0, false))
+        assertEquals(HudBandWidths(260, 0, 56), hudBandWidths(320, 4, 600, 0, 56, false))
+        assertEquals(HudBandWidths(158, 0, 158), hudBandWidths(320, 4, 600, 0, 600, false))
+        assertEquals(HudBandWidths(0, 320, 0), hudBandWidths(320, 4, 0, 600, 0, false))
+        assertEquals(HudBandWidths(128, 56, 40), hudBandWidths(320, 4, 600, 56, 40, true))
+        assertEquals(HudBandWidths(76, 160, 76), hudBandWidths(320, 4, 600, 180, 600, true))
+        assertEquals(HudBandWidths(38, 170, 60), hudBandWidths(320, 4, 38, 170, 60, true))
+    }
+
+    @Test
+    fun pageCountersAtEitherEdgeCanBorrowWidthFromTitles() {
+        assertEquals(HudBandWidths(180, 0, 136), hudBandWidths(320, 4, 180, 0, 600, false, leftPage = 180))
+        assertEquals(HudBandWidths(136, 0, 180), hudBandWidths(320, 4, 600, 0, 180, false, rightPage = 180))
+        assertEquals(HudBandWidths(110, 92, 40), hudBandWidths(320, 4, 110, 600, 40, false, leftPage = 110))
+        assertEquals(HudBandWidths(40, 92, 110), hudBandWidths(320, 4, 40, 600, 110, false, rightPage = 110))
+        assertEquals(HudBandWidths(148, 0, 149), hudBandWidths(301, 4, 600, 0, 600, false))
+    }
+
+    @Test
+    fun narrowSlotGivesPagesPriorityWithoutReorderingOrChangingNeighboringSlots() {
+        val fields = listOf(HudField.SERIES, HudField.CLOCK, HudField.PAGE, HudField.WIFI_BATTERY, HudField.BOOK)
+        val items = fields.map { HudItem(it, HudSlot.TOP_RIGHT, true) }
+        val wanted = intArrayOf(70, 300, 38, 96, 60, 20, 80)
+        fitHudItems(items, 260, 4, wanted, start = 1)
+        assertEquals(listOf(70, 30, 38, 96, 60, 20, 80), wanted.toList())
+        fitHudItems(items, 180, 4, wanted, start = 1)
+        assertEquals(listOf(70, 0, 38, 96, 38, 0, 80), wanted.toList())
+        assertEquals(fields, items.map { it.field })
+        val counter = intArrayOf(960)
+        fitHudItems(listOf(items[2]), 59, 4, counter)
+        assertEquals(59, counter.single())
+    }
+
+    @Test
+    fun counterSharesASlotWithTimeUntilTheMinimumFontWouldClip() {
+        val items = listOf(
+            HudItem(HudField.CLOCK, HudSlot.TOP_CENTER, true),
+            HudItem(HudField.PAGE, HudSlot.TOP_CENTER, true, 24),
+            HudItem(HudField.BOOK, HudSlot.TOP_CENTER, true),
+        )
+        val wanted = intArrayOf(45, 180, 200)
+        fitHudItems(items, 160, 4, wanted, minimumPage = 60)
+        assertEquals(listOf(45, 111, 0), wanted.toList())
+        val tiny = intArrayOf(45, 180, 200)
+        fitHudItems(items, 71, 4, tiny, minimumPage = 60)
+        assertEquals(listOf(0, 71, 0), tiny.toList())
+        val noRoom = intArrayOf(45, 180, 200)
+        fitHudItems(items, 48, 4, noRoom, minimumPage = 60)
+        assertEquals(listOf(0, 48, 0), noRoom.toList())
+    }
+
+    @Test
+    fun emptyLabelsAndHiddenTitlesDoNotShiftTheMeasuredCenterOrRightEdge() {
+        val cells = intArrayOf(60, 0, 30, 0, 70, 0, 85, 0, 22, 0)
+        positionHudItems(cells, 0, 400, 4, 0, 3)
+        positionHudItems(cells, 1, 400, 4, 3, 3)
+        positionHudItems(cells, 2, 400, 4, 6, 4)
+        assertEquals(listOf(0, 0, 64, 0, 165, 0, 289, 0, 378, 0), cells.toList())
+    }
+
+    @Test
+    fun crowdedLegacySlotsKeepTheirOrderAndNeverOverrunTheAllocatedColumn() {
+        val fields = listOf(HudField.BATTERY, HudField.BOOK, HudField.PAGE, HudField.WIFI_BATTERY, HudField.CLOCK)
+        val items = fields.map { HudItem(it, HudSlot.TOP_RIGHT, true) }
+        for (width in 0..500) {
+            val cells = intArrayOf(32, 200, 150, 60, 44)
+            fitHudItems(items, width, 4, cells, minimumPage = 75)
+            assertTrue(cells[2] >= minOf(width, 75))
+            val positions = cells.copyOf()
+            positionHudItems(positions, 2, width, 4, 0, cells.size)
+            var edge = -4
+            for (index in cells.indices) {
+                if (cells[index] == 0) continue
+                assertTrue(positions[index] >= edge + 4)
+                edge = positions[index] + cells[index]
+            }
+            if (width > 0) assertEquals(width, edge)
+        }
+    }
+
+    @Test
+    fun previewUsesTheSamePageRangeAndOnlyShortensCatalogBooksWhenSeriesIsVisible() {
+        val pages = ReaderPageDisplay(8, 9, 64)
+        val book = "Sample · Vol. 3"
+        val reading = HudReading("Sample", book, pages, komgaMetadata = true)
+        val pageOnly = ReaderHudLayout.defaults(true)
+        val withSeries = pageOnly.showField(HudField.SERIES, HudSlot.TOP_LEFT)
+        assertEquals("8-9 / 64", reading.pages.counter)
+        assertEquals("14%", reading.pages.percent)
+        assertEquals(book, reading.bookLabel(pageOnly))
+        assertEquals("Vol. 3", reading.bookLabel(withSeries))
+        assertEquals(book, HudReading("Sample", book, pages, komgaMetadata = false).bookLabel(withSeries))
+    }
+
+    @Test
+    fun shortLandscapePreservesTextAndShrinksOnlyTheActiveVerticalPadding() {
+        val style = HudBandStyle(top = 32, bottom = 16, left = 23, right = 4, background = 0xFFFFFF)
+        val layout = ReaderHudLayout.defaults(true).add(HudField.SERIES, HudSlot.TOP_LEFT)
+            .copy(header = style, footer = style)
+        val saved = layout.encode()
+        val compact = layout.fitVerticalPadding(252f, 60f, 60f)
+        assertEquals(style.copy(top = 16, bottom = 8), compact.header)
+        assertEquals(compact.header, compact.footer)
+        assertEquals(layout.items, compact.items)
+        assertEquals(layout, layout.fitVerticalPadding(720f, 60f, 60f))
+        assertEquals(layout, layout.fitVerticalPadding(252f, 0f, 60f))
+        assertEquals(layout.copy(reserve = false), layout.copy(reserve = false).fitVerticalPadding(252f, 60f, 60f))
+        assertEquals(style.copy(top = 0, bottom = 0), layout.fitVerticalPadding(96f, 60f, 60f).header)
+        assertEquals(saved, layout.encode())
+    }
+
+    @Test
+    fun slotsFitEvenWithOddWidthsLargePaddingAndVeryLittleSpace() {
+        for (width in listOf(0, 1, 2, 3, 4, 11, 301, 768)) {
+            for (middle in listOf(0, 54, 500)) {
+                val (l, c, r) = hudBandWidths(width, 6, 50, middle, 600, false)
+                assertTrue(l >= 0 && c >= 0 && r >= 0 && l + c + r <= width)
+                if (c > 0) assertTrue(maxOf(l, r) <= (width - c) / 2)
+            }
+        }
+    }
+
     @Test
     fun batteryAndWifiUseOneChargeValueIncludingZeroAndUnknown() {
         assertEquals(listOf(HudField.BATTERY, HudField.WIFI_BATTERY), HudField.entries.filter { it.showsBattery })

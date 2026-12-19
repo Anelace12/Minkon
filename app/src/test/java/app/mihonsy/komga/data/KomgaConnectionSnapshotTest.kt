@@ -15,6 +15,25 @@ import org.junit.jupiter.api.Test
 
 class KomgaConnectionSnapshotTest {
     @Test
+    fun readerScopePreservesExistingHistoryDownloadsAndJournalKeys() {
+        val first = KomgaConnection(id = "", baseUrl = "https://books.invalid///")
+        for (connection in listOf(
+            first,
+            first.copy(id = "a", apiKey = "sample🔑"),
+            first.copy(id = "a", authType = KomgaAuthType.BASIC, username = "读者", password = "sample"),
+            first.copy(id = "b", baseUrl = "http://books.invalid:8080/示例"),
+        )) {
+            val user = if (connection.authType == KomgaAuthType.BASIC) connection.username else connection.apiKey
+            val oldIdentity = listOf(connection.id, connection.baseUrl.trimEnd('/'), connection.authType.name, user)
+                .joinToString("\u0000")
+            val oldScope = java.security.MessageDigest.getInstance("SHA-256").digest(oldIdentity.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            assertEquals(oldScope, connection.readerScope())
+            assertEquals("komga://book/$oldScope/1", KomgaApiClient(connection).bookUrl("1"))
+        }
+    }
+
+    @Test
     fun readerDownloadsUseTheChapterAccountEvenWhenTheOtherAccountIsActive() {
         val active = KomgaConnection("a", baseUrl = "https://example.invalid", apiKey = "a")
         val other = active.copy(id = "b", apiKey = "b")

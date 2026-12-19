@@ -1,53 +1,56 @@
 package eu.kanade.presentation.reader.settings
 
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,43 +61,46 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import eu.kanade.presentation.components.AdaptiveSheet
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import eu.kanade.presentation.reader.hudBandHeight
+import androidx.compose.ui.window.DialogWindowProvider
 import eu.kanade.domain.ui.UiPreferences
-import eu.kanade.tachiyomi.ui.reader.setting.grayRgb
-import eu.kanade.tachiyomi.ui.reader.setting.grayTone
+import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.reader.HudBand
+import eu.kanade.presentation.reader.HudReading
+import eu.kanade.presentation.reader.collectHudLayout
+import eu.kanade.presentation.reader.fitHudBands
+import eu.kanade.presentation.reader.hudBandHeight
 import eu.kanade.presentation.reader.hudColor
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.HUD_FONT_SIZES
 import eu.kanade.tachiyomi.ui.reader.setting.HudBandStyle
-import eu.kanade.tachiyomi.ui.reader.setting.hudHex
-import eu.kanade.tachiyomi.ui.reader.setting.parseHudColor
-import kotlin.math.roundToInt
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.HudField
+import eu.kanade.tachiyomi.ui.reader.setting.HudItem
 import eu.kanade.tachiyomi.ui.reader.setting.HudSlot
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderHudLayout
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.grayRgb
+import eu.kanade.tachiyomi.ui.reader.setting.grayTone
+import eu.kanade.tachiyomi.ui.reader.setting.hudHex
+import eu.kanade.tachiyomi.ui.reader.setting.parseHudColor
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlin.math.roundToInt
 
 private val fields = mapOf(
     HudField.CLOCK to R.string.reader_hud_clock,
@@ -116,10 +122,19 @@ private val slots = mapOf(
 )
 
 @Composable
-internal fun ReaderHudEditorButton(preferences: ReaderPreferences, eink: Boolean) {
+internal fun ReaderHudEditorButton(preferences: ReaderPreferences, eink: Boolean, reading: HudReading? = null) {
     var open by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.reader_hud_title)
     val description = stringResource(R.string.reader_hud_open)
+    val colorDisplay by remember { Injekt.get<UiPreferences>() }.einkColorDisplay.collectAsState()
+    val layout by remember(preferences, eink, colorDisplay) { preferences.hud(eink, !colorDisplay) }.collectHudLayout()
+    val pageSlots = slots.filterKeys { layout.item(it, HudField.PAGE)?.visible == true }
+    val positions = if (pageSlots.isEmpty()) {
+        stringResource(R.string.reader_hud_hidden)
+    } else {
+        pageSlots.values.map { stringResource(it) }.joinToString(" / ")
+    }
+    val placement = stringResource(if (layout.reserve) R.string.reader_hud_reserve else R.string.reader_hud_overlay)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(9.dp))
@@ -132,25 +147,31 @@ internal fun ReaderHudEditorButton(preferences: ReaderPreferences, eink: Boolean
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(R.string.reader_hud_hint), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.reader_hud_hint, positions, placement), style = MaterialTheme.typography.bodySmall)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
     }
-    if (open) ReaderHudEditor(preferences, eink) { open = false }
+    if (open) ReaderHudEditor(preferences, eink, reading) { open = false }
 }
 
 @Composable
-internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDismissRequest: () -> Unit) {
+internal fun ReaderHudEditor(
+    preferences: ReaderPreferences,
+    eink: Boolean,
+    reading: HudReading?,
+    onDismissRequest: () -> Unit,
+) {
     val ui = remember { Injekt.get<UiPreferences>() }
     val colorDisplay by ui.einkColorDisplay.collectAsState()
     val deviceMono = eink && !colorDisplay
     var chosenMode by rememberSaveable(eink) { mutableStateOf(eink) }
     val mode = deviceMono || chosenMode
     val mono = mode && !colorDisplay
-    val height = if (LocalConfiguration.current.screenHeightDp < 600) .96f else .85f
+    var appearance by rememberSaveable { mutableStateOf(false) }
+    var previewOpen by rememberSaveable { mutableStateOf(false) }
     AdaptiveSheet(
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.fillMaxHeight(height),
+        modifier = Modifier.fillMaxHeight(.95f),
         enableSwipeDismiss = false,
         border = readerSheetBorder(eink),
     ) {
@@ -158,284 +179,410 @@ internal fun ReaderHudEditor(preferences: ReaderPreferences, eink: Boolean, onDi
         LaunchedEffect(window, eink) {
             window?.setDimAmount(if (eink) 0f else 0.5f)
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    stringResource(R.string.reader_hud_title),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.reader_hud_done)) }
-            }
-            key(mode, mono) {
-                val pref = remember(preferences) { preferences.hud(mode, mono) }
-                val layout by pref.collectAsState()
-                var appearance by rememberSaveable { mutableStateOf(false) }
-                var slot by rememberSaveable { mutableStateOf(HudSlot.BOTTOM_CENTER) }
-                var field by rememberSaveable {
-                    mutableStateOf(layout.items.firstOrNull { it.slot == slot && it.visible }?.field ?: HudField.PAGE)
-                }
-                // Old layouts may contain hidden items. Treat them as empty slots in the editor;
-                // selecting their chip restores them with their saved appearance.
-                val item = layout.item(slot, field)?.takeIf { it.visible }
-                var styleRow by rememberSaveable { mutableStateOf(slot.ordinal / 3) }
-                var reset by rememberSaveable { mutableStateOf(false) }
-                var undo by remember(pref) { mutableStateOf<HudVisibilityEdit?>(null) }
-                LaunchedEffect(layout) {
-                    if (undo?.after != layout) undo = null
-                }
-                fun hide(clearAll: Boolean) {
-                    val edit = HudVisibilityEdit(pref.get(), slot, field, clearAll)
-                    pref.set(edit.after)
-                    undo = edit
-                    field = edit.after.items.firstOrNull { it.slot == slot && it.visible }?.field ?: HudField.PAGE
-                }
-                PrimaryTabRow(selectedTabIndex = if (appearance) 1 else 0) {
-                    for ((index, label) in listOf(R.string.reader_hud_items_tab, R.string.reader_hud_style_tab).withIndex()) {
-                        Tab(
-                            selected = appearance == (index == 1),
-                            onClick = { appearance = index == 1 },
-                            text = { Text(stringResource(label)) },
-                        )
-                    }
-                }
-                val contentScroll = rememberScrollState()
-                val styleScroll = rememberScrollState()
-                Column(
-                    Modifier.fillMaxWidth().weight(1f).verticalScroll(if (appearance) styleScroll else contentScroll),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (!deviceMono) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            val sheetHeight = maxHeight
+            val compact = sheetHeight < 400.dp
+            val previewOnly = compact && previewOpen
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(R.string.reader_hud_title),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (compact && !deviceMono) {
+                        // Keep the edited profile visible when the preview is a separate tab.
+                        HudMenu(stringResource(if (mode) R.string.reader_hud_eink else R.string.reader_hud_standard)) { close ->
                             for (profile in listOf(false, true)) {
-                                ReaderOption(
-                                    selected = mode == profile, onClick = { chosenMode = profile },
-                                    label = { Text(stringResource(if (profile) R.string.reader_hud_eink else R.string.reader_hud_standard)) },
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (profile) R.string.reader_hud_eink else R.string.reader_hud_standard)) },
+                                    enabled = profile != mode,
+                                    onClick = { chosenMode = profile; close() },
                                 )
                             }
                         }
                     }
-                    Text(
-                        stringResource(R.string.reader_settings_sample),
-                        modifier = Modifier.padding(top = 8.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    HudPreview(layout)
-                    if (!appearance) {
-                        SectionTitle(stringResource(R.string.reader_hud_position))
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            for (row in 0..1) {
-                                val rowLabel = if (row == 0) R.string.reader_hud_header else R.string.reader_hud_footer
-                                Row(
-                                    Modifier.fillMaxWidth().selectableGroup(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        stringResource(rowLabel),
-                                        modifier = Modifier.weight(.95f),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    for ((col, label) in listOf(R.string.reader_hud_left, R.string.reader_hud_center, R.string.reader_hud_right).withIndex()) {
-                                        val target = HudSlot.entries[row * 3 + col]
-                                        val fullName = stringResource(slots.getValue(target))
-                                        val members = layout.items.filter { it.slot == target && it.visible }
-                                        val empty = stringResource(R.string.reader_hud_empty)
-                                        val details = members.map { stringResource(fields.getValue(it.field)) }
-                                            .joinToString(" · ").ifEmpty { empty }
-                                        val summary = when (members.singleOrNull()?.field) {
-                                            HudField.PAGE -> stringResource(R.string.reader_hud_page_short)
-                                            HudField.WIFI_BATTERY -> stringResource(R.string.reader_hud_wifi_short)
-                                            else -> details
-                                        }
-                                        HudChoice(stringResource(label), target == slot, Modifier.weight(1f), "$fullName · $details", summary) {
-                                            slot = target
-                                            field = layout.items.firstOrNull { it.slot == target && it.visible }?.field ?: HudField.PAGE
-                                            styleRow = row
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                        val siblings = layout.items.filter { it.visible && it.slot == slot }
-                        val slotName = stringResource(slots.getValue(slot))
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                stringResource(R.string.reader_hud_slot_contents, slotName),
-                                Modifier.align(Alignment.CenterVertically).semantics { heading() },
-                                style = MaterialTheme.typography.titleSmall,
+                    TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.reader_hud_done)) }
+                }
+                key(mode, mono) {
+                    val pref = remember(preferences) { preferences.hud(mode, mono) }
+                    val layout by pref.collectHudLayout()
+                    var selectedSlot by rememberSaveable { mutableStateOf(layout.initialHudSlot()) }
+                    var selectedField by rememberSaveable { mutableStateOf(layout.initialHudField(selectedSlot)) }
+                    var selectedRow by rememberSaveable { mutableIntStateOf(selectedSlot.ordinal / 3) }
+                    // Bind actions to the controls actually drawn. Hiding the page can select
+                    // the clock before the next frame, while its old Hide button is still live.
+                    val slot = selectedSlot
+                    val field = selectedField
+                    val styleRow = selectedRow
+                    var reset by rememberSaveable { mutableStateOf(false) }
+                    var undo by remember(pref) { mutableStateOf<HudVisibilityEdit?>(null) }
+                    LaunchedEffect(layout) {
+                        if (undo?.after != layout) undo = null
+                    }
+                    fun selectPosition(target: HudSlot, targetField: HudField = layout.initialHudField(target)) {
+                        selectedSlot = target
+                        selectedField = targetField
+                        selectedRow = target.ordinal / 3
+                    }
+                    fun editItem(edit: ReaderHudLayout.(HudItem) -> ReaderHudLayout) {
+                        if (slot != selectedSlot || field != selectedField) return
+                        val before = pref.get()
+                        val after = before.editVisibleItem(slot, field, edit)
+                        if (after != before) pref.set(after)
+                    }
+                    fun editVisibility(clearAll: Boolean = false, destination: HudSlot? = null) {
+                        if (slot != selectedSlot || field != selectedField) return
+                        val before = pref.get()
+                        val edit = HudVisibilityEdit(before, slot, field, clearAll, destination)
+                        if (edit.after == before) return
+                        pref.set(edit.after)
+                        undo = edit
+                        if (destination != null) selectPosition(destination, edit.field)
+                        else selectedField = edit.after.initialHudField(slot)
+                    }
+                    val selectedTab = if (previewOnly) 2 else if (appearance) 1 else 0
+                    val tabs = if (compact) {
+                        listOf(R.string.reader_hud_items_short, R.string.reader_hud_style_short, R.string.reader_hud_preview_short)
+                    } else {
+                        listOf(R.string.reader_hud_items_tab, R.string.reader_hud_style_tab)
+                    }
+                    PrimaryTabRow(selectedTabIndex = selectedTab) {
+                        for ((index, label) in tabs.withIndex()) {
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = {
+                                    previewOpen = index == 2
+                                    if (index != 2) appearance = index == 1
+                                },
+                                text = { Text(stringResource(label)) },
                             )
-                            // With one field, hiding that field already clears the position.
-                            if (siblings.size > 1) {
-                                TextButton(onClick = { hide(clearAll = true) }) {
-                                    Text(stringResource(R.string.reader_settings_clear, slotName))
-                                }
-                            }
                         }
+                    }
+                    val contentScroll = rememberScrollState()
+                    val styleScroll = rememberScrollState()
+                    val previewScroll = rememberScrollState()
+                    // Keep the result visible while adjusting the controls. On short screens leave the
+                    // available space to the scrollable form, with only the tabs and Done pinned.
+                    val previewLayout = fitHudBands(layout)
+                    val bandHeight = hudBandHeight(previewLayout, 0) + hudBandHeight(previewLayout, 1)
+                    val pinPreview = sheetHeight >= 400.dp + bandHeight && LocalDensity.current.fontScale <= 1.5f
+                    @Composable
+                    fun preview() {
                         FlowRow(
-                            Modifier.fillMaxWidth().selectableGroup(),
+                            Modifier.fillMaxWidth().padding(vertical = if (deviceMono) 6.dp else 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            for ((choice, title) in fields) {
-                                val present = layout.item(slot, choice)?.visible == true
-                                val name = stringResource(title)
-                                val replacing = !present && choice.showsBattery && siblings.any { it.field.showsBattery }
-                                val description = when {
-                                    present -> name
-                                    replacing -> stringResource(R.string.reader_hud_replace, name)
-                                    else -> stringResource(R.string.reader_hud_add_field, name)
-                                }
-                                HudChoice(
-                                    name,
-                                    choice == field && present,
-                                    Modifier,
-                                    description,
-                                    fill = false,
-                                    leadingIcon = when {
-                                        present -> null
-                                        replacing -> ({ Icon(painterResource(R.drawable.ic_hud_swap), null) })
-                                        else -> ({ Icon(Icons.Default.Add, null, Modifier.size(16.dp)) })
-                                    },
-                                ) {
-                                    field = choice
-                                    if (!present) pref.set(pref.get().showField(choice, slot))
-                                }
-                            }
-                        }
-                        undo?.takeIf { it.slot == slot && it.after == layout }?.let { edit ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                val status = if (edit.clearAll) {
-                                    stringResource(R.string.reader_settings_cleared, slotName)
-                                } else {
-                                    stringResource(R.string.reader_settings_hidden, slotName, stringResource(fields.getValue(edit.field)))
-                                }
-                                Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                TextButton(onClick = {
-                                    edit.undo(pref.get())?.let { restored ->
-                                        pref.set(restored)
-                                        field = edit.field
+                            Text(
+                                stringResource(if (reading == null) R.string.reader_settings_sample else R.string.reader_hud_current_preview),
+                                Modifier.align(Alignment.CenterVertically),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            if (!compact && !deviceMono) {
+                                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (profile in listOf(false, true)) {
+                                        ReaderOption(
+                                            selected = mode == profile, onClick = { chosenMode = profile },
+                                            label = { Text(stringResource(if (profile) R.string.reader_hud_eink else R.string.reader_hud_standard)) },
+                                        )
                                     }
-                                    undo = null
-                                }) { Text(stringResource(R.string.reader_settings_undo)) }
-                            }
-                        }
-                        val currentItem = item
-                        if (currentItem != null) {
-                            HorizontalDivider()
-                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                val name = stringResource(fields.getValue(field))
-                                Text(name, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleSmall)
-                                TextButton(onClick = { hide(clearAll = false) }) {
-                                    val label = if (field == HudField.PAGE) stringResource(R.string.reader_hud_page_short) else name
-                                    Text(stringResource(R.string.reader_settings_hide, label))
                                 }
                             }
-                            if (siblings.size > 1) {
+                        }
+                        HudPreview(previewLayout, reading)
+                    }
+                    if (pinPreview) preview()
+                    val scroll = if (previewOnly) previewScroll else if (appearance) styleScroll else contentScroll
+                    Column(
+                        Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
+                            .padding(vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (!compact && !pinPreview) preview()
+                        if (previewOnly) {
+                            preview()
+                        } else if (!appearance) {
+                            HudSlotGrid(layout, slot) { selectPosition(it) }
+                            HorizontalDivider()
+                            val siblings = layout.items.filter { it.visible && it.slot == slot }
+                            val slotName = stringResource(slots.getValue(slot))
+                            // Adding a hidden item again restores its saved style.
+                            val currentItem = layout.item(slot, field)?.takeIf { it.visible }
+                            if (currentItem != null) {
+                                val name = stringResource(shortName(field))
+                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        stringResource(R.string.reader_hud_selected_item, slotName, name),
+                                        Modifier.align(Alignment.CenterVertically).semantics { heading() },
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    HudMenu(stringResource(R.string.reader_hud_move_to)) { close ->
+                                        // Mirror the page, so all six targets fit even on a short landscape screen.
+                                        for (row in 0..1) {
+                                            if (row == 1) HorizontalDivider()
+                                            Row(Modifier.width(292.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                for (column in 0..2) {
+                                                    val target = HudSlot.entries[row * 3 + column]
+                                                    val enabled = layout.canMoveTo(currentItem, target)
+                                                    val label = stringResource(slots.getValue(target))
+                                                    val description = when {
+                                                        enabled -> label
+                                                        target == slot -> "$label · ${stringResource(R.string.reader_hud_selected)}"
+                                                        else -> stringResource(R.string.reader_hud_occupied, label)
+                                                    }
+                                                    TextButton(
+                                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                                        enabled = enabled,
+                                                        onClick = {
+                                                            close()
+                                                            editVisibility(destination = target)
+                                                        },
+                                                    ) {
+                                                        Text(description, textAlign = TextAlign.Center)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    TextButton(onClick = { editVisibility() }) {
+                                        Text(stringResource(R.string.reader_settings_hide, name))
+                                    }
+                                }
+                            }
+                            undo?.takeIf { (it.destination ?: it.slot) == slot && it.after == layout }?.let { edit ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    val name = stringResource(fields.getValue(edit.field))
+                                    val status = when {
+                                        edit.clearAll -> stringResource(R.string.reader_settings_cleared, slotName)
+                                        edit.destination != null -> stringResource(R.string.reader_hud_moved, name, slotName)
+                                        else -> stringResource(R.string.reader_settings_hidden, slotName, name)
+                                    }
+                                    Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    TextButton(onClick = {
+                                        edit.undo(pref.get())?.let { restored ->
+                                            pref.set(restored)
+                                            selectPosition(edit.slot, edit.field)
+                                        }
+                                        undo = null
+                                    }) { Text(stringResource(R.string.reader_settings_undo)) }
+                                }
+                            }
+                            if (siblings.size > 1 && currentItem != null) {
                                 val index = siblings.indexOf(currentItem)
-                                val order = siblings.map { stringResource(fields.getValue(it.field)) }.joinToString(" · ")
-                                Text(stringResource(R.string.reader_hud_order, order))
-                                Row {
-                                    TextButton(enabled = index > 0, onClick = { pref.set(layout.move(currentItem, -1)) }) {
+                                FlowRow(
+                                    Modifier.fillMaxWidth().selectableGroup(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    for (member in siblings) {
+                                        HudChoice(
+                                            stringResource(fields.getValue(member.field)), member == currentItem,
+                                            modifier = Modifier, fill = false,
+                                        ) { selectedField = member.field }
+                                    }
+                                }
+                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton(enabled = index > 0, onClick = { editItem { move(it, -1) } }) {
                                         Text(stringResource(R.string.reader_hud_earlier))
                                     }
-                                    TextButton(enabled = index < siblings.lastIndex, onClick = { pref.set(layout.move(currentItem, 1)) }) {
+                                    TextButton(enabled = index < siblings.lastIndex, onClick = { editItem { move(it, 1) } }) {
                                         Text(stringResource(R.string.reader_hud_later))
                                     }
-                                }
-                            }
-                            HudNumber(R.string.reader_hud_size, currentItem.size, HUD_FONT_SIZES, "sp", { pref.get().item(slot, field)?.size ?: currentItem.size }) { size ->
-                                val current = pref.get()
-                                current.item(slot, field)?.let { pref.set(current.update(it.copy(size = size))) }
-                            }
-                            HudColorPicker(
-                                if (mono) R.string.reader_gray_text else R.string.reader_hud_text_color,
-                                currentItem.color, allowNoBackground = false, monochrome = mono,
-                            ) { color -> if (color != null) pref.set(layout.update(currentItem.copy(color = color))) }
-                        }
-                    } else {
-                        SectionTitle(stringResource(R.string.reader_hud_page_layout))
-                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (reserve in listOf(true, false)) {
-                                val label = if (reserve) R.string.reader_hud_reserve else R.string.reader_hud_overlay
-                                HudChoice(stringResource(label), layout.reserve == reserve, Modifier.weight(1f)) {
-                                    pref.set(layout.copy(reserve = reserve))
-                                }
-                            }
-                        }
-                        SectionTitle(stringResource(R.string.reader_hud_style_tab))
-                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for ((i, label) in listOf(R.string.reader_hud_header, R.string.reader_hud_footer).withIndex()) {
-                                HudChoice(stringResource(label), styleRow == i, Modifier.weight(1f)) { styleRow = i }
-                            }
-                        }
-                        val band = layout.band(styleRow)
-                        @Composable
-                        fun margin(label: Int, read: (HudBandStyle) -> Int, update: HudBandStyle.(Int) -> HudBandStyle) {
-                            HudNumber(label, read(band), 0..HudBandStyle.MAX_PADDING, "dp", { read(pref.get().band(styleRow)) }, showSlider = true) { value ->
-                                val current = pref.get()
-                                pref.set(current.withBand(styleRow, current.band(styleRow).update(value)))
-                            }
-                        }
-                        margin(R.string.reader_hud_top_padding, { it.top }) { copy(top = it) }
-                        margin(R.string.reader_hud_bottom_padding, { it.bottom }) { copy(bottom = it) }
-                        margin(R.string.reader_hud_left_padding, { it.left }) { copy(left = it) }
-                        margin(R.string.reader_hud_right_padding, { it.right }) { copy(right = it) }
-                        HudColorPicker(
-                            if (mono) R.string.reader_gray_background else R.string.reader_hud_background,
-                            band.background, allowNoBackground = true, monochrome = mono,
-                        ) { pref.set(layout.withBand(styleRow, band.copy(background = it))) }
-                        if (mode) {
-                            val liveUpdates by preferences.readerHudLiveUpdatesOnEink.collectAsState()
-                            HorizontalDivider()
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .clickable(role = Role.Switch) {
-                                        preferences.readerHudLiveUpdatesOnEink.set(!liveUpdates)
+                                    val clearLabel = stringResource(R.string.reader_settings_clear, slotName)
+                                    TextButton(
+                                        onClick = { editVisibility(clearAll = true) },
+                                        modifier = Modifier.semantics { contentDescription = clearLabel },
+                                    ) {
+                                        Text(stringResource(R.string.reader_hud_clear))
                                     }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.reader_hud_live_updates_eink),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.reader_hud_live_updates_eink_summary),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                }
+                            }
+                            if (currentItem != null) {
+                                HudNumber(R.string.reader_hud_size, currentItem.size, HUD_FONT_SIZES, "sp", { pref.get().item(slot, field)?.size ?: currentItem.size }) { size ->
+                                    editItem { update(it.copy(size = size)) }
+                                }
+                                HudColorPicker(
+                                    if (mono) R.string.reader_gray_text else R.string.reader_hud_text_color,
+                                    currentItem.color, allowNoBackground = false, monochrome = mono,
+                                ) { color -> if (color != null) editItem { update(it.copy(color = color)) } }
+                            }
+                            val choices = fields.filterKeys { choice -> siblings.none { it.field == choice } }
+                            if (choices.isNotEmpty()) {
+                                if (currentItem != null) HorizontalDivider()
+                                SectionTitle(stringResource(R.string.reader_hud_slot_contents, slotName))
+                                FlowRow(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    for ((choice, title) in choices) {
+                                        val replacing = choice.showsBattery && siblings.any { it.field.showsBattery }
+                                        val name = stringResource(title)
+                                        val action = if (replacing) R.string.reader_hud_replace else R.string.reader_hud_add_field
+                                        HudChoice(
+                                            name, chosen = false, modifier = Modifier,
+                                            description = stringResource(action, name), fill = false,
+                                            leadingIcon = {
+                                                if (replacing) Icon(painterResource(R.drawable.ic_hud_swap), null)
+                                                else Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                                            },
+                                        ) {
+                                            selectedField = choice
+                                            pref.set(pref.get().showField(choice, slot))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            SectionTitle(stringResource(R.string.reader_hud_page_layout))
+                            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (reserve in listOf(true, false)) {
+                                    val label = if (reserve) R.string.reader_hud_reserve else R.string.reader_hud_overlay
+                                    HudChoice(stringResource(label), layout.reserve == reserve, Modifier.weight(1f)) {
+                                        pref.set(pref.get().copy(reserve = reserve))
+                                    }
+                                }
+                            }
+                            if (!compact) SectionTitle(stringResource(R.string.reader_hud_style_tab))
+                            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for ((i, label) in listOf(R.string.reader_hud_header, R.string.reader_hud_footer).withIndex()) {
+                                    HudChoice(stringResource(label), styleRow == i, Modifier.weight(1f)) {
+                                        selectedRow = i
+                                    }
+                                }
+                            }
+                            val band = layout.band(styleRow)
+                            @Composable
+                            fun margin(label: Int, read: (HudBandStyle) -> Int, update: HudBandStyle.(Int) -> HudBandStyle) {
+                                HudNumber(label, read(band), 0..HudBandStyle.MAX_PADDING, "dp", { read(pref.get().band(styleRow)) }, showSlider = true) { value ->
+                                    val current = pref.get()
+                                    pref.set(current.withBand(styleRow, current.band(styleRow).update(value)))
+                                }
+                            }
+                            margin(R.string.reader_hud_top_padding, { it.top }) { copy(top = it) }
+                            margin(R.string.reader_hud_bottom_padding, { it.bottom }) { copy(bottom = it) }
+                            margin(R.string.reader_hud_left_padding, { it.left }) { copy(left = it) }
+                            margin(R.string.reader_hud_right_padding, { it.right }) { copy(right = it) }
+                            HudColorPicker(
+                                if (mono) R.string.reader_gray_background else R.string.reader_hud_background,
+                                band.background, allowNoBackground = true, monochrome = mono,
+                            ) { color ->
+                                val current = pref.get()
+                                pref.set(current.withBand(styleRow, current.band(styleRow).copy(background = color)))
+                            }
+                            if (mode) {
+                                val liveUpdates by preferences.readerHudLiveUpdatesOnEink.collectAsState()
+                                HorizontalDivider()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .clickable(role = Role.Switch) {
+                                            preferences.readerHudLiveUpdatesOnEink.set(!liveUpdates)
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.reader_hud_live_updates_eink),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.reader_hud_live_updates_eink_summary),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = liveUpdates,
+                                        onCheckedChange = null,
                                     )
                                 }
-                                Switch(
-                                    checked = liveUpdates,
-                                    onCheckedChange = null,
-                                )
                             }
+                            HorizontalDivider()
+                            TextButton(onClick = { reset = true }) { Text(stringResource(R.string.reader_hud_reset)) }
                         }
-                        HorizontalDivider()
-                        TextButton(onClick = { reset = true }) { Text(stringResource(R.string.reader_hud_reset)) }
                     }
-                }
-                if (reset) {
-                    AlertDialog(
-                        onDismissRequest = { reset = false },
-                        title = { Text(stringResource(R.string.reader_hud_reset_profile)) },
-                        dismissButton = { TextButton(onClick = { reset = false }) { Text(stringResource(R.string.reader_hud_cancel)) } },
-                        confirmButton = { TextButton(onClick = {
-                            pref.set(ReaderHudLayout.defaults(mode))
-                            reset = false
-                        }) { Text(stringResource(R.string.reader_hud_reset)) } },
-                    )
+                    if (reset) {
+                        AlertDialog(
+                            onDismissRequest = { reset = false },
+                            title = { Text(stringResource(R.string.reader_hud_reset_profile)) },
+                            dismissButton = { TextButton(onClick = { reset = false }) { Text(stringResource(R.string.reader_hud_cancel)) } },
+                            confirmButton = { TextButton(onClick = {
+                                pref.set(ReaderHudLayout.defaults(mode))
+                                selectPosition(HudSlot.BOTTOM_CENTER, HudField.PAGE)
+                                reset = false
+                            }) { Text(stringResource(R.string.reader_hud_reset)) } },
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HudSlotGrid(layout: ReaderHudLayout, slot: HudSlot, select: (HudSlot) -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.reader_hud_position),
+                Modifier.weight(.95f).semantics { heading() },
+                style = MaterialTheme.typography.labelMedium,
+            )
+            for (label in listOf(R.string.reader_hud_left, R.string.reader_hud_center, R.string.reader_hud_right)) {
+                Text(
+                    stringResource(label), Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+        for (row in 0..1) {
+            val rowLabel = if (row == 0) R.string.reader_hud_header else R.string.reader_hud_footer
+            Row(
+                Modifier.fillMaxWidth().selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    stringResource(rowLabel),
+                    modifier = Modifier.weight(.95f),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                for (col in 0..2) {
+                    val target = HudSlot.entries[row * 3 + col]
+                    val fullName = stringResource(slots.getValue(target))
+                    val members = layout.items.filter { it.slot == target && it.visible }
+                    val empty = stringResource(R.string.reader_hud_empty)
+                    val details = members.map { stringResource(fields.getValue(it.field)) }
+                        .joinToString(" · ").ifEmpty { empty }
+                    val contents = if (members.size > 1) stringResource(R.string.reader_hud_order, details) else details
+                    val first = members.firstOrNull { it.field == HudField.PAGE } ?: members.firstOrNull()
+                    val main = first?.let { stringResource(shortName(it.field)) } ?: empty
+                    val summary = if (members.size < 2) main else {
+                        stringResource(R.string.reader_hud_more_items, main, members.size - 1)
+                    }
+                    HudChoice(summary, target == slot, Modifier.weight(1f), "$fullName · $contents", compact = true) {
+                        select(target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun shortName(field: HudField) = when (field) {
+    HudField.PAGE -> R.string.reader_hud_page_short
+    HudField.WIFI_BATTERY -> R.string.reader_hud_wifi_short
+    else -> fields.getValue(field)
 }
 
 @Composable
@@ -449,7 +596,7 @@ private fun HudChoice(
     chosen: Boolean,
     modifier: Modifier,
     description: String = label,
-    summary: String? = null,
+    compact: Boolean = false,
     fill: Boolean = true,
     leadingIcon: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
@@ -458,17 +605,20 @@ private fun HudChoice(
         selected = chosen,
         modifier = modifier.semantics { contentDescription = description },
         fill = fill,
+        role = if (leadingIcon == null) Role.RadioButton else Role.Button,
         onClick = onClick,
         label = {
             Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     leadingIcon?.invoke()
-                    Text(label, textAlign = TextAlign.Center)
+                    if (compact) {
+                        Text(
+                            label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                        )
+                    } else {
+                        Text(label, textAlign = TextAlign.Center)
+                    }
                 }
-                if (summary != null) Text(
-                    summary, style = MaterialTheme.typography.labelSmall, maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                )
             }
         },
     )
@@ -611,7 +761,7 @@ private fun HudColorPicker(label: Int, value: Int?, allowNoBackground: Boolean, 
     }
     if (!open) return
     var hex by rememberSaveable { mutableStateOf(hudHex(value ?: 0)) }
-    var lastValid by rememberSaveable { mutableStateOf(value ?: 0) }
+    var lastValid by rememberSaveable { mutableIntStateOf(value ?: 0) }
     fun edit(rgb: Int) {
         lastValid = rgb
         hex = hudHex(rgb)
@@ -669,17 +819,17 @@ private fun HudColorPicker(label: Int, value: Int?, allowNoBackground: Boolean, 
 }
 
 @Composable
-private fun HudPreview(layout: ReaderHudLayout) {
+private fun HudPreview(layout: ReaderHudLayout, reading: HudReading?) {
     val values = mapOf(
-        HudField.CLOCK to "12:34", HudField.PAGE to "12/48",
-        HudField.BATTERY to "86%", HudField.WIFI_BATTERY to "86%", HudField.PERCENT to "25%",
-        HudField.SERIES to stringResource(R.string.reader_hud_preview_series),
-        HudField.BOOK to stringResource(R.string.reader_hud_preview_book),
+        HudField.CLOCK to "12:34", HudField.PAGE to (reading?.pages?.counter ?: "12 / 48"),
+        HudField.BATTERY to "86%", HudField.WIFI_BATTERY to "86%", HudField.PERCENT to (reading?.pages?.percent ?: "25%"),
+        HudField.SERIES to (reading?.series ?: stringResource(R.string.reader_hud_preview_series)),
+        HudField.BOOK to (reading?.bookLabel(layout) ?: stringResource(R.string.reader_hud_preview_book)),
     )
     val top = hudBandHeight(layout, 0)
     val bottom = hudBandHeight(layout, 1)
     val previewTitle = stringResource(R.string.reader_hud_preview)
-    Box(Modifier.fillMaxWidth().height(44.dp + top + bottom).background(Color.White).border(1.dp, Color.Gray)
+    Box(Modifier.fillMaxWidth().height(32.dp + top + bottom).background(Color.White).border(1.dp, Color.Gray)
         .padding(1.dp).clearAndSetSemantics { contentDescription = previewTitle }) {
         Canvas(Modifier.fillMaxSize().padding(
             top = if (layout.reserve) top else 0.dp,

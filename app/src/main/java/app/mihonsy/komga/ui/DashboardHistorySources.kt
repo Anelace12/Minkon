@@ -38,3 +38,30 @@ internal class DashboardHistorySources(
         else -> SOURCE_ID_LOCAL
     }
 }
+
+/**
+ * historyBySourceDetailed already orders by last_read DESC. Keep the first row of
+ * each book in that order and stop resolving owners once every visible shelf is full.
+ * An absent source group does not need a history query at all.
+ */
+internal suspend fun <T> recentHistoryByOwner(
+    limits: Map<String, Int>,
+    load: suspend () -> List<T>,
+    owner: (T) -> String?,
+    book: (T) -> String,
+): Map<String, List<T>> {
+    val remaining = limits.filterValues { it > 0 }.toMutableMap()
+    if (remaining.isEmpty()) return emptyMap()
+    val rows = mutableMapOf<String, MutableMap<String, T>>()
+    for (item in load()) {
+        val source = owner(item) ?: continue
+        val limit = remaining[source] ?: continue
+        val selected = rows.getOrPut(source) { linkedMapOf() }
+        selected.putIfAbsent(book(item), item)
+        if (selected.size == limit) {
+            remaining.remove(source)
+            if (remaining.isEmpty()) break
+        }
+    }
+    return rows.mapValues { it.value.values.toList() }
+}

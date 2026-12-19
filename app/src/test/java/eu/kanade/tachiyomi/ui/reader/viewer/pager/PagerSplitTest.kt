@@ -1,18 +1,29 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
+import android.graphics.Color
+import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.system.createReaderThemeContext
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
 
 class PagerSplitTest {
     private fun chapter(volume: Long, count: Int): ReaderChapter {
@@ -117,6 +128,108 @@ class PagerSplitTest {
     }
 
     private fun PagerViewerAdapter.halves() = joinedItems.mapNotNull { it.first as? InsertPage }
+
+    @Test
+    fun togglingOffThenOnInsideSettingsKeepsTheLiveSlotEvenDuringAChapterUpdate() = runTest {
+        val split = MutableStateFlow(true)
+        val memory = InMemoryPreferenceStore()
+        val store = object : PreferenceStore by memory {
+            override fun getBoolean(key: String, defaultValue: Boolean): Preference<Boolean> {
+                val original = memory.getBoolean(key, defaultValue)
+                if (key != "pref_dual_page_split") return original
+                return object : Preference<Boolean> by original {
+                    override fun get() = split.value
+                    override fun changes() = split
+                }
+            }
+        }
+        val ui = UiPreferences(store)
+        val inject = mockk<InjektScope> {
+            every { getInstance<UiPreferences>(UiPreferences::class.java) } returns ui
+        }
+        mockkStatic("uy.kohesive.injekt.InjektKt", "android.graphics.Color") {
+            every { Injekt } returns inject
+            every { Color.argb(any<Int>(), any<Int>(), any<Int>(), any<Int>()) } returns 0
+            withAdapter { viewer ->
+                val config = PagerConfig(viewer, backgroundScope, ReaderPreferences(store))
+                every { viewer.config } returns config
+                config.imagePropertyChangedListener = config::onImagePropertyChanged
+                testScheduler.runCurrent()
+                val initial = config.imageFingerprint()
+                val half = InsertPage(current.first)
+                onPageSplit(current.first, half)
+                config.deferImagePropertyRefresh()
+                split.value = false
+                testScheduler.runCurrent()
+                assertEquals(true, config.pendingImagePropertyChange)
+                assertNotEquals(initial, config.imageFingerprint())
+                setChapters(window, false)
+                assertEquals(listOf(half), halves())
+                split.value = true
+                testScheduler.runCurrent()
+                config.flushImagePropertyRefresh()
+                assertEquals(initial, config.imageFingerprint())
+                assertEquals(listOf(half), halves())
+
+                config.deferImagePropertyRefresh()
+                split.value = false
+                testScheduler.runCurrent()
+                config.bindRefreshAdapter {
+                    config.applySplitPreferences()
+                    refresh()
+                }
+                config.flushImagePropertyRefresh()
+                assertEquals(false, config.dualPageSplitActive)
+                assertEquals(emptyList<InsertPage>(), halves())
+            }
+        }
+    }
+
+    @Test
+    fun splitReadAheadTracksBothHalvesAndReadingDirectionsWithoutInsertingAnything() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
+            val book = chapter(4, 5)
+            setChapters(ViewerChapters(book, prev, next), false)
+            val pages = book.pages!!
+            val inserts = pages.map { InsertPage(it) }
+            pages.indices.forEach { onPageSplit(pages[it], inserts[it]) }
+            val slots = joinedItems.toList()
+            for (series in listOf(pages, inserts)) {
+                for (index in series.indices) {
+                    val selected = series[index]
+                    every { viewer.pager.currentItem } returns slots.indexOfFirst { it.first === selected }
+                    assertEquals(series.getOrNull(index + 1), secondSplitNeighbour(selected, true))
+                    assertEquals(series.getOrNull(index - 1), secondSplitNeighbour(selected, false))
+                }
+            }
+            assertEquals(slots, joinedItems)
+        }
+    }
+
+    @Test
+    fun aLateInsertChangesTheSecondSlotButCannotPrewarmAStaleOrDistantImage() = withAdapter { viewer ->
+        val first = current.first
+        val last = current.last
+        val firstInsert = InsertPage(first)
+        assertEquals(true, canSplit(first))
+        onPageSplit(first, firstInsert)
+        assertEquals(false, canSplit(first))
+        every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === first }
+        assertEquals(last, secondSplitNeighbour(first, true))
+        assertEquals(false, last.hasSplitPage)
+        every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === firstInsert }
+        assertEquals(null, secondSplitNeighbour(first, true))
+        assertEquals(null, secondSplitNeighbour(firstInsert, true))
+        val lastInsert = InsertPage(last)
+        onPageSplit(last, lastInsert)
+        assertEquals(lastInsert, secondSplitNeighbour(firstInsert, true))
+        every { viewer.config.dualPageSplitActive } returns false
+        assertEquals(null, secondSplitNeighbour(firstInsert, true))
+        every { viewer.config.dualPageSplitActive } returns true
+        current.state = ReaderChapter.State.Loaded(List(2) { ReaderPage(it).apply { chapter = current } })
+        assertEquals(null, secondSplitNeighbour(firstInsert, true))
+        assertEquals(false, canSplit(current.first))
+    }
 
     @Test
     fun preloadKeepsLiveTurnPagesButRejectsNeighborsAndReplacementEditions() {

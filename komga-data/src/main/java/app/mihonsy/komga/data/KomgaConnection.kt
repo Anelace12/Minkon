@@ -64,6 +64,5 @@ data class KomgaSession(
 fun KomgaConnection.readerScope(): String {
     val principal = if (authType == KomgaAuthType.BASIC) username else apiKey
     val identity = listOf(id, baseUrl.trimEnd('/'), authType.name, principal).joinToString("\u0000")
-    return java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
-        .joinToString("") { "%02x".format(it) }
+    return java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).toHexString()
 }

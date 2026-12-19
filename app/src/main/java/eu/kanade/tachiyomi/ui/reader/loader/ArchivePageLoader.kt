@@ -37,6 +37,7 @@ internal class ArchivePageLoader(
     private val reader: ArchiveHandle,
     private val onArchiveError: ((IOException) -> Nothing)? = null,
     private val legacyDownload: Boolean = false,
+    internal val komgaSplitEdition: String? = null,
     private val verifyPageCount: ((Int) -> Unit)? = null,
 ) : PageLoader() {
     // SY -->

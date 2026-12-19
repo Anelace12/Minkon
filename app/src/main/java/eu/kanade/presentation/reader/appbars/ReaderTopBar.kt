@@ -3,6 +3,7 @@ package eu.kanade.presentation.reader.appbars
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
@@ -44,8 +45,8 @@ fun ReaderTopBar(
     // SY --> Komiho: 长按书签按钮弹出本书签列表（跳转 / 删除）。
     onOpenBookmarks: () -> Unit,
     // SY <--
-    onFullRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onFullRefresh: (() -> Unit)? = null,
 ) {
     AppBar(
         modifier = modifier,
@@ -124,14 +125,23 @@ fun ReaderTopBar(
 }
 
 @Composable
-internal fun ReaderHudButton(onEditHud: () -> Unit, showLabel: Boolean) {
+internal fun ReaderHudButton(onEditHud: () -> Unit, showLabel: Boolean, compact: Boolean = false) {
     val label = androidStringResource(R.string.reader_hud_title)
     val icon = painterResource(R.drawable.ic_reader_header_footer)
     if (showLabel) {
-        TextButton(onClick = onEditHud, modifier = Modifier.heightIn(min = 48.dp)) {
+        TextButton(
+            onClick = onEditHud,
+            modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = if (compact) 6.dp else 12.dp),
+        ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(label, maxLines = 1)
+            Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+            Text(
+                label,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     } else {
         IconButton(onClick = onEditHud, modifier = Modifier.size(48.dp)) {

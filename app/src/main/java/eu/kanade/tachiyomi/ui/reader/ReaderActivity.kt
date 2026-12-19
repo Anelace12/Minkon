@@ -20,6 +20,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Debug
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -86,6 +87,8 @@ import eu.kanade.presentation.reader.ReaderContentOverlay
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.tachiyomi.ui.reader.setting.grayFilter
 import eu.kanade.presentation.reader.ReaderHud
+import eu.kanade.presentation.reader.collectHudLayout
+import eu.kanade.presentation.reader.HudReading
 import eu.kanade.presentation.reader.ReaderPageDisplay
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.settings.ReaderHudEditor
@@ -259,6 +262,7 @@ class ReaderActivity : BaseActivity() {
     // 与缓存进度环（正在缓存）视觉区分，避免混淆。
     private var openingHint: TextView? = null
     private var komgaOpenedAt = 0L
+    private var restoringReader = false
     private var openingKomgaChapter: ReaderChapter? = null
     private var openingResourceWatch: Job? = null
     private var openingFeedbackDrawn = false
@@ -271,6 +275,7 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is created. Initializes the presenter and configuration.
      */
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createdAt = SystemClock.uptimeMillis()
         registerSecureActivity(this)
         // Komiho: E-Ink 关动画时 push/pop 转场归零（显式转场优先于主题窗口动画，
         // 盖不住，必须在这里判定）。
@@ -313,7 +318,11 @@ class ReaderActivity : BaseActivity() {
 
         binding = ReaderActivityBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        komgaOpenedAt = intent.getLongExtra(KomgaReaderLauncher.OPENED_AT, 0L)
+        // Android can redeliver the original launch intent long after the process was killed.
+        // The time in the background is not an opening delay, and the volume may have changed.
+        val requestedAt = intent.getLongExtra(KomgaReaderLauncher.OPENED_AT, 0L)
+        restoringReader = savedInstanceState != null && requestedAt > 0L
+        komgaOpenedAt = if (restoringReader) createdAt else requestedAt
         if (isOpeningKomgaReader) showOpeningHint()
         binding.setComposeOverlay()
 
@@ -515,7 +524,7 @@ class ReaderActivity : BaseActivity() {
         val ui = remember { Injekt.get<UiPreferences>() }
         val einkMode by ui.einkMode.collectAsState()
         val colorDisplay by ui.einkColorDisplay.collectAsState()
-        val hudLayout by remember(einkMode, colorDisplay) { readerPreferences.hud(einkMode, !colorDisplay) }.collectAsState()
+        val hudLayout by remember(einkMode, colorDisplay) { readerPreferences.hud(einkMode, !colorDisplay) }.collectHudLayout()
         var hudEditorOpen by rememberSaveable { mutableStateOf(false) }
         SideEffect { hudEditorVisible.value = hudEditorOpen }
         val fullscreen by readerPreferences.fullscreen.collectAsState()
@@ -549,14 +558,14 @@ class ReaderActivity : BaseActivity() {
             if (bookmarkTarget == null) ReaderPageDisplay(-1, -1, -1)
             else ReaderPageDisplay(state.currentPage, state.currentPageEnd, state.totalPages)
         }
+        val hudReading = remember(names, pageDisplay, manga?.source, useMetadata) {
+            HudReading(names.series.orEmpty(), names.book.orEmpty(), pageDisplay, manga?.source == KomgaSource.ID && useMetadata)
+        }
+        val hudPreview = hudReading.takeIf { bookmarkTarget != null }
         Box(modifier = Modifier.fillMaxSize()) {
             ReaderHud(
                 layout = hudLayout,
-                series = names.series.orEmpty(),
-                book = if (manga?.source == KomgaSource.ID && hudLayout.items.any { it.visible && it.field == eu.kanade.tachiyomi.ui.reader.setting.HudField.SERIES }) {
-                    app.mihonsy.komga.ui.bookLabelInSeries(names.book.orEmpty(), names.series, useMetadata)
-                } else names.book.orEmpty(),
-                pages = pageDisplay,
+                reading = hudReading,
                 fullscreen = fullscreen,
                 drawUnderCutout = drawUnderCutout,
                 // Dialogs can bring back the system bars. Keep the page inset, but don't draw
@@ -595,7 +604,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         if (hudEditorOpen) {
-            ReaderHudEditor(readerPreferences, einkMode, onDismissRequest = { hudEditorOpen = false })
+            ReaderHudEditor(readerPreferences, einkMode, hudPreview, onDismissRequest = { hudEditorOpen = false })
         }
 
         if (!hudEditorOpen && state.dialog == null && !state.menuVisible) {
@@ -634,6 +643,7 @@ class ReaderActivity : BaseActivity() {
                     }
                 }
                 ReaderSettingsDialog(
+                    hudPreview = hudPreview,
                     onDismissRequest = {
                         onDismissRequest()
                         setMenuVisibility(true)
@@ -1696,7 +1706,7 @@ class ReaderActivity : BaseActivity() {
             }
         }.apply {
             val opening = getString(R.string.loading_opening)
-            val title = if (openedAt > 0L) intent.getStringExtra(KomgaReaderLauncher.OPENING_TITLE) else null
+            val title = if (openedAt > 0L && !restoringReader) intent.getStringExtra(KomgaReaderLauncher.OPENING_TITLE) else null
             text = if (title.isNullOrBlank()) opening else "$opening\n$title"
             textSize = if (openedAt > 0L) 16f else 14f
             gravity = Gravity.CENTER
@@ -1729,18 +1739,22 @@ class ReaderActivity : BaseActivity() {
         hint.setTextColor(if (light) Color.BLACK else Color.WHITE)
     }
 
+    private fun recordReaderStage(openedAt: Long, stage: String, details: String = "") {
+        KomgaReaderLauncher.recordOpeningStage(openedAt, if (restoringReader) "restore-$stage" else stage, details)
+    }
+
     private fun watchOpeningResource(chapter: ReaderChapter) {
         if (openingKomgaChapter === chapter) return
         openingKomgaChapter = chapter
         val openedAt = komgaOpenedAt
-        KomgaReaderLauncher.recordOpeningStage(openedAt, "open-page-list-ready")
+        recordReaderStage(openedAt, "open-page-list-ready")
         openingResourceWatch?.cancel()
         val pages = chapter.pages.orEmpty()
         if (pages.isEmpty()) return
         val page = pages[chapter.requestedPage.coerceIn(0, pages.lastIndex)]
         openingResourceWatch = lifecycleScope.launch {
             when (page.statusFlow.first { it is Page.State.Ready || it is Page.State.Error }) {
-                is Page.State.Ready -> KomgaReaderLauncher.recordOpeningStage(
+                is Page.State.Ready -> recordReaderStage(
                     openedAt, "open-page-source-ready", " page=${page.number}",
                 )
                 else -> Unit
@@ -1751,10 +1765,10 @@ class ReaderActivity : BaseActivity() {
     private fun recordOpeningFrame(view: View, openedAt: Long, stage: String, fallbackSample: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.isHardwareAccelerated) {
             view.viewTreeObserver.registerFrameCommitCallback {
-                KomgaReaderLauncher.recordOpeningStage(openedAt, stage, " sample=commit")
+                recordReaderStage(openedAt, stage, " sample=commit")
             }
         } else {
-            KomgaReaderLauncher.recordOpeningStage(openedAt, stage, " sample=$fallbackSample")
+            recordReaderStage(openedAt, stage, " sample=$fallbackSample")
         }
     }
 
@@ -1762,7 +1776,7 @@ class ReaderActivity : BaseActivity() {
     internal fun onPageDisplayReady(page: ReaderPage): Boolean {
         if (!isOpeningKomgaReader || page.chapter !== openingKomgaChapter) return false
         val openedAt = komgaOpenedAt
-        KomgaReaderLauncher.recordOpeningStage(openedAt, "open-image-ready", " page=${page.number}")
+        recordReaderStage(openedAt, "open-image-ready", " page=${page.number}")
         finishKomgaOpening()
         recordOpeningFrame(binding.readerContainer, openedAt, "open", "pre-draw")
         return true
@@ -1770,13 +1784,13 @@ class ReaderActivity : BaseActivity() {
 
     internal fun onPageDisplayFailed(page: ReaderPage) {
         if (!isOpeningKomgaReader || page.chapter !== openingKomgaChapter) return
-        KomgaReaderLauncher.recordOpeningStage(komgaOpenedAt, "open-page-error", " page=${page.number}")
+        recordReaderStage(komgaOpenedAt, "open-page-error", " page=${page.number}")
         finishKomgaOpening()
     }
 
     private fun onKomgaOpeningFailed() {
         if (!isOpeningKomgaReader) return
-        KomgaReaderLauncher.recordOpeningStage(komgaOpenedAt, "open-chapter-error")
+        recordReaderStage(komgaOpenedAt, "open-chapter-error")
         finishKomgaOpening()
     }
 

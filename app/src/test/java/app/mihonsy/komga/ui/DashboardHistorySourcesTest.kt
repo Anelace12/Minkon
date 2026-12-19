@@ -16,6 +16,28 @@ class DashboardHistorySourcesTest {
     private val cloud = Cloud115Connection("cloud", "", userId = "42", refreshTokenEnc = "")
 
     @Test
+    fun skipHistoryQueryWhenTheEntireSourceGroupIsHidden() = kotlinx.coroutines.runBlocking {
+        val rows = recentHistoryByOwner<String>(
+            mapOf("hidden" to 0), load = { error("unexpected query") }, owner = { it }, book = { it },
+        )
+        assertEquals(emptyMap<String, List<String>>(), rows)
+    }
+
+    @Test
+    fun preserveNewestDistinctBookPerAccountAndStopWhenVisibleLimitsAreReached() = kotlinx.coroutines.runBlocking {
+        val history = listOf("x/1", "a/1/new", "a/1/old", "a/2", "a/3", "b/1", "tail")
+        var scans = 0
+        val rows = recentHistoryByOwner(
+            mapOf("a" to 2, "b" to 1),
+            load = { history },
+            owner = { scans++; it.substringBefore('/') },
+            book = { it.substringAfter('/').substringBefore('/') },
+        )
+        assertEquals(mapOf("a" to listOf("a/1/new", "a/2"), "b" to listOf("b/1")), rows)
+        assertEquals(6, scans)
+    }
+
+    @Test
     fun onlyReadsEachUsedStoreOncePerScanAndSeesRemovedAccountsOnRefresh() {
         var davReads = 0
         var smbReads = 0

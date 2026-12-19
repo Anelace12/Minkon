@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -62,6 +63,46 @@ class MigratorTest {
         assertFalse(result)
 
         verify(exactly = 0) { migrationJobFactory.create(any()) }
+    }
+
+    @Test
+    fun sameOrOlderBuildDoesNotConstructMigrations() {
+        for (old in listOf(28, 29)) {
+            Migrator.initialize(
+                old = old,
+                new = 28,
+                migrations = { error("A no-op must not construct migration classes") },
+                onMigrationComplete = { error("A no-op must not update the stored version") },
+            )
+            assertFalse(Migrator.awaitAndRelease())
+        }
+    }
+
+    @Test
+    fun firstInstallAndUpgradeStillRunTheSelectedMigrationsOnce() {
+        for (old in listOf(0, 27)) {
+            val executed = mutableListOf<Float>()
+            val completed = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var loaded = 0
+            Migrator.initialize(
+                old = old,
+                new = 28,
+                migrations = {
+                    loaded++
+                    listOf(27f, 28f, 29f, Migration.ALWAYS).map { version ->
+                        Migration.of(version) {
+                            executed.add(version)
+                            true
+                        }
+                    }
+                },
+                onMigrationComplete = { completed.complete(Unit) },
+            )
+            assertTrue(Migrator.awaitAndRelease())
+            runBlocking { kotlinx.coroutines.withTimeout(2_000) { completed.await() } }
+            assertEquals(1, loaded)
+            assertEquals(if (old == 0) listOf(Migration.ALWAYS) else listOf(Migration.ALWAYS, 28f), executed)
+        }
     }
 
     @Test

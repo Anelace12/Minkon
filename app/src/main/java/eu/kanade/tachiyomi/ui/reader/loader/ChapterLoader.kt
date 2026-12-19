@@ -13,6 +13,7 @@ import app.mihonsy.komga.data.cloud115.Cloud115CoverCache
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.download.matchesDownloadPages
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavCoverCache
 import app.mihonsy.komga.data.webdav.archiveSource
@@ -277,6 +278,7 @@ class ChapterLoader(
                                 archive,
                                 onArchiveError = ::changed,
                                 legacyDownload = entry.pageCount <= 0,
+                                komgaSplitEdition = KomgaSplitResume.downloadEdition(pinned.readerPartition, bookId, entry),
                             ) { actual ->
                                 // Never clamp a saved page onto the last image of a shortened archive.
                                 if (!matchesDownloadPages(entry.pageCount, actual)) changed(null)

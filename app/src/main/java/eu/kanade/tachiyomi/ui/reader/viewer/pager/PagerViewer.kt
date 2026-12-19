@@ -9,6 +9,7 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
@@ -33,6 +34,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.util.system.IReaderPageRipple
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -56,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -151,7 +154,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     // SY（A+B，Page 流畅度优化）：预处理结果缓存 + 相邻页预热。
     // 借鉴 webtoon「解码好了等你滑」：翻页选定后，后台提前把相邻页的
     // stream 物化/处理/增强预解码做完，holder 实例化时直接命中缓存。
-    val preparedCache = PagerPreparedCache()
+    val preparedCache = PagerPreparedCache(splitSide = { page ->
+        if (config.dualPageSplitActive && !config.dualPageRotateToFit) splitSideFor(this, page) else null
+    })
 
     /**
      * Komiho: 宽页「居中留白」结果缓存。
@@ -214,8 +219,26 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private var rippleTarget: ReaderPage? = null
     private var rippleForward = true
     private var pendingTiming: ReaderPage? = null
+    private var openingHalf: String? = null
+    @Volatile internal var splitResumePage: ReaderPage? = null
+        private set
     private var selectedAt = 0L
     private var wasPrepared = false
+    private var nextGcSampleAt = 0L
+
+    /** ART's log only lists selected collections. Sample totals after a frame, without an idle timer. */
+    private fun sampleGcIfRequested() {
+        val now = SystemClock.uptimeMillis()
+        if (now < nextGcSampleAt || !Log.isLoggable("ReaderMem", Log.DEBUG)) return
+        nextGcSampleAt = now + 10_000
+        Log.d(
+            "ReaderMem",
+            "gcCount=${Debug.getRuntimeStat("art.gc.gc-count")} " +
+                "gcMs=${Debug.getRuntimeStat("art.gc.gc-time")} " +
+                "blockingGcCount=${Debug.getRuntimeStat("art.gc.blocking-gc-count")} " +
+                "blockingGcMs=${Debug.getRuntimeStat("art.gc.blocking-gc-time")}",
+        )
+    }
 
     private fun heldStatusGravity(menuVisible: Boolean): Int =
         Gravity.CENTER_HORIZONTAL or (if (menuVisible) Gravity.CENTER_VERTICAL else Gravity.TOP)
@@ -245,6 +268,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun beginDisplayChange(previous: ReaderItem?, next: ReaderItem, forward: Boolean) {
+        if (splitResumePage !== next) clearSplitResume()
         rippleTarget = null
         pendingTiming = next as? ReaderPage
         selectedAt = SystemClock.uptimeMillis()
@@ -380,6 +404,54 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private var scanWindowTrimmed = false
     private var resumeExpandedScan = false
     private val scanBudget = ScanNeighbourBudget()
+    private val splitBudget = ScanNeighbourBudget()
+
+    // Keep the default three holders. Only the cache and a serial decode slot
+    // expand, and only after a full-resolution split has actually been shown.
+    private fun updateSplitWindow(holder: PagerPageHolder) {
+        if (scanWindowTrimmed || prefetchPaused || !holder.isAttachedToWindow ||
+            !isCurrentItem(holder.item) || !holder.displayReady
+        ) return
+        val eligible = holder.decodedHalf != null && holder.page.chapter === adapter.currentChapter &&
+            holder.page.chapter.pageLoader is KomgaPageLoader && config.dualPageSplitActive &&
+            !config.dualPageRotateToFit && uiPreferences.isEinkModeActive
+        val info = if (eligible) {
+            ActivityManager.MemoryInfo().also {
+                activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
+            }
+        } else null
+        val expand = info != null && splitBudget.canExpand(info.totalMem, info.availMem, info.threshold, info.lowMemory)
+        preparedCache.retainSplitHistory(expand)
+        logSplit { preparedCache.splitStats() }
+        if (expand) prewarmSplitNeighbours()
+    }
+
+    private fun prewarmSplitNeighbours() {
+        if (prefetchPaused || !preparedCache.retainHalves) return
+        val current = currentPage as? ReaderPage ?: return
+        val generation = preparedCache.generation
+        for (forward in listOf(lastPrewarmForward, !lastPrewarmForward)) {
+            val next = adapter.secondSplitNeighbour(current, forward) ?: continue
+            val key = preparedCache.key(next, null)
+            if (getPageHolder(next) != null || preparedCache.get(key) != null) continue
+            scope.launch {
+                // Komga already fetches the file. Never occupy the decode slot while waiting.
+                val status = withTimeoutOrNull(1_200L) {
+                    next.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                }
+                if (status != Page.State.Ready) return@launch
+                prewarmMutex.withLock {
+                    if (generation != preparedCache.generation || prefetchPaused || !preparedCache.retainHalves ||
+                        currentPage !== current ||
+                        adapter.secondSplitNeighbour(current, forward) !== next || getPageHolder(next) != null ||
+                        key != preparedCache.key(next, null) || next.status != Page.State.Ready ||
+                        preparedCache.get(key) != null
+                    ) return@withLock
+                    prepareShared(next, null, pager.height, splitAhead = true)
+                }
+            }
+        }
+    }
 
     internal fun allowsOriginalScan(): Boolean =
         !scanWindowTrimmed && uiPreferences.isMonochromeEink && !uiPreferences.isEinkGrayscaleActive &&
@@ -419,6 +491,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     @Suppress("DEPRECATION")
     internal fun trimMemory(level: Int) {
         if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        prewarmGeneration.incrementAndGet()
         preparedCache.clear()
         clearWidePageCache()
         if (shouldTrimExtraScanNeighbours(level)) {
@@ -426,6 +499,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             // outer holders lets the adapter release their tiles without a rebind.
             scanWindowTrimmed = true
             scanBudget.onPressure()
+            splitBudget.onPressure()
             setScanWindow(config.offscreenPageLimit)
         }
     }
@@ -488,9 +562,14 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
         pagerFrame.doOnPreDraw {
             if (!isCurrentItem(holder.item) || !holder.displayReady) return@doOnPreDraw
+            clearSplitResume()
             clearHeldFrame()
             activity.viewModel.onPagerSettled()
             val opened = activity.onPageDisplayReady(holder.page)
+            if (holder.decodedHalf != null || preparedCache.retainHalves) {
+                // The first image has priority. Speculation starts outside the draw callback.
+                pagerFrame.post { updateSplitWindow(holder) }
+            }
             if ((opened || pendingTiming === holder.page || resumeExpandedScan) &&
                 (holder.tiledPortrait || pager.offscreenPageLimit > 1)
             ) {
@@ -511,6 +590,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                     val kind = if (wasPrepared) "ready-turn" else "load-turn"
                     val record = Runnable {
                         android.util.Log.d("MinkonFrame", "$kind elapsedMs=${SystemClock.uptimeMillis() - start}")
+                        if (BuildConfig.DEBUG) sampleGcIfRequested()
                     }
                     if (Build.VERSION.SDK_INT >= 29 && pagerFrame.isHardwareAccelerated) {
                         pagerFrame.viewTreeObserver.registerFrameCommitCallback(record)
@@ -677,12 +757,6 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             }
         }
 
-        config.dualPageSplitChangedListener = { enabled ->
-            if (!enabled) {
-                cleanupPageSplit()
-            }
-        }
-
         config.reloadChapterListener = {
             preparedCache.clear() // SY: 章节重载（如加密包换密码）后旧预处理结果一律作废
             clearWidePageCache()
@@ -690,6 +764,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
 
         config.imagePropertyChangedListener = {
+            if (config.imagePropertyRefreshDeferred && !preparedCache.layoutPending &&
+                config.imageFingerprint() != lastImageFingerprint
+            ) preparedCache.beginLayoutChange()
             config.onImagePropertyChanged()
         }
         config.bindRefreshAdapter { refreshAdapter() }
@@ -904,6 +981,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
         // Skip preload on inserts it causes unwanted page jumping
         if (page is InsertPage) {
+            lastPrewarmForward = forward
             return
         }
 
@@ -973,9 +1051,16 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      *
      * 现在两个入口都走这里：先查缓存，再查「正在算」；命中就等它的结果，不重复烧推理。
      */
-    suspend fun prepareShared(page: ReaderPage, extraPage: ReaderPage?, viewHeight: Int): PagerPreparedPage? {
+    suspend fun prepareShared(
+        page: ReaderPage,
+        extraPage: ReaderPage?,
+        viewHeight: Int,
+        splitAhead: Boolean = false,
+    ): PagerPreparedPage? {
         if (extraPage != null && (page.status != Page.State.Ready || extraPage.status != Page.State.Ready)) return null
+        val generation = preparedCache.generation
         val key = preparedCache.key(page, extraPage)
+        if (preparedCache.layoutPending) return null
         val enhancementKey = readerPrefs.enhancementCacheKey()
         preparedCache.get(key)?.takeIf { it.enhancementKey == enhancementKey }?.let { return it }
 
@@ -986,8 +1071,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 "Waifu2xPrefetch",
                 "page=${page.index} join in-flight extra=${extraPage?.index ?: -1}",
             )
-            return existing.await()?.takeIf { enhancementKey == readerPrefs.enhancementCacheKey() }
+            return existing.await()?.takeIf {
+                key == preparedCache.key(page, extraPage) && enhancementKey == readerPrefs.enhancementCacheKey()
+            }
         }
+        var prepared: PagerPreparedPage? = null
         try {
             val result = PagerPagePreparer.preparePure(
                 viewer = this,
@@ -995,17 +1083,23 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 extraPage = extraPage,
                 viewHeight = viewHeight,
                 enhancementKey = enhancementKey,
+                splitAhead = splitAhead,
             )
-            if (!key.matches(page, extraPage) || enhancementKey != readerPrefs.enhancementCacheKey()) {
+            if (key != preparedCache.key(page, extraPage) || enhancementKey != readerPrefs.enhancementCacheKey()) {
                 // This bitmap has not been shared with a holder or entered the cache.
                 result?.decodedBitmap?.recycle()
                 return null
             }
-            result?.let { preparedCache.put(key, it) }
+            prepared = result
+            val mayCache = !splitAhead ||
+                !prefetchPaused && preparedCache.retainHalves && page.chapter === adapter.currentChapter
+            if (result != null && mayCache) {
+                preparedCache.put(key, result, generation)
+            }
             return result
         } finally {
             // 必须无条件结束登记：等待方可能正卡在 await 上，漏一次就会永久挂住。
-            preparedCache.endInFlight(key, enhancementKey)
+            preparedCache.endInFlight(key, enhancementKey, prepared)
         }
     }
 
@@ -1044,6 +1138,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             val holder = (currentPage as? ReaderPage)?.let(::getPageHolder)
             if (holder?.displayReady == true && isCurrentItem(holder.item) && !activity.isOpeningKomgaReader) {
                 updateScanWindow(holder)
+                updateSplitWindow(holder)
             }
             prewarmAdjacentPages(forward = lastPrewarmForward)
         }
@@ -1147,9 +1242,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 prewarmLog("skip pos=$position page=${next.index} reason=cache-hit")
                 continue
             }
-            // Five holders share a three-entry LRU. The JPEG may have been
-            // evicted while the exact same image is still displayed in tiles.
-            if (pager.offscreenPageLimit == 2 && getPageHolder(next)?.displaysScan(next) == true) {
+            // A trim or eviction does not invalidate the image in a live holder.
+            if ((pager.offscreenPageLimit == 2 || next.hasSplitPage) && getPageHolder(next)?.displaysScan(next) == true) {
                 prewarmLog("skip pos=$position page=${next.index} reason=ready-scan")
                 continue
             }
@@ -1233,7 +1327,15 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val forceTransition =
             config.alwaysShowChapterTransition ||
                 adapter.joinedItems.getOrNull(pager.currentItem)?.first is ChapterTransition
-        if (adapter.currentChapter !== chapters.currChapter) setScanWindow(config.offscreenPageLimit)
+        if (adapter.currentChapter !== chapters.currChapter) {
+            preparedCache.retainSplitHistory(false)
+            setScanWindow(config.offscreenPageLimit)
+        }
+        if (pager.isGone) {
+            val chapter = chapters.currChapter
+            openingHalf = activity.viewModel.openingSplitToken(activity.intent.getStringExtra(KomgaSplitResume.EXTRA))
+            splitResumePage = if (openingHalf == null) null else chapter.pages?.getOrNull(chapter.requestedPage)
+        }
         adapter.setChapters(chapters, forceTransition)
 
         // Layout the pager once a chapter is being set
@@ -1372,32 +1474,52 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         // 挡不住这第一次），刚建好 viewer 时这一批回调不代表设置变了；照着重建会把可见页重新解码 +
         // 增强（请求 memory/disk 双 DISABLED，没有缓存兜底）。指纹相同直接返回。
         val fingerprint = config.imageFingerprint()
+        refreshJob?.cancel()
         if (fingerprint == lastImageFingerprint) {
+            preparedCache.finishLayoutChange()
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(KOMIHA_REBUILD_TAG, "skip rebuild: image settings unchanged")
             return
         }
+        preparedCache.beginLayoutChange()
         // Komiho 诊断：重建会把可见页重新解码一遍（很卡），记下指纹前后值才能知道是哪个设置晚到。
         eu.kanade.tachiyomi.diagnostic.DiagLog.d(
             KOMIHA_REBUILD_TAG,
             "fingerprint changed: old=${lastImageFingerprint} new=$fingerprint",
         )
-        lastImageFingerprint = fingerprint
-
         // 合并连续触发：一串真变更并成一次重建，同时避免 preparedCache 被连续清空（清一次就够）。
-        refreshJob?.cancel()
         refreshJob = scope.launch {
             delay(REFRESH_COALESCE_DELAY_MS)
+            if (config.imagePropertyRefreshDeferred) {
+                config.onImagePropertyChanged()
+                return@launch
+            }
+            val current = config.imageFingerprint()
+            if (current == lastImageFingerprint) {
+                preparedCache.finishLayoutChange()
+                return@launch
+            }
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(KOMIHA_REBUILD_TAG, "rebuild adapter (coalesced)")
             // Komiho: 重建会换掉所有 holder，先收尾翻书会话（同 setChaptersInternal）。
             pageFlip.end()
-            preparedCache.clear() // SY: 图像配置变更（分割/裁剪/背景等）后旧结果全部失效
+            config.applySplitPreferences()
+            lastImageFingerprint = current
             clearWidePageCache()
             setScanWindow(config.offscreenPageLimit)
             adapter.refresh()
             val currentItem = pager.currentItem
             pager.adapter = adapter
             pager.setCurrentItem(currentItem, false)
+            preparedCache.finishLayoutChange()
         }
+    }
+
+    /** A file may become ready between a preference write and its observer callback. */
+    internal fun waitForImageSettings(): Boolean {
+        if (preparedCache.layoutPending) return true
+        if (!config.imagePropertyRefreshDeferred || config.imageFingerprint() == lastImageFingerprint) return false
+        preparedCache.beginLayoutChange()
+        config.onImagePropertyChanged()
+        return true
     }
 
     override fun deferImagePropertyRefresh() = config.deferImagePropertyRefresh()
@@ -1454,20 +1576,40 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         return false
     }
 
-    fun onPageSplit(currentPage: ReaderPage, newPage: InsertPage) {
+    private fun clearSplitResume() {
+        if (openingHalf == null) return
+        openingHalf = null
+        splitResumePage = null
+    }
+
+    fun onPageSplit(currentPage: ReaderPage, identity: Any) {
         activity.runOnUiThread {
+            if (!scope.isActive || currentPage.renderIdentity !== identity || !adapter.canSplit(currentPage)) {
+                return@runOnUiThread
+            }
             // Komiho: 插入页会重排 joinedItems 并重建 holder，进行中的翻书会话必须收尾
             // （同 setChaptersInternal —— 否则会话会攥着一个即将失效的 View）。
             pageFlip.end()
             // Need to insert on UI thread else images will go blank
-            adapter.onPageSplit(currentPage, newPage)
+            val second = InsertPage(currentPage)
+            adapter.onPageSplit(currentPage, second)
+            // Restore only the requested, still-selected physical page. A late
+            // neighbour, a swipe or a settings change must never move the reader.
+            // A first-image failure ends the startup timer, but an in-place retry still
+            // belongs to this request until the first draw or an explicit navigation.
+            if (currentPage === splitResumePage && isIdle && this.currentPage === currentPage &&
+                adapter.currentChapter === currentPage.chapter &&
+                currentPage.index == currentPage.chapter.requestedPage &&
+                openingHalf != null && openingHalf == KomgaSplitResume.token(second, splitSideFor(this, second))
+            ) {
+                val index = adapter.joinedItems.indexOfFirst { it.first === second }
+                clearSplitResume()
+                if (index >= 0) pager.setCurrentItem(index, false)
+            }
             checkSplitWindow()
+            // A late insert may have just established the second logical neighbour.
+            if (preparedCache.retainHalves) prewarmSplitNeighbours()
         }
-    }
-
-    private fun cleanupPageSplit() {
-        pageFlip.end()
-        adapter.cleanupPageSplit()
     }
 
     // SY -->

@@ -17,6 +17,27 @@ class RecentDashboardTest {
     private fun row(id: String, time: Long, page: Int = 0, total: Int = 4) =
         DashboardRecent(1L, 2L, id, page, total, time, chapterUrl = id)
 
+    @Test fun aManualUnreadOrCompletedMarkSuppressesStaleDiskProgressBeforeHistoryArrives() {
+        val stale = row("book", 10, page = 5, total = 12)
+        for (position in listOf(Position(), Position(12, completed = true))) {
+            val mark = BookProgress(baseline = position, catalogOnly = true)
+            assertNull(stale.restoreInProgress(mark, chapterRead = false, lastPageRead = 3L))
+        }
+        assertNull(stale.restoreInProgress(BookProgress(), chapterRead = true, lastPageRead = 5L))
+    }
+
+    @Test fun diskProgressUsesTheOpeningPositionWithoutDiscardingOfflineFallbacks() {
+        val stale = row("book", 10, page = 5, total = 12)
+        val catalogue = BookProgress(baseline = Position(4), catalogOnly = true)
+        val pending = catalogue.copy(pending = Position(9))
+        assertEquals(3, stale.restoreInProgress(catalogue, false, 6L)?.page)
+        assertEquals(8, stale.restoreInProgress(pending, true, 6L)?.page)
+        assertEquals(Position(9), stale.restoreInProgress(pending, true, 6L)?.openingPosition)
+        assertEquals(6, stale.restoreInProgress(BookProgress(), false, 6L)?.page)
+        assertEquals(stale, stale.restoreInProgress(BookProgress(), false, 0L))
+        assertEquals(stale, stale.restoreInProgress(BookProgress(baseline = Position()), false, 0L))
+    }
+
     @Test fun newestUnfinishedBookIsOnlyRemovedFromItsOwnGroup() {
         val older = row("book-1", 10)
         val current = row("book-1", 15)

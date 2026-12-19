@@ -4,6 +4,7 @@
     python3 tools/qa_komga.py --port 25600
     python3 tools/qa_komga.py --pages 64 --scan 1-1:wide --scan 2-1:single --scan 2-2:mixed
     python3 tools/qa_komga.py --pages 64 --scan 1-1:single --scan 1-2:single:4096
+    python3 tools/qa_komga.py --series 4 --pages 4 --scan 3-1:wide:3328:png --scan 4-1:wide:3328:trns
     adb -s SERIAL reverse tcp:25600 tcp:25600
     # In Minkon Debug use HTTP, host 127.0.0.1, port 25600, optional path /komga.
     python3 tools/qa_komga.py --control --page 1-1:8 --delay-ms 500
@@ -33,8 +34,9 @@ Use --file-mode error, empty, truncated or corrupt to test failed replacement of
 --page-list alters only the selected book's page metadata. "duplicate" repeats
 the previous page at the end, "short" skips the last page, "swap" reverses the
 last two entries. The actual images, progress and media.pagesCount stay intact.
---scan prepares grainy grayscale JPEGs for selected books before serving. Requires
-cjpeg or ImageMagick 7. The right half has a black square below the title. Mixed
+--scan prepares selected books before serving. JPEG (default) requires cjpeg or
+ImageMagick 7. Use png for opaque grayscale or trns for indexed PNG with a
+transparent paper background. The right half has a black square below the title. Mixed
 books alternate single and wide pages, starting with a single page. Use fresh
 book IDs for cold tests. Changing --edition at runtime encodes new pages on demand.
 --mark-fault targets one read-progress endpoint. 503 rejects the write, lost applies
@@ -75,6 +77,7 @@ import zlib
 DIGITS = ("75557", "26227", "71747", "71717", "55711", "74717",
           "74757", "71111", "75757", "75717", "00700")
 LOG_LOCK = threading.Lock()
+SCAN_LOCK = threading.Lock()
 LIST_FIELDS = {"collections": "seriesIds", "readlists": "bookIds"}
 scans = {}
 scan_files = {}
@@ -83,6 +86,7 @@ scan_files = {}
 class Scan(NamedTuple):
     layout: str
     scale: int = 13
+    encoding: str = "jpeg"
 
 
 def chart(book, page, scale, edition, scan=False):
@@ -128,15 +132,27 @@ def chart(book, page, scale, edition, scan=False):
 
 @functools.lru_cache(maxsize=64)
 def png(book, page, thumb, edition=0):
-    pixels = chart(book, page, 1 if thumb else 4, edition)
+    return encode_png(chart(book, page, 1 if thumb else 4, edition))
+
+
+def encode_png(pixels, transparent=False):
     width, height = len(pixels[0]), len(pixels)
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
+    palette = b""
+    if transparent:
+        # Index 1 is unused by the chart. Keep white digits and the grayscale ramp opaque.
+        colors = b"".join(bytes([255 if value == 1 else value]) * 3 for value in range(256))
+        palette = chunk(b"PLTE", colors) + chunk(b"tRNS", b"\xff\x00") + chunk(b"bKGD", b"\xff")
+        scale = height // 256
+        for row in pixels[60 * scale:224 * scale]:
+            row[:] = row.replace(b"\xff", b"\x01")
+    header = struct.pack(">IIBBBBB", width, height, 8, 3 if transparent else 0, 0, 0, 0)
     raw = b"".join(b"\x00" + row for row in pixels)
-    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + palette +
+            chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b""))
 
 
 def scan_layouts(specs):
@@ -144,11 +160,14 @@ def scan_layouts(specs):
     for spec in specs:
         book, _, options = spec.partition(":")
         layout, sep, height = options.partition(":")
+        height, explicit, encoding = height.partition(":")
         if book not in books or book in layouts or layout not in ("single", "wide", "mixed"):
             raise ValueError("expected one --scan SERIES-VOLUME:single|wide|mixed per selected book")
         if sep and height not in ("3328", "4096", "4608"):
             raise ValueError("expected scan height 3328, 4096 or 4608")
-        layouts[book] = Scan(layout, int(height) // 256) if sep else Scan(layout)
+        if explicit and encoding not in ("jpeg", "png", "trns"):
+            raise ValueError("expected scan encoding jpeg, png or trns")
+        layouts[book] = Scan(layout, int(height) // 256 if sep else 13, encoding or "jpeg")
     return layouts
 
 
@@ -157,40 +176,62 @@ def page_info(book, page):
     if not scan:
         return dict(number=page, fileName=f"{page:03}.png", mediaType="image/png", width=768, height=1024)
     wide = scan.layout == "wide" or (scan.layout == "mixed" and page % 2 == 0)
-    return dict(number=page, fileName=f"{page:03}.jpg", mediaType="image/jpeg",
+    ext, mime = ("jpg", "image/jpeg") if scan.encoding == "jpeg" else ("png", "image/png")
+    return dict(number=page, fileName=f"{page:03}.{ext}", mediaType=mime,
                 width=(384 if wide else 192) * scan.scale, height=256 * scan.scale)
 
 
-def scan_jpeg(book, page, edition):
+def scan_rows(book, page, edition):
     info = page_info(book, page)
     scale = scans[book].scale
-    rows = chart(book, page, scale, edition, scan=True)
+    rows = chart(book, page, scale, edition, scan=scans[book].encoding != "trns")
     if info["width"] > info["height"]:
         for row in rows:
             row.extend(bytes(row))
         left = (192 + 10) * scale
         for row in rows[65 * scale:75 * scale]:
             row[left:left + 10 * scale] = bytes(10 * scale)
-    header = f"P5\n{info['width']} {info['height']}\n255\n".encode()
+    return rows
+
+
+def scan_jpeg(book, page, edition):
+    rows = scan_rows(book, page, edition)
+    header = f"P5\n{len(rows[0])} {len(rows)}\n255\n".encode()
     cmd = (["cjpeg", "-quality", "85"] if shutil.which("cjpeg") else
            ["magick", "pgm:-", "-quality", "85", "jpg:-"])
     return subprocess.check_output(cmd, input=header + b"".join(rows))
+
+
+def encode_scan(book, page, edition):
+    encoding = scans[book].encoding
+    if encoding == "jpeg":
+        return scan_jpeg(book, page, edition)
+    return encode_png(scan_rows(book, page, edition), transparent=encoding == "trns")
 
 
 def prepare_scans(directory):
     for book in scans:
         edition = edition_for(book)
         for page in range(1, args.pages + 1):
-            path = Path(directory) / f"{book}-{page}.jpg"
-            path.write_bytes(scan_jpeg(book, page, edition))
-            scan_files[book, page, edition] = path
+            path = Path(directory) / f"{book}-{page_info(book, page)['fileName']}"
+            path.write_bytes(encode_scan(book, page, edition))
+            scan_files[book, page] = edition, path
 
 
 def full_page(book, page, edition):
     if book not in scans:
         return png(book, page, False, edition)
-    path = scan_files.get((book, page, edition))
-    return path.read_bytes() if path else scan_jpeg(book, page, edition)
+    prepared = scan_files.get((book, page))
+    if not prepared:
+        return encode_scan(book, page, edition)
+    original, path = prepared
+    if edition != original:
+        # Concurrent page and CBZ requests must share one complete replacement image.
+        path = path.with_name(f"v{edition}-{path.name}")
+        with SCAN_LOCK:
+            if not path.exists():
+                path.write_bytes(encode_scan(book, page, edition))
+    return path.read_bytes()
 
 
 def archive(book, edition=0, corrupt=False):
@@ -320,6 +361,8 @@ def book_data(book):
         identity += f"/scan-v1/{scan.layout}".encode()
         if scan.scale != 13:  # Keep the original charts' identities stable.
             identity += f"/{scan.scale}".encode()
+        if scan.encoding != "jpeg":
+            identity += f"/{scan.encoding}".encode()
     extra = {"fileHash": hashlib.sha256(identity).hexdigest()} if edition or book in scans else {}
     return dict(**extra, id=book, name=name + ".cbz", number=int(volume), libraryId="1",
                 seriesId=series, seriesTitle=title(series), readProgress=progress.get(book),
@@ -659,8 +702,9 @@ if __name__ == "__main__":
     parser.add_argument("--series", type=int, default=2)
     parser.add_argument("--books", type=int, default=3, help="volumes per series")
     parser.add_argument("--pages", type=int, default=24)
-    parser.add_argument("--scan", action="append", default=[], metavar="SERIES-VOLUME:LAYOUT[:HEIGHT]",
-                        help="prebuild single, wide or mixed JPEGs at height 3328 (default), 4096 or 4608 (repeatable)")
+    parser.add_argument("--scan", action="append", default=[], metavar="SERIES-VOLUME:LAYOUT[:HEIGHT[:FORMAT]]",
+                        help="prebuild single, wide or mixed scans at height 3328 (default), 4096 or 4608 "
+                             "as jpeg (default), png or trns (repeatable)")
     parser.add_argument("--control", action="store_true", help="change running fixture and report current state")
     parser.add_argument("--page", metavar="SERIES-VOLUME:PAGE")
     parser.add_argument("--edition", metavar="SERIES-VOLUME:1..9|off",
@@ -708,8 +752,8 @@ if __name__ == "__main__":
         configure(update)
     except ValueError as error:
         parser.error(str(error) or "invalid fixture settings")
-    if scans and not (shutil.which("cjpeg") or shutil.which("magick")):
-        parser.error("--scan requires cjpeg or ImageMagick 7")
+    if any(scan.encoding == "jpeg" for scan in scans.values()) and not (shutil.which("cjpeg") or shutil.which("magick")):
+        parser.error("JPEG scans require cjpeg or ImageMagick 7")
     with contextlib.ExitStack() as stack:
         if scans:
             prepare_scans(stack.enter_context(tempfile.TemporaryDirectory(prefix="qa-komga-")))

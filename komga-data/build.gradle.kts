@@ -7,6 +7,9 @@ plugins {
 
 android {
     namespace = "app.mihonsy.komga.data"
+    buildFeatures {
+        buildConfig = true
+    }
 }
 
 kotlin {

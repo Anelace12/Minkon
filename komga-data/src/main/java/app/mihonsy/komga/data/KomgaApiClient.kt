@@ -876,14 +876,35 @@ object KomgaRedirectHeaders : okhttp3.Interceptor {
     override fun intercept(chain: okhttp3.Interceptor.Chain): Response {
         val original = chain.call().request().url
         val next = chain.request()
-        if (original.scheme == next.url.scheme && original.host == next.url.host && original.port == next.url.port) {
-            return chain.proceed(next)
+        val request = if (original.scheme == next.url.scheme && original.host == next.url.host && original.port == next.url.port) {
+            next
+        } else {
+            next.newBuilder()
+                .removeHeader("X-API-Key")
+                .removeHeader("X-Auth-Token")
+                .removeHeader("Authorization")
+                .removeHeader("Cookie")
+                .build()
         }
-        return chain.proceed(next.newBuilder()
-            .removeHeader("X-API-Key")
-            .removeHeader("X-Auth-Token")
-            .removeHeader("Authorization")
-            .removeHeader("Cookie")
-            .build())
+        if (!BuildConfig.DEBUG || !android.util.Log.isLoggable("ReaderMem", android.util.Log.DEBUG)) {
+            return chain.proceed(request)
+        }
+        // An idle pooled connection can fail before sending anything. Keep such attempts
+        // separate from received HTTP responses. Never log the URL, identifier or headers.
+        val path = request.url.pathSegments
+        val kind = when {
+            path.lastOrNull() == "read-progress" -> "progress"
+            request.method != "GET" -> "mutation"
+            path.lastOrNull() == "thumbnail" -> "thumbnail"
+            path.lastOrNull() == "pages" -> "directory"
+            path.getOrNull(path.size - 2) == "pages" -> "image"
+            else -> "metadata"
+        }
+        return try {
+            chain.proceed(request).also { android.util.Log.d("ReaderMem", "fetch=$kind status=${it.code}") }
+        } catch (error: IOException) {
+            android.util.Log.d("ReaderMem", "transportFailure=$kind")
+            throw error
+        }
     }
 }

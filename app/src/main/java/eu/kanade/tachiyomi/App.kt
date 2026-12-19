@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
 import androidx.core.content.getSystemService
-import coil3.imageLoader
 import java.io.File
 import okio.Path.Companion.toOkioPath
 import android.content.Intent
@@ -372,8 +371,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         applyAppLanguageToPlatform()
 
-        // Updates widget update
-        WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
+        // GetUpdates resolves the database even before the widget presence check.
+        // Keep that lookup off the UI thread alongside the database warm-up.
+        scope.launch(Dispatchers.IO) {
+            WidgetManager(Injekt.get(), Injekt.get()).apply { this@App.init(scope) }
+        }
 
         /*if (!LogcatLogger.isInstalled && networkPreferences.verboseLogging().get()) {
             LogcatLogger.install(AndroidLogcatLogger(LogPriority.VERBOSE))
@@ -397,13 +399,17 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         Migrator.initialize(
             old = preference.get(),
             new = BuildConfig.VERSION_CODE,
-            migrations = migrations,
+            migrations = { migrations },
             onMigrationComplete = {
                 logcat { "Updating last version to ${BuildConfig.VERSION_CODE}" }
                 preference.set(BuildConfig.VERSION_CODE)
             },
         )
     }
+
+    // A trim before the first image request must not initialize Coil just to clear it.
+    @Volatile
+    private var loadedImageCache: MemoryCache? = null
 
     override fun newImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(this).apply {
@@ -478,7 +484,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // 补到 5 留出余量。读数器侧活页数仍受 offscreen(=1) 限制，并发解码不会因此变多。
             decoderCoroutineContext(Dispatchers.IO.limitedParallelism(5))
         }
-            .build()
+            .build().also { loadedImageCache = it.memoryCache }
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -502,8 +508,15 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            runCatching { applicationContext.imageLoader.memoryCache?.clear() }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            loadedImageCache?.let { cache ->
+                val keep = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && runCatching {
+                    val manager = getSystemService<ActivityManager>() ?: return@runCatching false
+                    val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                    keepSmallImageCache(cache.size, info.availMem, info.threshold, info.lowMemory || manager.isLowRamDevice)
+                }.getOrDefault(false)
+                if (!keep) runCatching { cache.clear() }
+            }
             ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { app.mihonsy.komga.data.smb.SmbSessionManager.trimIdle() }
             }
@@ -581,3 +594,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 }
 
 private const val ACTION_DISABLE_INCOGNITO_MODE = "tachi.action.DISABLE_INCOGNITO_MODE"
+
+/** UI_HIDDEN alone is a visibility change. Keep at most a small warm shelf when
+ * there is room, without reserving memory or increasing Coil's normal budget. */
+internal fun keepSmallImageCache(size: Long, available: Long, threshold: Long, lowMemory: Boolean): Boolean {
+    val mib = 1024L * 1024L
+    return !lowMemory && size <= 12 * mib && available > threshold && available - threshold >= 768 * mib
+}

@@ -1,6 +1,7 @@
 package eu.kanade.presentation.more.settings.screen.about
 
 import android.content.Context
+import app.mihonsy.komga.ui.optionalStartupTask
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,15 +37,17 @@ import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 
-internal suspend fun readChangelog(context: Context): Changelog = withIOContext {
-    val resource = if (isPreviewBuildType) R.raw.changelog_debug else R.raw.changelog_release
-    context.resources.openRawResource(resource).bufferedReader().use { reader ->
-        XML.decodeFromReader<Changelog>(AndroidXmlReader(reader))
+internal suspend fun readDisplayChangelog(context: Context): List<DisplayChangelog>? = optionalStartupTask {
+    withIOContext {
+        val resource = if (isPreviewBuildType) R.raw.changelog_debug else R.raw.changelog_release
+        context.resources.openRawResource(resource).bufferedReader().use { reader ->
+            XML.decodeFromReader<Changelog>(AndroidXmlReader(reader)).toDisplayChangelog()
+        }
     }
 }
 
 @Composable
-fun WhatsNewDialog(onDismissRequest: () -> Unit) {
+fun WhatsNewDialog(initialChangelog: List<DisplayChangelog>? = null, onDismissRequest: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
@@ -58,10 +61,12 @@ fun WhatsNewDialog(onDismissRequest: () -> Unit) {
         text = {
             Column {
                 val context = LocalContext.current
-                val changelog by produceState<List<DisplayChangelog>?>(initialValue = null) {
-                    value = readChangelog(context).toDisplayChangelog()
+                val changelog by produceState(initialValue = initialChangelog, key1 = context) {
+                    if (initialChangelog == null) value = readDisplayChangelog(context).orEmpty()
                 }
-                if (changelog != null) {
+                if (changelog?.isEmpty() == true) {
+                    Text(stringResource(MR.strings.unknown_error))
+                } else if (changelog != null) {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.medium),
                         modifier = Modifier.fillMaxSize(),

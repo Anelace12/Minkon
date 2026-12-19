@@ -11,6 +11,7 @@ import mihon.core.common.archive.ArchivePasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.R
@@ -129,6 +130,9 @@ class PagerPageHolder(
      * 表现就是改完设置要退出重进或一直划动才生效。
      */
     private var renderedEnhancementKey = ""
+
+    internal var decodedHalf: ImageUtil.Side? = null
+        private set
 
     // Komiho (2026-10-13): 停顿补算（快速翻页被抢占打断的页，停在此页时补超一次）。
     // currentImageEnhanced 定义在 ReaderPageImageView（预解码位图路径与现场解码路径共用）。
@@ -347,7 +351,7 @@ class PagerPageHolder(
                             physicalPage.progressFlow.collect { value -> progressIndicator?.setProgress(value) }
                         }
                     }
-                    Page.State.Ready -> setImage()
+                    Page.State.Ready -> viewer.preparedCache.renderWhenSettled { setImage() }
                     is Page.State.Error -> setError(state.error, physicalPage)
                 }
             }
@@ -366,12 +370,22 @@ class PagerPageHolder(
      */
     private suspend fun setImage() {
         renderMutex.withLock {
+            if (viewer.waitForImageSettings()) return@withLock
             val key = viewer.preparedCache.key(page, extraPage)
             val preferences = Injekt.get<ReaderPreferences>()
             val enhancementMode = preferences.enhancementMode.get()
             // Komiho: 档位之外还要比「影响像素的设置」指纹，否则换模型 / 换倍率 / 改裁边都
             // 会被判成「这一对页已渲染」而跳过（见 renderedEnhancementKey 的说明）。
             val enhancementKey = preferences.enhancementCacheKey()
+            fun settingsChanged(preparedWith: String = enhancementKey): Boolean {
+                if (key != viewer.preparedCache.key(page, extraPage)) return true
+                if (preparedWith == enhancementKey && enhancementKey == preferences.enhancementCacheKey()) return false
+                // Preference.get() may see a new value before the main-thread observer.
+                // Ensure this Ready cannot be lost even if the user immediately reverts it.
+                viewer.preparedCache.beginLayoutChange()
+                viewer.config.onImagePropertyChanged()
+                return true
+            }
             if (renderedKey == key && renderedEnhancementMode == enhancementMode &&
                 renderedEnhancementKey == enhancementKey
             ) {
@@ -392,7 +406,7 @@ class PagerPageHolder(
             }
             // A timed-out second page may be displayed later. Only cache this preview as a single page.
             val availableSecond = extraPage?.takeIf { it.status == Page.State.Ready }
-            if (!key.matches(page, extraPage)) return@withLock
+            if (key != viewer.preparedCache.key(page, extraPage)) return@withLock
             val preparedKey = if (availableSecond === extraPage) key else key.copy(second = null)
 
             // Komiho P3：可见页优先 —— 若上一份流水线是别的页（可能还在 GPU 上跑），把它打断，
@@ -413,8 +427,10 @@ class PagerPageHolder(
             // 4) 补跑失败才回退完整旧管线 prepareLegacy（从流重新读取）。
             // Komiho 诊断：把页号写到 view 上（供增强日志区分为第几页），并记下是否命中预载结果。
             pageIndex = page.index
+            val generation = viewer.preparedCache.generation
             var prepared = viewer.preparedCache.get(preparedKey)
             val prewarmHit = prepared != null
+            val cachedHalf = prepared?.decodedHalf != null
             if (prepared == null) {
                 // Komiho (2026-10-25): 走单飞准备 —— 若预载正在算同一页，这里**等它的结果**，
                 // 而不是再算一遍。否则两次抢同一把原生锁，先到的那次（预载）会被
@@ -425,8 +441,10 @@ class PagerPageHolder(
                     viewHeight = if (height > 0) height else viewer.pager.height,
                 )
             }
-            if (!key.matches(page, extraPage)) return@withLock
+            if (settingsChanged()) return@withLock
+            val input = prepared
             if (prepared != null && !prepared.layoutApplied) {
+                if (prepared.splitSide != null && prepared.splitSide != key.side) return@withLock
                 prepared = applyLegacyLayout(prepared, key.first)
             }
             if (prepared == null) {
@@ -436,16 +454,25 @@ class PagerPageHolder(
                     throw e
                 } catch (e: Throwable) {
                     withUIContext {
-                        if (!key.matches(page, extraPage)) return@withUIContext
+                        if (settingsChanged()) return@withUIContext
                         if (e is PhysicalPageReadException) setError(e.cause, e.physicalPage) else setError(e)
                     }
                     return@withLock
                 }
             }
             val result = prepared ?: return@withLock
-            if (result.enhancementKey != preferences.enhancementCacheKey()) return@withLock
+            if (settingsChanged(result.enhancementKey)) return@withLock
             if (failures.current != null || page.status is Page.State.Error || extraPage?.status is Page.State.Error) return@withLock
-            viewer.preparedCache.put(preparedKey, result)
+            if (result.splitSide != null && result.splitSide != key.side) return@withLock
+            // Only a real holder can publish the second slot. A cached half may
+            // outlive that slot regardless of which path originally produced it.
+            if (result.needsSplitSlot(page)) viewer.onPageSplit(page, key.first)
+            if (result.decodedHalf != null) {
+                logSplit {
+                    "splitBind=true side=${result.decodedHalf} cached=$cachedHalf ahead=${result.decodedAhead}"
+                }
+            }
+            viewer.preparedCache.put(preparedKey, result, generation, input)
 
             val displayed = withUIContext {
                 if (tryOriginalScan(result, key, preferences)) {
@@ -454,10 +481,9 @@ class PagerPageHolder(
                     return@withUIContext true
                 }
                 // Platform decoding can suspend while a new edition or image setting arrives.
-                if (!key.matches(page, extraPage) || result.enhancementKey != preferences.enhancementCacheKey()) {
-                    return@withUIContext false
-                }
+                if (settingsChanged()) return@withUIContext false
                 val bitmap = result.decodedBitmap
+                decodedHalf = result.decodedHalf
                 // setImage may synchronously call onImageLoaded. A provisional single page
                 // or an isolated wide page must never count as the second page of a spread.
                 decodingKey = key
@@ -571,7 +597,8 @@ class PagerPageHolder(
         if (!fits) return false
         val lifecycle = viewer.activity.lifecycle
         fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-        fun current() = page.isInteriorSingleScan() && key.matches(page, extraPage) && page.status == Page.State.Ready &&
+        fun current() = page.isInteriorSingleScan() && key == viewer.preparedCache.key(page, extraPage) &&
+            page.status == Page.State.Ready &&
             result.enhancementKey == preferences.enhancementCacheKey() && viewer.allowsOriginalScan()
         while (true) {
             if (!foreground()) {
@@ -626,27 +653,36 @@ class PagerPageHolder(
         holdWhileLoading = page.chapter.pageLoader is KomgaPageLoader,
     )
 
-    /**
-     * 旧同步管线（保留副作用：双页分割 onPageSplit / 合并 splitDoublePages 与进度回调），
-     * 仅在纯管线放弃（双页相关配置）时使用。结果同样包装进缓存供回翻复用。
-     */
-    private suspend fun prepareLegacy(second: ReaderPage?, identity: Any): PagerPreparedPage {
+    /** A failed or cancelled producer may have left its waiter without even the source bytes. */
+    private suspend fun prepareLegacy(second: ReaderPage?, identity: Any): PagerPreparedPage = withIOContext {
         val preferences = Injekt.get<ReaderPreferences>()
         val enhancementKey = preferences.enhancementCacheKey()
         val enhancementMode = preferences.enhancementMode.get()
-        val (layout, isAnimated, background) = withIOContext {
-            val firstSource = readPhysicalPage(page)
-            val result = layoutPage(firstSource, identity) { second?.let(::readPhysicalPage) }
-            val animated = ImageUtil.isAnimatedAndSupported(result.source)
-            val background = if (animated) null else ImageUtil.pageBackground(context, result.source, viewer.config.automaticBackground)
-            Triple(result, animated, background)
+        val splitImage = KomgaSplitResume.imageToIdentify(page, viewer.splitResumePage)
+        val source = readPhysicalPage(page)
+        KomgaSplitResume.identify(splitImage, source)
+        val layout = when {
+            !viewer.config.dualPageSplitActive -> layoutPage(source, identity) { second?.let(::readPhysicalPage) }
+            viewer.config.dualPageRotateToFit -> PageLayout(rotateDualPage(source))
+            page !is InsertPage && !ImageUtil.isWideImage(source) -> PageLayout(source)
+            else -> {
+                // Preserve the tiled JPEG path even when the original job was cancelled.
+                PagerPagePreparer.prepareSplit(viewer, page, source, enhancementMode, enhancementKey)?.let {
+                    return@withIOContext it
+                }
+                PageLayout(splitInHalf(source), splitSide = splitSideFor(viewer, page))
+            }
         }
-        return PagerPreparedPage(
+        val isAnimated = ImageUtil.isAnimatedAndSupported(layout.source)
+        PagerPreparedPage(
             source = layout.source,
             mergedSecond = layout.mergedSecond,
+            splitSide = layout.splitSide,
             source2 = null,
             isAnimated = isAnimated,
-            background = background,
+            background = if (isAnimated) null else {
+                ImageUtil.pageBackground(context, layout.source, viewer.config.automaticBackground)
+            },
             decodedBitmap = null,
             enhancementMode = enhancementMode,
             cropBorders = viewer.config.imageCropBorders,
@@ -676,16 +712,19 @@ class PagerPageHolder(
             // A deferred split is a known wide page. Register its second slot before
             // decoding so a quick turn can already select it. Keep the stream intact
             // for the existing split path if region decoding is unavailable.
-            val split = viewer.config.dualPageSplitActive && !viewer.config.dualPageRotateToFit &&
-                page !is InsertPage && raw.source2 == null
+            val split = raw.splitSide != null
             if (split) {
-                onPageSplit(page)
+                if (raw.needsSplitSlot(page)) viewer.onPageSplit(page, identity)
                 withIOContext {
                     PagerPagePreparer.prepareSplit(viewer, page, raw.source, raw.enhancementMode, raw.enhancementKey)
                 }?.let { return it }
             }
             val layout = withIOContext {
-                if (split) PageLayout(splitInHalf(raw.source)) else layoutPage(raw.source, identity) { raw.source2 }
+                if (split) {
+                    PageLayout(splitInHalf(raw.source), splitSide = raw.splitSide)
+                } else {
+                    layoutPage(raw.source, identity) { raw.source2 }
+                }
             }
             val itemSource = layout.source
             val isAnimated = ImageUtil.isAnimatedAndSupported(itemSource)
@@ -697,6 +736,7 @@ class PagerPageHolder(
             PagerPreparedPage(
                 source = itemSource,
                 mergedSecond = layout.mergedSecond,
+                splitSide = layout.splitSide,
                 source2 = null,
                 isAnimated = isAnimated,
                 background = background,
@@ -715,30 +755,6 @@ class PagerPageHolder(
         }
     }
 
-    private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
-        if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(imageSource)
-        }
-
-        // 双页布局下整条拆分管线都不该走（见 PagerConfig.dualPageSplitActive）。
-        if (!viewer.config.dualPageSplitActive) {
-            return imageSource
-        }
-
-        if (page is InsertPage) {
-            return splitInHalf(imageSource)
-        }
-
-        val isDoublePage = ImageUtil.isWideImage(imageSource)
-        if (!isDoublePage) {
-            return imageSource
-        }
-
-        onPageSplit(page)
-
-        return splitInHalf(imageSource)
-    }
-
     private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {
         val isDoublePage = ImageUtil.isWideImage(imageSource)
         return if (isDoublePage) {
@@ -749,10 +765,13 @@ class PagerPageHolder(
         }
     }
 
-    private data class PageLayout(val source: BufferedSource, val mergedSecond: Boolean = false)
+    private data class PageLayout(
+        val source: BufferedSource,
+        val mergedSecond: Boolean = false,
+        val splitSide: ImageUtil.Side? = null,
+    )
 
     private inline fun layoutPage(imageSource: BufferedSource, identity: Any, second: () -> BufferedSource?): PageLayout {
-        if (viewer.config.dualPageSplitActive) return PageLayout(process(page, imageSource))
         val imageSource2 = second()
         // Handle adding a center margin to wide images if requested
         if (imageSource2 == null) {
@@ -897,11 +916,6 @@ class PagerPageHolder(
     private fun splitInHalf(imageSource: BufferedSource): BufferedSource =
         ImageUtil.splitInHalf(imageSource, splitSideFor(viewer, page), 0)
 
-    private fun onPageSplit(page: ReaderPage) {
-        val newPage = InsertPage(page)
-        viewer.onPageSplit(page, newPage)
-    }
-
     /**
      * Called when the page has an error.
      */
@@ -943,7 +957,7 @@ class PagerPageHolder(
         private set
 
     internal fun displaysScan(target: ReaderPage): Boolean =
-        page === target && extraPage == null && displayReady && tiledPortrait &&
+        page === target && extraPage == null && displayReady && (tiledPortrait || decodedHalf != null) &&
             viewer.preparedCache.matchesDisplayedScan(page, renderedKey, renderedEnhancementKey)
 
     internal val transportFailurePage: ReaderPage?

@@ -122,6 +122,27 @@ internal data class ReaderHudLayout(
         return copy(items = next)
     }
 
+    fun canMoveTo(item: HudItem, target: HudSlot): Boolean =
+        item.visible && item.slot != target && item in items && items.none {
+            it.visible && it.slot == target && (it.field == item.field || it.field.showsBattery && item.field.showsBattery)
+        }
+
+    /** Move one copy. Swap with a hidden copy to keep both styles and the original reading order. */
+    fun moveTo(item: HudItem, target: HudSlot): ReaderHudLayout {
+        if (!canMoveTo(item, target)) return this
+        val hidden = this.item(target, item.field)
+        val moved = item.copy(slot = target)
+        return copy(
+            items = items.map {
+                when (it) {
+                    item -> hidden?.copy(slot = item.slot) ?: moved
+                    hidden -> moved
+                    else -> it
+                }
+            },
+        )
+    }
+
     companion object {
         fun defaults(eink: Boolean, showPage: Boolean = true, pageSlot: HudSlot = HudSlot.BOTTOM_CENTER) =
             ReaderHudLayout(

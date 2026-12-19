@@ -14,6 +14,7 @@ import app.mihonsy.komga.data.readerScope
 import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.sync.ProgressJournal
 import app.mihonsy.komga.source.KomgaSource
+import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,8 +68,8 @@ object KomgaReaderLauncher {
         }
         val local = requested ?: chapters.getChapterByUrl(key).firstOrNull()
         val legacy = local != null && local.url != key
-        val saved = if (legacy) null else journal.read(key)
         if (startup != null) {
+            val saved = if (legacy) null else journal.read(key)
             check(local != null && local.id == startup.chapterId && local.mangaId == startup.mangaId && !local.read)
             check(startup.resumePage(visible = true, position = saved?.openingPosition) != null)
         }
@@ -125,7 +126,8 @@ object KomgaReaderLauncher {
         }
         // An old chapter owns its own position until it has actually rendered under
         // the new scope. A stale journal from another row cannot take it over.
-        val resolved = if (legacy) null else journal.read(key).openingPosition
+        val entry = if (legacy) null else journal.read(key)
+        val resolved = entry?.openingPosition
         val cachedPage = if (local?.read != true) {
             local?.lastPageRead?.takeIf { it > 0 || legacy }?.toInt() ?: recent?.page
                 ?: matchingSummary?.readProgress?.takeUnless { it.completed }?.let { (it.page - 1).coerceAtLeast(0) }
@@ -138,6 +140,9 @@ object KomgaReaderLauncher {
                 ?: resolved.page
         } else 0
         val page = komgaOpeningPage(resolved, recent?.fromStart == true, cachedPage, totalPages)
+        val splitResume = if (KomgaSplitResume.canResume(entry, recent?.fromStart == true)) {
+            KomgaSplitResume.read(context, chapter.id)
+        } else null
         // The reader persists progress only when the requested page has actually rendered.
         val titleBook = matchingSummary ?: book
         val seriesTitle = knownSeries?.takeIf { it.id == titleBook.seriesId }?.let(KomgaTitles::series)
@@ -153,6 +158,7 @@ object KomgaReaderLauncher {
                 )
                     .putExtra(OPENED_AT, openedAt)
                     .putExtra(OPENING_TITLE, openingTitle)
+                    .putExtra(KomgaSplitResume.EXTRA, splitResume)
                     // A shelf can stay visible while a different device reads a new volume.
                     // Recent, local downloads and explicit start pages retain their own anchor.
                     .putExtra(

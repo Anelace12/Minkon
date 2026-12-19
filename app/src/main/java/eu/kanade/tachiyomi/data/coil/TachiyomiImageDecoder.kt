@@ -2,6 +2,11 @@ package eu.kanade.tachiyomi.data.coil
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.os.Build
 import coil3.ImageLoader
@@ -40,6 +45,24 @@ internal fun splitColumns(width: Int, side: ImageUtil.Side): IntRange {
     return if (side == ImageUtil.Side.LEFT) 0 until half else width - half until width
 }
 
+/** Region coordinates use original pixels. Sampling is chosen later, for just this half. */
+internal class PngHalf(sourceWidth: Int, val height: Int, side: ImageUtil.Side, cropBorders: Boolean) {
+    init {
+        require(!cropBorders && height > 0 && sourceWidth > height)
+    }
+
+    val columns = splitColumns(sourceWidth, side)
+    val width = columns.last - columns.first + 1
+
+    // Platform decoders may round an odd sampled extent either way. Reject a decoder
+    // that ignored the rectangle or sample size rather than binding the entire spread.
+    fun accepts(decodedWidth: Int, decodedHeight: Int, sample: Int): Boolean {
+        fun matches(actual: Int, original: Int) =
+            actual in max(1, original / sample)..(1 + (original - 1) / sample)
+        return sample > 0 && matches(decodedWidth, width) && matches(decodedHeight, height)
+    }
+}
+
 /**
  * A [Decoder] that uses built-in [ImageDecoder] to decode images that is not supported by the system.
  *
@@ -76,7 +99,9 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         } else {
             null
         }
+        val side = options.splitSide
         if (detectedType == ImageUtil.ImageType.PNG) {
+            if (side != null) return decodePngHalf(side)
             runCatching { resources.sourceOrNull()?.readByteArray() }.getOrNull()?.let { return decodePng(it) }
         }
 
@@ -105,7 +130,6 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         }
 
         val dec = decoder!!
-        val side = options.splitSide
         if (side != null) {
             // Sample against the half-page dimensions. The native JPEG decoder
             // can read this rectangle without allocating a full spread bitmap.
@@ -133,14 +157,45 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         }
     }
 
+    // Use Android's PNG codec for palette transparency, including tRNS. The request owns
+    // a peek of the original bytes. On failure let Coil report an error so the holder
+    // can split the original stream itself. Never fall through to full-page decodePng.
+    @Suppress("DEPRECATION") // The one-argument overload requires API 31.
+    private fun decodePngHalf(side: ImageUtil.Side): DecodeResult {
+        check(!options.cropBorders)
+        val decoder = checkNotNull(resources.source().inputStream().use {
+            BitmapRegionDecoder.newInstance(it, false)
+        })
+        try {
+            val half = PngHalf(decoder.width, decoder.height, side, options.cropBorders)
+            val region = Rect(half.columns.first, 0, half.columns.last + 1, half.height)
+            return decodeWith(half.width, half.height, formatCarriesAlpha = true) { sample ->
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inSampleSize = sample.coerceAtLeast(1)
+                    inMutable = true
+                }
+                val bitmap = decoder.decodeRegion(region, opts) ?: return@decodeWith null
+                if (half.accepts(bitmap.width, bitmap.height, opts.inSampleSize)) {
+                    bitmap
+                } else {
+                    bitmap.recycle()
+                    null
+                }
+            }
+        } finally {
+            decoder.recycle()
+        }
+    }
+
     /**
      * PNG 走平台解码：先 inJustDecodeBounds 拿原始尺寸（[decodeWith] 要用它算采样率），
      * 再由 [decodeWith] 里的 lambda 按采样率真正解码。字节已整份在内存里，两趟都从内存读。
      */
     private fun decodePng(bytes: ByteArray): DecodeResult {
-        val bounds = android.graphics.BitmapFactory.Options().apply {
+        val bounds = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
         }
         check(bounds.outWidth > 0 && bounds.outHeight > 0) {
             "Failed to decode image: PNG 头解析失败（${bytes.size}B）"
@@ -152,7 +207,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
 
     /** 用平台解码器解 PNG（支持调色板 tRNS 透明），失败返回 null（由 decodeWith 报错）。 */
     private fun decodePlatformPng(bytes: ByteArray, sampleSize: Int): Bitmap? = runCatching {
-        val opts = android.graphics.BitmapFactory.Options().apply {
+        val opts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize.coerceAtLeast(1)
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inMutable = isReaderPage && (
@@ -160,7 +215,7 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
                     ToneCurveLut.appliesAtDecode() && Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
                 )
         }
-        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }.getOrNull()
 
     /**
@@ -236,17 +291,28 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         // 判据两条并集：像素抽样（任何格式）+「源格式带 alpha 通道」（PNG 独有）。
         // 抽样是网格，透明区很窄时可能漏检；PNG 这边 `hasAlpha()` 为 true 就说明文件本身
         // 带 alpha 通道（BitmapFactory 按 PNG 的 alpha 类型置位），这种情况一律压白底，
-        // 代价只是一次位图拷贝，换来的是「不会再黑」。
+        // 拆页的可变位图可直接合成，不需要再复制一张。
         val srcTransparent = if (skipTransparentCheck || !bitmap.hasAlpha()) {
             false
         } else {
-            ImageUtil.hasTransparentPixels(bitmap) || (formatCarriesAlpha && bitmap.hasAlpha())
+            formatCarriesAlpha || ImageUtil.hasTransparentPixels(bitmap)
         }
         if (srcTransparent) {
-            val flattened = ImageUtil.flattenOnWhite(bitmap)
-            if (flattened != null && flattened !== bitmap) {
-                bitmap.recycle()
-                bitmap = flattened
+            val pngHalf = formatCarriesAlpha && options.splitSide != null
+            if (pngHalf && bitmap.isMutable) {
+                // A freshly decoded region is not shared. Composite before quantization
+                // without allocating another half for the usual mutable result.
+                Canvas(bitmap).drawColor(Color.WHITE, PorterDuff.Mode.DST_OVER)
+            } else {
+                val flattened = ImageUtil.flattenOnWhite(bitmap)
+                if (pngHalf && flattened == null) {
+                    bitmap.recycle()
+                    error("Failed to flatten PNG region")
+                }
+                if (flattened != null && flattened !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = flattened
+                }
             }
         }
 
@@ -483,7 +549,10 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
             // MihonSY: when enhancement is enabled this decoder handles ALL formats so
             // JPG/PNG pages also get enhanced; otherwise only the system-unsupported ones.
-            return if (options.enhanced || options.customDecoder || isApplicable(result.source.source())) {
+            // A region request must never be handed to a decoder that ignores splitSide.
+            return if (options.enhanced || options.customDecoder || options.splitSide != null ||
+                isApplicable(result.source.source())
+            ) {
                 TachiyomiImageDecoder(result.source, options)
             } else {
                 null

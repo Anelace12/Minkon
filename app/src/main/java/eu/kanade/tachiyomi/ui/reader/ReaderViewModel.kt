@@ -65,6 +65,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.splitSideFor
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
@@ -550,6 +551,18 @@ class ReaderViewModel @JvmOverloads constructor(
         RemoteScheme.isRemote(url) || url in existing
 
     private val incognitoMode: Boolean by lazy { getIncognitoState.await(manga?.source) }
+    private val splitResume = KomgaSplitResume { chapter, token ->
+        KomgaSplitResume.write(Injekt.get<Application>(), chapter, token)
+    }
+
+    internal fun openingSplitToken(initial: String?): String? {
+        if (manga?.source != KomgaSource.ID || incognitoMode) return null
+        // A freshly drawn first half must win over a stale second-half intent after rotation.
+        return KomgaSplitResume.opening(
+            initial, savedState.contains("rendered_chapter_page"), savedState[KomgaSplitResume.SAVED_HALF],
+        )
+    }
+
     private val downloadAheadAmount = downloadPreferences.autoDownloadWhileReading.get()
 
     init {
@@ -621,6 +634,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * 换台设备打开还是旧页。内部有节流/串行，重复调用不会重复上传。
      */
     fun syncReadingProgress() {
+        splitResume.flush()
         progressWrites.submit { flushKomgaProgress() }
         val readUrl = state.value.viewerChapters?.currChapter?.chapter?.url ?: return
         if (!KomihoSync.syncableSourceUrl(readUrl)) return
@@ -2643,6 +2657,16 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun persistDrawnPage(page: ReaderPage, position: Position) {
         // Take the lock in selection order before dispatching disk IO.
         val choice = renderedProgress.confirmServer(page)
+        if (!incognitoMode && manga?.source == KomgaSource.ID) {
+            val pager = state.value.viewer as? PagerViewer
+            val half = if (page is InsertPage && pager != null && !position.completed && choice == null) {
+                KomgaSplitResume.token(page, splitSideFor(pager, page))
+            } else null
+            page.chapter.chapter.id?.let { splitResume.displayed(it, half) }
+            if (savedState.get<String>(KomgaSplitResume.SAVED_HALF) != half) {
+                savedState[KomgaSplitResume.SAVED_HALF] = half
+            }
+        }
         if (renderedProgress.repeatedSplitDraw(page) && choice == null) return
         val second = renderedProgress.displayedSecond(page)
         val anchorSecondNumber = renderedProgress.anchorSecondNumber(page)

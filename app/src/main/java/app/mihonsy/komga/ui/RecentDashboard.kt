@@ -73,6 +73,22 @@ internal fun ResumeChapter.resumePage(visible: Boolean, position: Position? = nu
     return page.toInt()
 }
 
+/** A disk row is only a hint. Apply the same precedence as a manual open even
+ * before the history query finishes. A later server result is reconciled separately. */
+internal fun DashboardRecent.restoreInProgress(
+    progress: BookProgress,
+    chapterRead: Boolean,
+    lastPageRead: Long,
+): DashboardRecent? {
+    val opening = progress.openingPosition
+    if (opening != null) {
+        if (opening.completed || opening.page <= 0) return null
+        return copy(page = opening.page - 1, openingPosition = opening)
+    }
+    if (chapterRead) return null
+    return if (lastPageRead in 1L until Int.MAX_VALUE.toLong()) copy(page = lastPageRead.toInt()) else this
+}
+
 internal fun DashboardRecent.atOpeningPosition(position: Position?, remotePage: Int?): DashboardRecent {
     val target = komgaOpeningPage(position, fromStart = false, cachedPage = page, totalPages = totalPages) ?: 0
     return copy(

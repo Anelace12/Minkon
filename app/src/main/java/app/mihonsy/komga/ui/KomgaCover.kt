@@ -1,5 +1,6 @@
 package app.mihonsy.komga.ui
 
+import android.content.Context
 import eu.kanade.presentation.theme.einkArtworkFilter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,16 @@ import eu.kanade.domain.ui.UiPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import app.mihonsy.komga.data.KomgaApiClient
+import app.mihonsy.komga.source.KomgaSource
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+
+/** DashboardHistorySources assigns an unscoped legacy chapter only to a sole account. */
+internal fun KomgaApiClient.recentCoverRequest(context: Context, chapterUrl: String): ImageRequest? {
+    val id = chapterUrl.substringAfterLast('/')
+    if (id.isBlank() || (chapterUrl != bookUrl(id) && chapterUrl != KomgaSource.BOOK_URL_PREFIX + id)) return null
+    return thumbnailImageRequest(context, bookThumbnailUrl(id))
+}
 
 /**
  * Komiho cover: loads the Komga thumbnail through Coil's global
@@ -43,8 +53,9 @@ fun KomgaCover(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val card = rememberShelfDraw(url)
     Box(
-        modifier = modifier
+        modifier = modifier.traceShelfDraw(card, "catalogue")
             .aspectRatio(3f / 4f)
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center,
@@ -55,18 +66,24 @@ fun KomgaCover(
         }
 
         val scopeUrl = client.seriesUrl("")
-        val model = remember(url, scopeUrl) { client.thumbnailImageRequest(context, url) }
+        val model = remember(context, url, scopeUrl) { client.thumbnailImageRequest(context, url) }
         val errorColor = MaterialTheme.colorScheme.errorContainer
         val errorPainter = remember(errorColor) { ColorPainter(errorColor) }
 
-        AsyncImage(
-            model = model,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            colorFilter = einkArtworkFilter(),
-            error = errorPainter,
-            modifier = Modifier.fillMaxSize(),
-        )
+        // Same-server accounts can share the URL. The owner lives in request extras.
+        androidx.compose.runtime.key(scopeUrl) {
+            val draw = rememberShelfDraw(model)
+            val image = Modifier.fillMaxSize()
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                colorFilter = einkArtworkFilter(),
+                error = errorPainter,
+                modifier = image.traceShelfDraw(draw, "cover"),
+                onSuccess = if (draw == null) null else ({ draw.imageReady = true }),
+            )
+        }
     }
 }
 

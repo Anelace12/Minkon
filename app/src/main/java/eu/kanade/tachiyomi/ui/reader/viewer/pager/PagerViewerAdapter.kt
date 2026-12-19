@@ -177,6 +177,23 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         return POSITION_NONE
     }
 
+    internal fun canSplit(page: ReaderPage): Boolean =
+        splitting && page !is InsertPage && !splitPages.containsKey(page) && page.chapter.ownsTurnPage(page) &&
+            joinedItems.any { it.first === page }
+
+    /** Follow the actual slots, including inserts. An undiscovered spread can move
+     * the second slot, so never speculate past the adjacent physical image. */
+    internal fun secondSplitNeighbour(page: ReaderPage, forward: Boolean): ReaderPage? {
+        val chapter = currentChapter ?: return null
+        val position = viewer.pager.currentItem
+        if (!splitting || joinedItems.getOrNull(position)?.first !== page || !chapter.ownsTurnPage(page)) return null
+        val step = if (forward) 1 else -1
+        val offset = if (viewer is R2LPagerViewer) -2 * step else 2 * step
+        val pair = joinedItems.getOrNull(position + offset) ?: return null
+        val target = pair.first as? ReaderPage ?: return null
+        return target.takeIf { pair.second == null && it.index == page.index + step && chapter.ownsTurnPage(it) }
+    }
+
     fun onPageSplit(currentPage: ReaderPage, newPage: InsertPage) {
         if (!splitting || newPage.parent !== currentPage || splitPages.containsKey(currentPage)) return
         val currentIndex = joinedItems.indexOfFirst { it.first === currentPage }

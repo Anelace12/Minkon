@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.reader.HudReading
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
@@ -41,11 +42,11 @@ private val flashColors = listOf(
 )
 
 @Composable
-internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel) {
+internal fun ColumnScope.GeneralPage(screenModel: ReaderSettingsScreenModel, hudPreview: HudReading?) {
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     val einkMode by uiPreferences.einkMode.collectAsState()
 
-    ReaderHudEditorButton(screenModel.preferences, einkMode)
+    ReaderHudEditorButton(screenModel.preferences, einkMode, hudPreview)
     val monochrome = monochromeEinkActive()
     if (monochrome || !einkMode) {
         val themePref = if (monochrome) screenModel.preferences.monochromeBackground else screenModel.preferences.readerTheme

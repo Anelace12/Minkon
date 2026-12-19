@@ -10,11 +10,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.util.Log
+import eu.kanade.tachiyomi.BuildConfig
 import okio.BufferedSource
 import tachiyomi.core.common.util.system.ImageUtil
 import java.io.IOException
 
 private const val MIB = 1024L * 1024
+
+internal inline fun logSplit(message: () -> String) {
+    if (BuildConfig.DEBUG && Log.isLoggable("ReaderMem", Log.DEBUG)) Log.d("ReaderMem", message())
+}
 
 /** Reserve headroom for both neighbours, a replacement, and the GPU's copy of each. */
 internal fun fitsSplitBitmap(

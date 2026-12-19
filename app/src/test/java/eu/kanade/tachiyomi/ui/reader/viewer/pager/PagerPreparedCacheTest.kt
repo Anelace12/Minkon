@@ -1,17 +1,114 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
+import android.graphics.Bitmap
+import android.graphics.Rect
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.util.system.ImageUtil.Side
 
 class PagerPreparedCacheTest {
+    @Test
+    fun restoringOriginalSettingsResumesInterruptedReadyWithoutAnotherStatusEmission() = runTest {
+        val cache = PagerPreparedCache(enhancementKey = { "original" })
+        var attempts = 0
+        val render = launch(start = CoroutineStart.UNDISPATCHED) {
+            cache.renderWhenSettled {
+                attempts++
+                if (attempts == 1) {
+                    cache.beginLayoutChange()
+                    cache.beginLayoutChange()
+                }
+            }
+        }
+        assertTrue(cache.layoutPending)
+        assertEquals(1, attempts)
+        assertFalse(render.isCompleted)
+        cache.finishLayoutChange()
+        render.join()
+        assertEquals(2, attempts)
+        assertFalse(cache.layoutPending)
+    }
+
+    @Test
+    fun readyDuringDeferredSettingsWaitsAndDetachedHolderNeverBinds() = runTest {
+        val cache = PagerPreparedCache(enhancementKey = { "same" })
+        cache.beginLayoutChange()
+        var binds = 0
+        val active = launch(start = CoroutineStart.UNDISPATCHED) { cache.renderWhenSettled { binds++ } }
+        val detached = launch(start = CoroutineStart.UNDISPATCHED) { cache.renderWhenSettled { binds++ } }
+        assertEquals(0, binds)
+        detached.cancelAndJoin()
+        cache.finishLayoutChange()
+        active.join()
+        assertEquals(1, binds)
+    }
+
+    @Test
+    fun rotatedWholePageCannotJoinPriorOrientationEvenWithSameSideAndPixelPreferences() = runTest {
+        val cache = PagerPreparedCache(enhancementKey = { "same" })
+        val page = ReaderPage(0)
+        val old = cache.key(page, null)
+        val original = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(old, "same", original))
+
+        cache.beginLayoutChange()
+        cache.finishLayoutChange()
+        val current = cache.key(page, null)
+        assertNull(old.side)
+        assertNull(current.side)
+        val replacement = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(current, "same", replacement))
+        val rotated = preparedPage("same")
+        cache.put(current, rotated)
+        val stale = preparedPage("same")
+        cache.put(old, stale)
+        cache.endInFlight(old, "same", stale)
+        assertNull(original.await())
+        assertFalse(replacement.isCompleted)
+        assertNull(cache.get(old))
+        assertSame(rotated, cache.get(current))
+        cache.endInFlight(current, "same", rotated)
+        assertSame(rotated, replacement.await())
+    }
+
+    @Test
+    fun trimDoesNotRepeatRenderOrSplitInFlightWork() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val page = ReaderPage(0)
+        var attempts = 0
+        cache.renderWhenSettled {
+            attempts++
+            val key = cache.key(page, null)
+            val pending = CompletableDeferred<PagerPreparedPage?>()
+            assertNull(cache.beginInFlight(key, "same", pending))
+            cache.clear()
+            val next = cache.key(page, null)
+            assertEquals(key, next)
+            assertSame(pending, cache.beginInFlight(next, "same", CompletableDeferred()))
+            val ready = half(24, Side.RIGHT)
+            cache.endInFlight(key, "same", ready)
+            assertSame(ready, pending.await())
+            assertNull(cache.get(next))
+        }
+        assertEquals(1, attempts)
+    }
+
     @Test
     fun liveTilesSurviveLruEvictionButNotNewSettingsOrReplacementImages() {
         val cache = PagerPreparedCache(enhancementKey = { "same" })
@@ -85,16 +182,213 @@ class PagerPreparedCacheTest {
         assertSame(current, currentWork.await())
     }
 
-    private fun preparedPage(key: String) = PagerPreparedPage(
+    @Test
+    fun finishingBetweenLookupAndRegistrationCannotStartADuplicatePreparation() = runTest {
+        val cache = PagerPreparedCache(enhancementKey = { "same" })
+        val key = cache.key(ReaderPage(0), null)
+        val image = preparedPage("same")
+        assertNull(cache.get(key))
+        cache.put(key, image)
+        val completed = cache.beginInFlight(key, "same", CompletableDeferred())
+        assertSame(image, completed?.await())
+    }
+
+    @Test
+    fun aLateHalfAfterTrimCanStillSatisfyItsHolderWithoutRepopulatingHistory() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val key = cache.key(ReaderPage(0), null)
+        val pending = CompletableDeferred<PagerPreparedPage?>()
+        val image = half(24, Side.RIGHT)
+        cache.retainSplitHistory(true)
+        assertNull(cache.beginInFlight(key, "same", pending))
+        val holder = cache.beginInFlight(key, "same", CompletableDeferred())
+        assertSame(pending, holder)
+        cache.clear()
+        cache.endInFlight(key, "same", image)
+        assertSame(image, holder?.await())
+        cache.put(key, image, input = image)
+        assertNull(cache.get(key))
+        assertFalse(cache.retainHalves)
+        verify(exactly = 0) { image.decodedBitmap!!.recycle() }
+    }
+
+    @Test
+    fun trimKeepsTiledAndDeferredResultsAvailableButRejectsBothProducerAndHolderWrites() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.LEFT }, enhancementKey = { "same" })
+        val page = ReaderPage(0).apply { chapter = mockk() }
+        val key = cache.key(page, null)
+        val region = preparedPage("same", splitSide = Side.LEFT, region = mockk())
+        val raw = preparedPage("same", splitSide = Side.LEFT, layoutApplied = false)
+        for (image in listOf(region, raw)) {
+            cache.retainSplitHistory(true)
+            val generation = cache.generation
+            val pending = CompletableDeferred<PagerPreparedPage?>()
+            assertNull(cache.beginInFlight(key, "same", pending))
+            val holder = cache.beginInFlight(key, "same", CompletableDeferred())
+            cache.clear()
+            cache.retainSplitHistory(true)
+            val late = cache.beginInFlight(key, "same", CompletableDeferred())
+            cache.put(key, image, generation)
+            cache.endInFlight(key, "same", image)
+            assertSame(image, holder?.await())
+            assertSame(image, late?.await())
+            assertNull(cache.get(key))
+            cache.put(key, region, generation, image)
+            cache.put(key, region, input = image)
+            assertNull(cache.get(key))
+            assertTrue(image.needsSplitSlot(page))
+            assertFalse(image.needsSplitSlot(InsertPage(page)))
+        }
+    }
+
+    @Test
+    fun aHolderMayOnlyPromoteItsOwnLiveInputAndCannotInsertTheWrongSide() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val page = ReaderPage(0)
+        val key = cache.key(page, null)
+        val raw = preparedPage("same", splitSide = Side.RIGHT, layoutApplied = false)
+        val finished = half(24, Side.RIGHT)
+        assertFalse(finished.decodedAhead)
+        assertTrue(finished.needsSplitSlot(page))
+        assertFalse(preparedPage("same").needsSplitSlot(page))
+        cache.put(key, raw)
+        cache.put(key, finished, input = raw)
+        assertSame(finished, cache.get(key))
+        cache.put(key, half(24, Side.RIGHT), input = raw)
+        assertSame(finished, cache.get(key))
+        cache.clear()
+        val pending = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(key, "same", pending))
+        val wrong = preparedPage("same", splitSide = Side.LEFT, region = mockk())
+        cache.put(key, wrong)
+        cache.endInFlight(key, "same", wrong)
+        assertNull(pending.await())
+        assertNull(cache.get(key))
+    }
+
+    @Test
+    fun displacedHalvesAreReusedOnReversalWithoutRecyclingSharedBitmaps() {
+        val cache = PagerPreparedCache(splitSide = { Side.LEFT }, enhancementKey = { "same" })
+        val keys = List(12) { cache.key(ReaderPage(it), null) }
+        val halves = keys.map { half(32, Side.LEFT) }
+        cache.retainSplitHistory(true)
+        // Three normal entries plus six 32 MiB history entries. Touch the oldest
+        // one before the next insertion, as a reader reversing direction would.
+        for (i in 0..8) cache.put(keys[i], halves[i])
+        assertSame(halves[0], cache.get(keys[0]))
+        cache.put(keys[9], halves[9])
+        assertNull(cache.get(keys[1]))
+        assertSame(halves[0], cache.get(keys[0]))
+        for (i in 8 downTo 2) {
+            assertSame(halves[i], cache.get(keys[i]))
+            cache.put(keys[i], halves[i])
+        }
+        // Removing the extra budget leaves the ordinary cache intact.
+        cache.retainSplitHistory(false)
+        for (i in 2..4) assertSame(halves[i], cache.get(keys[i]))
+        assertNull(cache.get(keys[5]))
+        cache.clear()
+        assertNull(cache.get(keys[2]))
+        halves.forEach { verify(exactly = 0) { it.decodedBitmap!!.recycle() } }
+    }
+
+    @Test
+    fun reversingPromotesActualHitsBeforeAnExtraBudgetIsReleased() {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val keys = List(8) { cache.key(ReaderPage(it), null) }
+        val halves = keys.map { half(16, Side.RIGHT) }
+        cache.retainSplitHistory(true)
+        for (i in keys.indices) cache.put(keys[i], halves[i])
+        for (i in 4 downTo 2) assertSame(halves[i], cache.get(keys[i]))
+        cache.retainSplitHistory(false)
+        for (i in 2..4) assertSame(halves[i], cache.get(keys[i]))
+        for (i in 5..7) assertNull(cache.get(keys[i]))
+    }
+
+    @Test
+    fun smallHalvesAreCountLimitedAndNeverExtendTheLifetimeOfOtherFormats() {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val keys = List(17) { cache.key(ReaderPage(it), null) }
+        val small = half(4, Side.RIGHT)
+        keys.take(4).forEach { cache.put(it, small) }
+        assertNull(cache.get(keys[0]))
+        cache.clear()
+        cache.retainSplitHistory(true)
+        cache.put(keys[0], preparedPage("same"))
+        keys.slice(1..3).forEach { cache.put(it, small) }
+        assertNull(cache.get(keys[0]))
+        keys.drop(4).forEach { cache.put(it, small) }
+        assertNull(cache.get(keys[1]))
+        assertSame(small, cache.get(keys[2]))
+        assertSame(small, cache.remove(keys[2]))
+        assertNull(cache.get(keys[2]))
+        cache.clear()
+        assertFalse(cache.retainHalves)
+        assertNull(cache.get(keys[3]))
+        assertNull(cache.get(keys.last()))
+    }
+
+    @Test
+    fun historyAndConcurrentWorkRespectSideSettingsAndEdition() = runTest {
+        var side = Side.RIGHT
+        var settings = "same"
+        val cache = PagerPreparedCache(maxSize = 1, splitSide = { side }, enhancementKey = { settings })
+        val page = ReaderPage(1).apply { status = Page.State.Ready }
+        val first = cache.key(page, null)
+        val right = half(24, Side.RIGHT)
+        val wait = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(first, settings, wait))
+        cache.retainSplitHistory(true)
+        cache.put(first, right)
+        cache.put(cache.key(ReaderPage(2), null), preparedPage(settings))
+        assertTrue(cache.matchesDisplayedScan(page, first, settings))
+        side = Side.LEFT
+        assertFalse(cache.matchesDisplayedScan(page, first, settings))
+        val inverted = cache.key(page, null)
+        assertNull(cache.get(inverted))
+        assertNull(cache.beginInFlight(inverted, settings, CompletableDeferred()))
+        cache.put(inverted, right)
+        assertNull(cache.get(inverted))
+        cache.endInFlight(inverted, settings)
+        assertFalse(wait.isCompleted)
+        cache.endInFlight(first, settings)
+        assertSame(right, wait.await())
+        side = Side.RIGHT
+        assertSame(right, cache.get(cache.key(page, null)))
+        page.resetForReplacement()
+        assertNull(cache.get(cache.key(page, null)))
+        settings = "new"
+        assertNull(cache.get(first))
+        settings = "same"
+        assertNull(cache.get(first))
+    }
+
+    private fun half(mib: Int, side: Side): PagerPreparedPage {
+        val bitmap = mockk<Bitmap>(relaxed = true)
+        every { bitmap.allocationByteCount } returns mib * 1024 * 1024
+        return preparedPage("same", bitmap, side)
+    }
+
+    private fun preparedPage(
+        key: String,
+        bitmap: Bitmap? = null,
+        side: Side? = null,
+        splitSide: Side? = side,
+        region: Rect? = null,
+        layoutApplied: Boolean = true,
+    ) = PagerPreparedPage(
         source = Buffer(),
         source2 = null,
         isAnimated = false,
         background = null,
-        decodedBitmap = null,
+        decodedBitmap = bitmap,
+        decodedHalf = side,
+        splitSide = splitSide,
+        splitRegion = region,
         enhancementMode = 0,
         cropBorders = false,
         enhancementKey = key,
         enhanceElapsedMillis = -1L,
-        layoutApplied = true,
+        layoutApplied = layoutApplied,
     )
 }

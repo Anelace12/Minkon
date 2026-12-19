@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import coil3.BitmapImage
 import coil3.imageLoader
 import coil3.request.CachePolicy
@@ -20,6 +21,7 @@ import eu.kanade.tachiyomi.data.coil.splitColumns
 import eu.kanade.tachiyomi.data.coil.splitSide
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -29,6 +31,8 @@ import eu.kanade.tachiyomi.ui.reader.viewer.readerImageProcessing
 import eu.kanade.tachiyomi.util.EnhanceTimings
 import eu.kanade.tachiyomi.util.image.ToneCurveLut
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
@@ -95,7 +99,14 @@ class PagerPreparedPage(
     val mergedSecond: Boolean = false,
     /** Unmodified JPEG, decoded as tiles relative to this half only. */
     val splitRegion: Rect? = null,
-)
+    /** Region decoded once, with the image settings captured in enhancementKey. */
+    val decodedHalf: ImageUtil.Side? = null,
+    /** Also set for tiled and deferred halves. The adapter may have lost its slot. */
+    val splitSide: ImageUtil.Side? = decodedHalf,
+    val decodedAhead: Boolean = false,
+) {
+    internal fun needsSplitSlot(page: ReaderPage): Boolean = splitSide != null && page !is InsertPage
+}
 
 /**
  * 前页、当前页和后页的预处理结果。单页或配对的任一页换版后，
@@ -103,23 +114,108 @@ class PagerPreparedPage(
  */
 class PagerPreparedCache(
     private val maxSize: Int = 3,
+    private val splitSide: (ReaderPage) -> ImageUtil.Side? = { null },
     private val enhancementKey: () -> String = { Injekt.get<ReaderPreferences>().enhancementCacheKey() },
 ) {
 
     private val lock = Any()
     private val map = LinkedHashMap<PageKey, PagerPreparedPage>(8, 0.75f, true)
 
-    data class PageKey(val first: Any, val second: Any?, val index: Int) {
+    // Keep the usual three most recent results, including non-split and compressed pages.
+    // Only a displaced decoded half can use the extra budget. The key holds no page or view.
+    private val history = LinkedHashMap<PageKey, PagerPreparedPage>(16, 0.75f, true)
+    private var historyBytes = 0L
+    private var evicted = 0L
+    internal var retainHalves = false
+        private set
+    @Volatile internal var generation = 0L
+        private set
+
+    // Unlike generation (a cache write barrier), this revision also separates workers
+    // when pixels change without a change of side, e.g. rotating a spread the other way.
+    private data class Layout(val revision: Long, val pending: Boolean)
+    private val layout = MutableStateFlow(Layout(0, false))
+    internal val layoutPending get() = layout.value.pending
+
+    /** Called on the UI thread once per batch, including an edit that is later reverted. */
+    internal fun beginLayoutChange() {
+        if (layoutPending) return
+        layout.value = Layout(layout.value.revision + 1, true)
+        clear()
+    }
+
+    internal fun finishLayoutChange() {
+        if (layoutPending) layout.value = layout.value.copy(pending = false)
+    }
+
+    /** Ready may only be emitted once. Retry a render interrupted by a settings change,
+     * even when reverting the change means that no new holder will be created.
+     * Waiting stays inside collectLatest, so detach, replacement and errors cancel it. */
+    internal suspend fun renderWhenSettled(render: suspend () -> Unit) {
+        while (true) {
+            val before = layout.value
+            if (before.pending) {
+                layout.first { !it.pending }
+                continue
+            }
+            render()
+            if (layout.value == before) return
+        }
+    }
+
+    data class PageKey(
+        val first: Any,
+        val second: Any?,
+        val index: Int,
+        val side: ImageUtil.Side? = null,
+        val revision: Long = 0,
+    ) {
         fun matches(page: ReaderPage, extra: ReaderPage?) =
             first === page.renderIdentity && second === extra?.renderIdentity
     }
 
     fun key(page: ReaderPage, extraPage: ReaderPage?) =
-        PageKey(page.renderIdentity, extraPage?.renderIdentity, page.index)
+        PageKey(
+            page.renderIdentity, extraPage?.renderIdentity, page.index,
+            if (extraPage == null) splitSide(page) else null, layout.value.revision,
+        )
 
-    /** A live single-page tile set can outlast its entry in the compressed-page LRU. */
+    internal fun retainSplitHistory(enabled: Boolean) = synchronized(lock) {
+        if (retainHalves && !enabled) generation++
+        retainHalves = enabled
+        if (!enabled) {
+            history.clear()
+            historyBytes = 0L
+        }
+    }
+
+    internal fun splitStats(): String = synchronized(lock) {
+        "splitReuse=$retainHalves historyCount=${history.size} historyBytes=$historyBytes evicted=$evicted"
+    }
+
+    private fun removeHistory(key: PageKey): PagerPreparedPage? {
+        val old = history.remove(key) ?: return null
+        historyBytes -= requireNotNull(old.decodedBitmap).allocationByteCount
+        return old
+    }
+
+    private fun remember(key: PageKey, value: PagerPreparedPage) {
+        if (!retainHalves || value.decodedHalf == null) return
+        val bitmap = value.decodedBitmap ?: return
+        if (bitmap.isRecycled) return
+        history[key] = value
+        historyBytes += bitmap.allocationByteCount
+        // Six worst-case halves, or at most twelve smaller ones. A displayed holder
+        // can still own the same bitmap after eviction, so never recycle it here.
+        while (historyBytes > 192L * 1024 * 1024 || history.size > 12) {
+            removeHistory(history.keys.first())
+            evicted++
+        }
+    }
+
+    /** A live tile set or decoded half can outlast its entry in the prepared cache. */
     internal fun matchesDisplayedScan(page: ReaderPage, rendered: PageKey?, settings: String): Boolean =
-        page.status == Page.State.Ready && rendered?.matches(page, null) == true && settings == enhancementKey()
+        page.status == Page.State.Ready && rendered == key(page, null) && settings == enhancementKey()
 
     /**
      * Komiho (2026-10-25): 「这一页正在算」的单飞表。
@@ -147,30 +243,69 @@ class PagerPreparedCache(
         val request = InFlightKey(key, enhancementKey)
         val existing = inFlight[request]
         if (existing != null) return@synchronized existing
+        // A background producer can finish between the caller's miss and
+        // registration. Do not let a second decode overwrite that result.
+        get(key)?.takeIf { it.enhancementKey == enhancementKey }?.let {
+            return@synchronized CompletableDeferred<PagerPreparedPage?>(it)
+        }
         inFlight[request] = mine
         null
     }
 
     /** 结束登记并把结果广播给所有等待者。**必须在 finally 里调用**（含取消与异常）。 */
-    fun endInFlight(key: PageKey, enhancementKey: String) {
+    fun endInFlight(key: PageKey, enhancementKey: String, prepared: PagerPreparedPage? = null) {
         val (pending, result) = synchronized(lock) {
             val pending = inFlight.remove(InFlightKey(key, enhancementKey))
-            pending to get(key)?.takeIf { it.enhancementKey == enhancementKey }
+            // A trim can race a successful decode. Its waiters still need the original
+            // layout result (including raw bytes or a tiled region), independent of the LRU.
+            val fresh = prepared?.takeIf {
+                key.revision == layout.value.revision && !it.retryable && (it.splitSide == null || it.splitSide == key.side) &&
+                    it.enhancementKey == enhancementKey && enhancementKey == this.enhancementKey()
+            }
+            pending to (fresh ?: get(key)?.takeIf { it.enhancementKey == enhancementKey })
         }
         pending?.complete(result)
     }
 
     fun get(key: PageKey): PagerPreparedPage? = synchronized(lock) {
-        val value = map[key] ?: return null
+        if (layoutPending || key.revision != layout.value.revision) return null
+        val recent = map[key]
+        val value = recent ?: history[key] ?: return null
         if (value.enhancementKey != enhancementKey()) {
-            map.remove(key)
+            remove(key)
             return null
+        }
+        // On reversal the hot entries are now in history. Promote them so a budget
+        // change keeps the three most recently used results, not the old forward tail.
+        if (recent == null) {
+            removeHistory(key)
+            storeRecent(key, value)
         }
         value
     }
 
-    fun put(key: PageKey, value: PagerPreparedPage) = synchronized(lock) {
-        if (value.enhancementKey != enhancementKey()) return@synchronized
+    private fun storeRecent(key: PageKey, value: PagerPreparedPage) {
+        map[key] = value
+        if (map.size > maxSize) {
+            val (oldestKey, oldestValue) = map.entries.first()
+            map.remove(oldestKey)
+            remember(oldestKey, oldestValue)
+        }
+    }
+
+    fun put(
+        key: PageKey,
+        value: PagerPreparedPage,
+        generation: Long = this.generation,
+        input: PagerPreparedPage? = null,
+    ) = synchronized(lock) {
+        // A holder may finish layout after a trim, or join an older in-flight
+        // request after it. Promote only the exact input still owned by this cache.
+        if (layoutPending || key.revision != layout.value.revision || generation != this.generation) return@synchronized
+        if (input != null && input !== (map[key] ?: history[key])) return@synchronized
+        if (value.enhancementKey != enhancementKey() ||
+            value.splitSide != null && value.splitSide != key.side
+        ) return@synchronized
         // Komiho (2026-10-16): 可重试的降级结果（被抢占、没增强）**不入缓存** —— 见
         // [PagerPreparedPage.retryable]。收口在这个唯一写入口：两个写入者（预热 / holder）
         // 都不必各自记得判，也不会漏。留一条日志，便于从导出日志核对「降级没沉淀」。
@@ -180,13 +315,8 @@ class PagerPreparedCache(
                 "drop-degraded page=${key.index} enhanceMs=${value.enhanceElapsedMillis}",
             )
         } else {
-            map[key] = value
-            while (map.size > maxSize) {
-                val it = map.entries.iterator()
-                if (!it.hasNext()) break
-                it.next()
-                it.remove()
-            }
+            removeHistory(key)
+            storeRecent(key, value)
         }
     }
 
@@ -194,9 +324,15 @@ class PagerPreparedCache(
      * Komiho (2026-10-13): 作废指定条目。停顿补算（`PagerPageHolder.maybeReEnhance`）用：
      * 缓存里那份是**未增强**的位图，不删的话回翻再命中还是原图。
      */
-    fun remove(key: PageKey) = synchronized(lock) { map.remove(key) }
+    fun remove(key: PageKey) = synchronized(lock) { map.remove(key) ?: removeHistory(key) }
 
-    fun clear() = synchronized(lock) { map.clear() }
+    fun clear() = synchronized(lock) {
+        generation++
+        map.clear()
+        retainHalves = false
+        history.clear()
+        historyBytes = 0L
+    }
 }
 
 /**
@@ -231,6 +367,7 @@ object PagerPagePreparer {
         extraPage: ReaderPage?,
         viewHeight: Int,
         enhancementKey: String,
+        splitAhead: Boolean = false,
     ): PagerPreparedPage? {
         // Komiho (2026-11-04): 已渲染好的位图（PDF 渲染兜底页）直接产出结果，跳过
         // 「栅格化 → 编码成 WebP/JPEG → 再解码」的往返（实测省 250–470ms/页）。
@@ -282,6 +419,7 @@ object PagerPagePreparer {
                 }
             }
         }
+        val splitImage = KomgaSplitResume.imageToIdentify(page, viewer.splitResumePage)
         val streamFn = page.stream ?: return null
         val config = viewer.config
         val enhancementMode = Injekt.get<ReaderPreferences>().enhancementMode.get()
@@ -289,24 +427,26 @@ object PagerPagePreparer {
             try {
                 // C：整图一次性物化进内存 Buffer（共享分段），后续所有 peek/回放零重复 IO
                 val source1 = streamFn().use { Buffer().readFrom(it) }
+                KomgaSplitResume.identify(splitImage, source1)
                 val source2 = extraPage?.stream?.invoke()?.use { Buffer().readFrom(it) }
                 // C：动图标志只嗅探一次，handleWideImage 等下游直接复用（旧实现会重复嗅探）
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source1) ||
                     (source2 != null && ImageUtil.isAnimatedAndSupported(source2))
 
                 if (config.dualPageSplitActive) {
-                    if (page is InsertPage && !config.dualPageRotateToFit) {
-                        prepareSplit(viewer, page, source1, enhancementMode, enhancementKey)?.let {
+                    if ((page is InsertPage || splitAhead) && !config.dualPageRotateToFit) {
+                        prepareSplit(viewer, page, source1, enhancementMode, enhancementKey, splitAhead)?.let {
                             return@withIOContext it
                         }
                     }
-                    val itemSource = processPure(viewer, page, source1)
-                        // C 方案：副作用分支（宽图分割需 onPageSplit 插 InsertPage）——
-                        // 通用预处理照常缓存，布局处理留给 holder 补跑；增强预解码跳过
-                        //（预解码输入须是布局后的半图，整图比例对不上）。
-                        ?: return@withIOContext PagerPreparedPage(
+                    // Defer an unsupported insert to the holder with the original bytes.
+                    // A waiter can still try the normal region path before re-encoding.
+                    val itemSource = if (splitAhead && page is InsertPage) null else processPure(viewer, page, source1)
+                    if (itemSource == null) {
+                        return@withIOContext PagerPreparedPage(
                             source = source1,
                             source2 = null,
+                            splitSide = splitSideFor(viewer, page),
                             isAnimated = isAnimated,
                             background = null,
                             decodedBitmap = null,
@@ -316,6 +456,7 @@ object PagerPagePreparer {
                             enhanceElapsedMillis = -1L,
                             layoutApplied = false,
                         )
+                    }
                     finishLayout(viewer, itemSource, isAnimated, enhancementMode, enhancementKey, config, page.index, page.skipEnhance)
                 } else {
                     val itemSource = mergePure(viewer, page, extraPage, source1, source2, isAnimated, viewHeight)
@@ -406,7 +547,7 @@ object PagerPagePreparer {
         )
     }
 
-    /** 对应 PagerPageHolder.process() 的纯版本：宽页分割需回调 onPageSplit → 返回 null（holder 补跑布局）。 */
+    /** 宽图的首半张需要由 holder 调用 onPageSplit 插页，此时返回 null 留待补跑布局。 */
     private fun processPure(viewer: PagerViewer, page: ReaderPage, imageSource: BufferedSource): BufferedSource? {
         val config = viewer.config
         if (config.dualPageRotateToFit) {
@@ -476,6 +617,7 @@ object PagerPagePreparer {
         source: BufferedSource,
         enhancementMode: Int,
         enhancementKey: String,
+        ahead: Boolean = false,
     ): PagerPreparedPage? {
         val config = viewer.config
         if (!config.dualPageSplitActive || config.dualPageRotateToFit || config.imageCropBorders ||
@@ -490,26 +632,36 @@ object PagerPagePreparer {
         val gamma = ToneCurveLut.appliesAtDecode() && Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
         val bitmap: Bitmap?
         val region: Rect?
-        if (ui.isEinkGrayscaleActive || gamma) {
-            if (!jpeg) return null
-            // Keep filtering and sampling in the existing Coil pipeline.
+        val filtered = ui.isEinkGrayscaleActive || gamma
+        val (width, height) = ImageUtil.readImageSize { source.peek().inputStream() } ?: return null
+        if (width <= height) return null
+        val start = SystemClock.uptimeMillis()
+        if (filtered) {
+            // Bound speculative work even before the decoder determines its sample size.
+            if (ahead && (width / 2).toLong() * height > 8L * 1024 * 1024) return null
+            // Run the same filters and sampling as a visible holder, including PNG transparency.
             bitmap = maybePreDecodeEnhanced(
                 viewer, source, false, enhancementMode, false, page.index, page.skipEnhance, side,
             ) ?: return null
             region = null
         } else {
             // SSIV can keep the original JPEG for full-resolution tiles at deeper zoom.
-            val (width, height) = ImageUtil.readImageSize { source.peek().inputStream() } ?: return null
-            if (width <= height) return null
             val columns = splitColumns(width, side)
             val bounds = Rect(columns.first, 0, columns.last + 1, height)
             bitmap = decodeSplitBitmap(viewer.activity, source, bounds)
             if (bitmap == null && !jpeg) return null
             region = if (bitmap == null) bounds else null
         }
+        logSplit {
+            "splitDecode=${bitmap != null} side=$side ahead=$ahead filtered=$filtered " +
+                "decodeMs=${SystemClock.uptimeMillis() - start} bytes=${bitmap?.allocationByteCount ?: 0}"
+        }
         return PagerPreparedPage(
             source = if (region != null) source else Buffer(),
             splitRegion = region,
+            decodedHalf = side.takeIf { bitmap != null && bitmap.allocationByteCount <= 32L * 1024 * 1024 },
+            splitSide = side,
+            decodedAhead = ahead,
             source2 = null,
             isAnimated = false,
             background = null,

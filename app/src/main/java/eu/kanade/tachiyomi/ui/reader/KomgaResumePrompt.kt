@@ -12,6 +12,8 @@ import app.mihonsy.komga.data.sync.syncKomgaProgress
 import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.tachiyomi.ui.reader.loader.canRetryKomgaRead
 import eu.kanade.tachiyomi.ui.reader.loader.komgaForegroundAttempts
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -127,7 +129,17 @@ internal fun ReaderActivity.observeKomgaResume(jump: (Int) -> Unit) {
                             current.viewer == null || isFinishing || isDestroyed
                         ) return@prompt
                         if (choice == ResumeChoice.Local) {
-                            if (journal.resolve(key, entry, useLocal = true)) local.resumeIndex(pages)?.let(jump)
+                            if (!journal.resolve(key, entry, useLocal = true)) return@prompt
+                            val index = local.resumeIndex(pages) ?: return@prompt
+                            val latest = viewModel.state.value
+                            if (latest.currentChapter?.chapter?.url != key || latest.totalPages != pages) return@prompt
+                            // Both halves have one server page number. Jumping to the parent
+                            // would discard the local half the reader just chose to keep.
+                            val pager = latest.viewer as? PagerViewer
+                            val visible = pager?.currentPage as? InsertPage
+                            if (visible == null || visible.chapter !== latest.currentChapter ||
+                                visible.index != index || !pager.showsPage(visible)
+                            ) jump(index)
                         } else if (target != null && journal.read(key) == entry) {
                             session.defer(key)
                             viewModel.requestServerPage(key, entry, target, jump)

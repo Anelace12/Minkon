@@ -44,8 +44,6 @@ class PagerConfig(
     var automaticBackground = false
         private set
 
-    var dualPageSplitChangedListener: ((Boolean) -> Unit)? = null
-
     var reloadChapterListener: ((Boolean) -> Unit)? = null
 
     var imageScaleType = 1
@@ -230,29 +228,15 @@ class PagerConfig(
             .onEach { navigationModeChangedListener?.invoke() }
             .launchIn(scope)
 
-        readerPreferences.dualPageSplitPaged
-            .register(
-                { dualPageSplit = it },
-                {
-                    imagePropertyChangedListener?.invoke()
-                    dualPageSplitChangedListener?.invoke(it)
-                },
-            )
-
-        readerPreferences.dualPageInvertPaged
-            .register({ dualPageInvert = it }, { imagePropertyChangedListener?.invoke() })
-
-        readerPreferences.dualPageRotateToFit
-            .register(
-                { dualPageRotateToFit = it },
-                { imagePropertyChangedListener?.invoke() },
-            )
-
-        readerPreferences.dualPageRotateToFitInvert
-            .register(
-                { dualPageRotateToFitInvert = it },
-                { imagePropertyChangedListener?.invoke() },
-            )
+        // The live adapter, late chapter loads and in-flight decodes must all see
+        // the same layout until the settings dialog actually applies its changes.
+        applySplitPreferences()
+        listOf(
+            readerPreferences.dualPageSplitPaged,
+            readerPreferences.dualPageInvertPaged,
+            readerPreferences.dualPageRotateToFit,
+            readerPreferences.dualPageRotateToFitInvert,
+        ).forEach { it.register({}, { imagePropertyChangedListener?.invoke() }) }
 
         // SY -->
         // MihonSY (2026-10-03): usePageTransitions 只在 setCurrentItem 调用时现读（PagerViewer
@@ -308,6 +292,13 @@ class PagerConfig(
         // SY <--
     }
 
+    internal fun applySplitPreferences() {
+        dualPageSplit = readerPreferences.dualPageSplitPaged.get()
+        dualPageInvert = readerPreferences.dualPageInvertPaged.get()
+        dualPageRotateToFit = readerPreferences.dualPageRotateToFit.get()
+        dualPageRotateToFitInvert = readerPreferences.dualPageRotateToFitInvert.get()
+    }
+
     private fun zoomTypeFromPreference(value: Int) {
         imageZoomType = when (value) {
             // Auto
@@ -342,7 +333,8 @@ class PagerConfig(
         append('|').append(readerPreferences.imageScaleType.get())
         append('|').append(readerPreferences.zoomStart.get())
         append('|').append(readerPreferences.landscapeZoom.get())
-        append('|').append(readerPreferences.dualPageSplitPaged.get())
+        val requestedSplit = readerPreferences.dualPageSplitPaged.get()
+        append('|').append(requestedSplit)
         append('|').append(readerPreferences.dualPageInvertPaged.get())
         append('|').append(readerPreferences.dualPageRotateToFit.get())
         append('|').append(readerPreferences.dualPageRotateToFitInvert.get())
@@ -352,7 +344,7 @@ class PagerConfig(
         // Komiho (2026-10-28): 「拆分是否实际生效」取决于**当前**的布局（双页时不拆），
         // 而布局在 AUTOMATIC 下会随方向/展开变化 —— 不进指纹的话，横竖切换会复用
         // 上一方向切好/合并好的位图，表现就是"方向对了但页还是错的"。
-        append('|').append(if (dualPageSplitActive) "split" else "merged")
+        append('|').append(if (requestedSplit && !doublePages) "split" else "merged")
     }
 
     override fun defaultNavigation(): ViewerNavigation {

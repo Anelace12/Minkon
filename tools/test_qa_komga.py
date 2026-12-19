@@ -1,15 +1,18 @@
 """Exercise the Komga fixture's HTTP handler without binding a server port."""
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import http.client
 import io
 import json
 import socket
+import struct
 import tempfile
 import threading
 import time
 import unittest
 import zipfile
+import zlib
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -95,6 +98,84 @@ class KomgaFixtureTest(unittest.TestCase):
         for height in ("", "0", "4096:0", "100000"):
             with self.assertRaises(ValueError):
                 qa.scan_layouts(["1-1:wide:" + height])
+
+    def test_png_selection_changes_only_the_selected_books_identity(self):
+        hashes = set()
+        for encoding in ("jpeg", "png", "trns"):
+            qa.scans = qa.scan_layouts([f"1-1:wide:3328:{encoding}", "1-2:mixed:4096"])
+            info = qa.page_info("1-1", 2)
+            self.assertEqual((info["width"], info["height"]), (4992, 3328))
+            hashes.add(qa.book_data("1-1")["fileHash"])
+            self.assertEqual(qa.book_data("1-2")["fileHash"], hashlib.sha256(b"1-2/24/0/scan-v1/mixed/16").hexdigest())
+        self.assertEqual(len(hashes), 3)
+        self.assertIn(hashlib.sha256(b"1-1/24/0/scan-v1/wide").hexdigest(), hashes)
+        for invalid in ("png", "3328:", "3328:gif", "3328:png:extra", ":trns"):
+            with self.assertRaises(ValueError):
+                qa.scan_layouts(["1-1:wide:" + invalid])
+
+    def png_scan_pixels(self, image, transparent):
+        # The fixture uses one unfiltered byte per pixel. Decode without Pillow or ImageMagick.
+        self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+        offset = 8
+        chunks = {}
+        while offset < len(image):
+            size, kind = struct.unpack_from(">I4s", image, offset)
+            data = image[offset + 8:offset + 8 + size]
+            self.assertEqual(struct.unpack_from(">I", image, offset + 8 + size)[0], zlib.crc32(kind + data))
+            chunks[kind] = data
+            offset += size + 12
+        self.assertEqual(offset, len(image))
+        self.assertEqual(struct.unpack(">IIBBBBB", chunks[b"IHDR"]), (384, 256, 8, 3 if transparent else 0, 0, 0, 0))
+        if transparent:
+            self.assertEqual(list(chunks), [b"IHDR", b"PLTE", b"tRNS", b"bKGD", b"IDAT", b"IEND"])
+            self.assertEqual(chunks[b"tRNS"], b"\xff\x00")
+            self.assertEqual(chunks[b"PLTE"][0:6], b"\x00\x00\x00\xff\xff\xff")
+            self.assertEqual(chunks[b"PLTE"][-3:], b"\xff\xff\xff")
+            self.assertEqual(chunks[b"bKGD"], b"\xff")
+        else:
+            self.assertEqual(list(chunks), [b"IHDR", b"IDAT", b"IEND"])
+        raw = zlib.decompress(chunks[b"IDAT"])
+        self.assertEqual(len(raw), 385 * 256)
+        self.assertEqual(raw[::385], bytes(256))
+        return [raw[i + 1:i + 385] for i in range(0, len(raw), 385)]
+
+    def test_png_scans_keep_transparency_markers_and_downloads_across_editions(self):
+        qa.args.pages = 2
+        qa.scans = {"3-1": qa.Scan("wide", 1, "png"), "4-1": qa.Scan("wide", 1, "trns")}
+        with tempfile.TemporaryDirectory() as directory, patch.object(qa, "scan_jpeg", side_effect=AssertionError):
+            qa.prepare_scans(directory)
+            for book, transparent in (("3-1", False), ("4-1", True)):
+                path = f"/api/v1/books/{book}"
+                pages = self.request("GET", path + "/pages")
+                self.assertEqual(pages[1], dict(fileName="002.png", mediaType="image/png", number=2,
+                                                width=384, height=256))
+                original = self.request("GET", path + "/pages/2")
+                self.assertEqual(self.mime, "image/png")
+                rows = self.png_scan_pixels(original, transparent)
+                for x in (0, 192):
+                    self.assertEqual(rows[18][x + 66], 255)  # Opaque white title digit.
+                    self.assertEqual(rows[98][x + 96], 0)  # Page 2.
+                    self.assertEqual(rows[197][x + 48], 0)  # Page-specific marker.
+                    self.assertEqual(rows[240][x + 184], 255)  # Opaque ramp.
+                    if transparent:
+                        self.assertEqual(rows[114][x + 96], 1)
+                self.assertEqual(rows[70][207], 0)
+                self.assertTrue(rows[70][15] == 1 if transparent else rows[70][15] > 200)
+                self.assertEqual(self.request("GET", path + "/pages/2/thumbnail"), qa.png(book, 2, True))
+                fingerprint = qa.book_data(book)["fileHash"]
+                with patch.object(qa, "encode_scan", wraps=qa.encode_scan) as encode:
+                    self.control(edition=book + ":2")
+                    self.assertNotEqual(qa.book_data(book)["fileHash"], fingerprint)
+                    self.assertEqual(self.request("GET", path + "/pages"), pages)
+                    replacement = self.request("GET", path + "/pages/2")
+                    self.assertEqual(self.png_scan_pixels(replacement, transparent)[67][96], 0)
+                    self.assertNotEqual(original, replacement)
+                    with zipfile.ZipFile(io.BytesIO(self.request("GET", path + "/file"))) as archive:
+                        self.assertEqual(archive.namelist(), ["001.png", "002.png"])
+                        self.assertEqual(archive.read("002.png"), replacement)
+                    self.control(edition="off")
+                    self.assertEqual(self.request("GET", path + "/pages/2"), original)
+                    self.assertEqual(encode.call_count, 2)
 
     def test_prepared_scans_match_download_and_leave_thumbnails_small(self):
         qa.args.pages = 2
