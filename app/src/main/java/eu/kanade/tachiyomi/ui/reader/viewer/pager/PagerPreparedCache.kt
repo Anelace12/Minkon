@@ -327,13 +327,20 @@ class PagerPreparedCache(
         value: PagerPreparedPage,
         generation: Long = this.generation,
         input: PagerPreparedPage? = null,
+        directHit: Boolean = false,
     ) = synchronized(lock) {
         // A holder may finish layout after a trim, or join an older in-flight
         // request after it. Promote only the exact input still owned by this cache.
         if (layoutPending || key.revision != layout.value.revision || generation != this.generation ||
             value.splitAllocationFailure != null
         ) return@synchronized
-        if (input != null && input !== (map[key] ?: history[key])) return@synchronized
+        if (input != null) {
+            // Access-order lookup refreshes the LRU even if a split insertion touched
+            // other pages after get(). A half displaced to history still needs promotion.
+            val recent = map[key]
+            if (input !== (recent ?: history[key])) return@synchronized
+            if (directHit && recent === value && value.layoutApplied) return@synchronized
+        }
         if (value.enhancementKey != enhancementKey() ||
             value.splitSide != null && value.splitSide != key.side
         ) return@synchronized

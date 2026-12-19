@@ -484,7 +484,7 @@ class PagerPageHolder(
             if (!result.mergedSecond && preparedKey.needsSpreadRebuild(page, availableSecond)) {
                 splitDoublePages(preparedKey)
             }
-            viewer.preparedCache.put(preparedKey, result, generation, input)
+            viewer.preparedCache.put(preparedKey, result, generation, input, directHit = prewarmHit)
 
             val displayed = withUIContext {
                 if (tryOriginalScan(result, key, preferences)) {

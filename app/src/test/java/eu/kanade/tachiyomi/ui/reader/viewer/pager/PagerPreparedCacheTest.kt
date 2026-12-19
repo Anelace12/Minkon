@@ -362,9 +362,9 @@ class PagerPreparedCacheTest {
         assertTrue(finished.needsSplitSlot(page))
         assertFalse(preparedPage("same").needsSplitSlot(page))
         cache.put(key, raw)
-        cache.put(key, finished, input = raw)
+        cache.put(key, finished, input = raw, directHit = true)
         assertSame(finished, cache.get(key))
-        cache.put(key, half(24, Side.RIGHT), input = raw)
+        cache.put(key, half(24, Side.RIGHT), input = raw, directHit = true)
         assertSame(finished, cache.get(key))
         cache.clear()
         val pending = CompletableDeferred<PagerPreparedPage?>()
@@ -374,6 +374,50 @@ class PagerPreparedCacheTest {
         cache.endInFlight(key, "same", wrong)
         assertNull(pending.await())
         assertNull(cache.get(key))
+    }
+
+    @Test
+    fun directLayoutHitChecksSettingsOnceInCacheAndStillRefreshesAccessOrder() {
+        var checks = 0
+        val cache = PagerPreparedCache(maxSize = 2) {
+            checks++
+            "same"
+        }
+        val keys = List(3) { cache.key(ReaderPage(it), null) }
+        val first = preparedPage("same")
+        cache.put(keys[0], first)
+        cache.put(keys[1], preparedPage("same"))
+        checks = 0
+        val hit = requireNotNull(cache.get(keys[0]))
+        assertEquals(1, checks)
+        // Restoring a split slot can touch a neighbour before the holder finishes.
+        cache.get(keys[1])
+        val beforeBind = checks
+        cache.put(keys[0], hit, input = hit, directHit = true)
+        assertEquals(beforeBind, checks)
+        cache.put(keys[2], preparedPage("same"))
+        assertNull(cache.get(keys[1]))
+        assertSame(first, cache.get(keys[0]))
+
+        // A holder that joined an in-flight producer keeps its write validation.
+        val beforeJoin = checks
+        cache.put(keys[0], first, input = first)
+        assertEquals(beforeJoin + 1, checks)
+    }
+
+    @Test
+    fun directHitDisplacedByReadAheadIsStillPromotedBeforeHistoryIsReleased() {
+        val cache = PagerPreparedCache(maxSize = 1, splitSide = { Side.LEFT }, enhancementKey = { "same" })
+        val first = cache.key(ReaderPage(0), null)
+        val next = cache.key(ReaderPage(1), null)
+        cache.retainSplitHistory(SplitHistory.FULL)
+        cache.put(first, half(16, Side.LEFT))
+        val hit = requireNotNull(cache.get(first))
+        cache.put(next, half(16, Side.LEFT))
+        cache.put(first, hit, input = hit, directHit = true)
+        cache.retainSplitHistory(SplitHistory.OFF)
+        assertSame(hit, cache.get(first))
+        assertNull(cache.get(next))
     }
 
     @Test

@@ -35,12 +35,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,9 +80,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -89,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -113,6 +118,8 @@ import eu.kanade.tachiyomi.ui.reader.setting.grayTone
 import eu.kanade.tachiyomi.ui.reader.setting.hudHex
 import eu.kanade.tachiyomi.ui.reader.setting.parseHudColor
 import tachiyomi.core.common.preference.toggle
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource as composeStringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -229,12 +236,36 @@ internal fun ReaderHudEditor(
             val compact = sheetHeight < 400.dp
             val previewOnly = compact && previewOpen
             val fontScale = LocalDensity.current.fontScale
-            // At 1.3x allow 32dp for the icon, 72dp for Done and 104dp per English tab.
-            // Sharing the row frees a 48dp touch target below the two position rows.
+            // Reserve the same 48dp for the title and Undo so tabs never move under a tap.
+            // At 1.3x allow another 68dp for Done and 100dp per English tab.
             val roomForTabs = maxWidth >= 416.dp && fontScale <= 1.3f
             val inlineTabs = compact && deviceMono && roomForTabs
             val iconTitle = inlineTabs || (compact && !deviceMono && !roomForTabs)
             val selectedTab = if (previewOnly) 2 else if (appearance) 1 else 0
+            val slot = selectedSlot
+            val pending = undo?.takeIf { (it.destination ?: it.slot) == slot && it.after == layout }
+            val undoStatus = pending?.let { edit ->
+                val slotName = stringResource(slots.getValue(slot))
+                val name = stringResource(fields.getValue(edit.field))
+                when {
+                    edit.clearAll -> stringResource(R.string.reader_settings_cleared, slotName)
+                    edit.destination != null -> stringResource(R.string.reader_hud_moved, name, slotName)
+                    else -> stringResource(R.string.reader_settings_hidden, slotName, name)
+                }
+            }.orEmpty()
+            fun selectPosition(target: HudSlot, targetField: HudField = layout.initialHudField(target)) {
+                selectedSlot = target
+                selectedField = targetField
+                selectedRow = target.ordinal / 3
+            }
+            fun undoVisibility(edit: HudVisibilityEdit) {
+                if (undo !== edit || selectedSlot != slot) return
+                undo = null
+                edit.undo(pref.get())?.let { restored ->
+                    pref.set(restored)
+                    selectPosition(edit.slot, edit.field)
+                }
+            }
             @Composable
             fun editorTabs(modifier: Modifier = Modifier) {
                 val tabs = if (compact) {
@@ -256,10 +287,34 @@ internal fun ReaderHudEditor(
                 }
             }
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val title = stringResource(R.string.reader_hud_title)
-                    Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = title.takeIf { iconTitle })
-                    Spacer(Modifier.width(8.dp))
+                val title = stringResource(R.string.reader_hud_title)
+                // Keep the pinned actions above partially scrolled controls in the accessibility tree.
+                Row(
+                    Modifier.fillMaxWidth().zIndex(1f).semantics {
+                        isTraversalGroup = true
+                        if (iconTitle) paneTitle = title
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (inlineTabs && pending != null) {
+                        val undoLabel = composeStringResource(MR.strings.action_undo)
+                        IconButton(
+                            onClick = { undoVisibility(pending) },
+                            modifier = Modifier.size(48.dp).semantics {
+                                contentDescription = undoLabel
+                                stateDescription = undoStatus
+                            },
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null)
+                        }
+                    } else {
+                        Box(
+                            Modifier.width(if (inlineTabs) 48.dp else 32.dp),
+                            contentAlignment = if (inlineTabs) Alignment.Center else Alignment.CenterStart,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = null)
+                        }
+                    }
                     when {
                         inlineTabs -> editorTabs(Modifier.weight(1f))
                         iconTitle -> Spacer(Modifier.weight(1f))
@@ -279,18 +334,12 @@ internal fun ReaderHudEditor(
                     }
                     TextButton(onClick = closeEditor) { Text(stringResource(R.string.reader_hud_done)) }
                 }
-                if (!inlineTabs) editorTabs()
+                if (!inlineTabs) editorTabs(Modifier.zIndex(1f))
                 key(mode, mono) {
                     // Bind actions to the controls actually drawn. Hiding the page can select
                     // the clock before the next frame, while its old Hide button is still live.
-                    val slot = selectedSlot
                     val field = selectedField
                     val styleRow = selectedRow
-                    fun selectPosition(target: HudSlot, targetField: HudField = layout.initialHudField(target)) {
-                        selectedSlot = target
-                        selectedField = targetField
-                        selectedRow = target.ordinal / 3
-                    }
                     fun editLayout(change: ReaderHudLayout.() -> ReaderHudLayout) {
                         val before = pref.get()
                         val after = before.change()
@@ -362,7 +411,7 @@ internal fun ReaderHudEditor(
                     if (pinPreview) preview()
                     val scroll = if (previewOnly) previewScroll else if (appearance) styleScroll else contentScroll
                     Column(
-                        Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
+                        Modifier.fillMaxWidth().weight(1f).clipToBounds().verticalScroll(scroll)
                             .padding(vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -390,24 +439,17 @@ internal fun ReaderHudEditor(
                                     }
                                 }
                             }
-                            undo?.takeIf { (it.destination ?: it.slot) == slot && it.after == layout }?.let { edit ->
+                            if (pending != null) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    val name = stringResource(fields.getValue(edit.field))
-                                    val status = when {
-                                        edit.clearAll -> stringResource(R.string.reader_settings_cleared, slotName)
-                                        edit.destination != null -> stringResource(R.string.reader_hud_moved, name, slotName)
-                                        else -> stringResource(R.string.reader_settings_hidden, slotName, name)
-                                    }
-                                    Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                    TextButton(onClick = {
-                                        if (undo === edit && selectedSlot == slot) {
-                                            undo = null
-                                            edit.undo(pref.get())?.let { restored ->
-                                                pref.set(restored)
-                                                selectPosition(edit.slot, edit.field)
-                                            }
+                                    Text(undoStatus, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    if (!inlineTabs) {
+                                        TextButton(onClick = { undoVisibility(pending) }) {
+                                            Text(
+                                                if (pending.destination != null) composeStringResource(MR.strings.action_undo)
+                                                else stringResource(R.string.reader_settings_undo),
+                                            )
                                         }
-                                    }) { Text(stringResource(R.string.reader_settings_undo)) }
+                                    }
                                 }
                             }
                             if (siblings.size > 1 && currentItem != null) {

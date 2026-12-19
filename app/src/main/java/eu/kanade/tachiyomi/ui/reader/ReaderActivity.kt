@@ -1137,11 +1137,12 @@ class ReaderActivity : BaseActivity() {
 
         val cropBorderPaged by readerPreferences.cropBorders.collectAsState()
         val cropBorderWebtoon by readerPreferences.cropBordersWebtoon.collectAsState()
-        val isPagerType = ReadingMode.isPagerType(viewModel.getMangaReadingMode())
+        val readingMode = viewModel.getMangaReadingMode()
+        val effectiveMode = ReadingMode.fromPreference(readingMode)
+        val isPagerType = ReadingMode.isPagerType(readingMode)
 
         // SY -->
-        val readingMode = viewModel.getMangaReadingMode()
-        val isWebtoon = ReadingMode.WEBTOON.flagValue == readingMode
+        val isWebtoon = effectiveMode == ReadingMode.WEBTOON
         val cropBorderContinuousVertical by readerPreferences.cropBordersContinuousVertical.collectAsState()
         val cropEnabled = if (isPagerType) {
             cropBorderPaged
@@ -1157,9 +1158,7 @@ class ReaderActivity : BaseActivity() {
         // SY <--
 
         val verticalNavigatorModes by readerPreferences.verticalNavigator.collectAsState()
-        val verticalNavigator = verticalNavigatorModes.contains(
-            ReadingMode.fromPreference(viewModel.getMangaReadingMode()),
-        )
+        val verticalNavigator = verticalNavigatorModes.contains(effectiveMode)
         val verticalNavigatorOnLeft by readerPreferences.verticalNavigatorOnLeft.collectAsState()
         val verticalNavigatorHeight by readerPreferences.verticalNavigatorHeight.collectAsState()
 
@@ -1331,9 +1330,7 @@ class ReaderActivity : BaseActivity() {
             thumbnailModelForPage = thumbnailModelForPage,
             // SY <--
             enabledButtons = readerBottomButtons,
-            currentReadingMode = ReadingMode.fromPreference(
-                viewModel.getMangaReadingMode(resolveDefault = true),
-            ),
+            currentReadingMode = effectiveMode,
             dualPageSplitEnabled = dualPageSplitPaged,
             doublePages = state.doublePages,
             onClickChapterList = viewModel::openChapterListDialog,
