@@ -18,7 +18,12 @@ internal fun komgaReadInstant(raw: String?): Instant {
     }.getOrDefault(Instant.EPOCH)
 }
 
-internal data class RecentPosition(val position: Position, val pending: Boolean, val readAt: Long)
+internal data class RecentPosition(
+    val position: Position,
+    val pending: Boolean,
+    val readAt: Long,
+    val catalogOnly: Boolean = false,
+)
 
 internal data class ReconciledRecents<T>(val rows: List<T>, val localIds: Set<String>)
 

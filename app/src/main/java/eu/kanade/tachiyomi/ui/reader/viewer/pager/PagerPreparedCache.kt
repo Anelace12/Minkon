@@ -23,6 +23,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.PdfRenderPostProcess
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
+import okio.ByteString.Companion.decodeHex
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
@@ -106,6 +108,12 @@ class PagerPreparedPage(
     val decodedAhead: Boolean = false,
 ) {
     internal fun needsSplitSlot(page: ReaderPage): Boolean = splitSide != null && page !is InsertPage
+
+    // Physical-page prefetch may already have the compressed spread. It still
+    // needs a region decode when it becomes the second logical neighbour.
+    internal val pendingSplitDecode: Boolean
+        get() = splitSide != null && !layoutApplied && !decodedAhead && !isAnimated &&
+            source2 == null && source is Buffer
 }
 
 /**
@@ -217,6 +225,17 @@ class PagerPreparedCache(
     internal fun matchesDisplayedScan(page: ReaderPage, rendered: PageKey?, settings: String): Boolean =
         page.status == Page.State.Ready && rendered == key(page, null) && settings == enhancementKey()
 
+    /** Recheck the speculative request on the UI thread after the file was read on IO. */
+    internal fun canPublishSplitAhead(
+        page: ReaderPage,
+        chapter: ReaderChapter?,
+        requested: PageKey,
+        settings: String,
+        started: Long,
+    ): Boolean = retainHalves && generation == started && !layoutPending &&
+        page !is InsertPage && chapter != null && page.chapter === chapter && chapter.ownsTurnPage(page) &&
+        page.stream != null && requested.side != null && matchesDisplayedScan(page, requested, settings)
+
     /**
      * Komiho (2026-10-25): 「这一页正在算」的单飞表。
      *
@@ -239,6 +258,7 @@ class PagerPreparedCache(
         key: PageKey,
         enhancementKey: String,
         mine: CompletableDeferred<PagerPreparedPage?>,
+        promote: PagerPreparedPage? = null,
     ): CompletableDeferred<PagerPreparedPage?>? = synchronized(lock) {
         val request = InFlightKey(key, enhancementKey)
         val existing = inFlight[request]
@@ -246,7 +266,12 @@ class PagerPreparedCache(
         // A background producer can finish between the caller's miss and
         // registration. Do not let a second decode overwrite that result.
         get(key)?.takeIf { it.enhancementKey == enhancementKey }?.let {
-            return@synchronized CompletableDeferred<PagerPreparedPage?>(it)
+            if (it !== promote || !it.pendingSplitDecode) {
+                return@synchronized CompletableDeferred<PagerPreparedPage?>(it)
+            }
+            // Take the bytes and register the decoder under the same lock.
+            // A holder arriving afterwards must join instead of decoding again.
+            remove(key)
         }
         inFlight[request] = mine
         null
@@ -336,7 +361,7 @@ class PagerPreparedCache(
 }
 
 /**
- * 纯 Prepare 管线（无任何副作用），holder 与后台预热共用。
+ * holder 与后台预热共用。预热可在像素解码前报告宽图，由 viewer 验证并插页。
  *
  * C 方案分层：所有页都完成「通用预处理」（流物化 + 动图嗅探）；能无副作用完成布局
  * （process/merge 的纯分支）的页继续做背景选择 + 增强预解码（layoutApplied=true）；
@@ -367,7 +392,8 @@ object PagerPagePreparer {
         extraPage: ReaderPage?,
         viewHeight: Int,
         enhancementKey: String,
-        splitAhead: Boolean = false,
+        onWidePageAhead: (suspend () -> Unit)? = null,
+        staged: PagerPreparedPage? = null,
     ): PagerPreparedPage? {
         // Komiho (2026-11-04): 已渲染好的位图（PDF 渲染兜底页）直接产出结果，跳过
         // 「栅格化 → 编码成 WebP/JPEG → 再解码」的往返（实测省 250–470ms/页）。
@@ -426,16 +452,19 @@ object PagerPagePreparer {
         return withIOContext {
             try {
                 // C：整图一次性物化进内存 Buffer（共享分段），后续所有 peek/回放零重复 IO
-                val source1 = streamFn().use { Buffer().readFrom(it) }
+                val source1 = (staged?.source as? Buffer)?.clone() ?: streamFn().use { Buffer().readFrom(it) }
                 KomgaSplitResume.identify(splitImage, source1)
                 val source2 = extraPage?.stream?.invoke()?.use { Buffer().readFrom(it) }
                 // C：动图标志只嗅探一次，handleWideImage 等下游直接复用（旧实现会重复嗅探）
-                val isAnimated = ImageUtil.isAnimatedAndSupported(source1) ||
-                    (source2 != null && ImageUtil.isAnimatedAndSupported(source2))
+                val isAnimated = staged?.isAnimated ?: (
+                    ImageUtil.isAnimatedAndSupported(source1) ||
+                        (source2 != null && ImageUtil.isAnimatedAndSupported(source2))
+                    )
 
                 if (config.dualPageSplitActive) {
+                    val splitAhead = onWidePageAhead != null
                     if ((page is InsertPage || splitAhead) && !config.dualPageRotateToFit) {
-                        prepareSplit(viewer, page, source1, enhancementMode, enhancementKey, splitAhead)?.let {
+                        prepareSplit(viewer, page, source1, enhancementMode, enhancementKey, onWidePageAhead)?.let {
                             return@withIOContext it
                         }
                     }
@@ -447,6 +476,7 @@ object PagerPagePreparer {
                             source = source1,
                             source2 = null,
                             splitSide = splitSideFor(viewer, page),
+                            decodedAhead = splitAhead,
                             isAnimated = isAnimated,
                             background = null,
                             decodedBitmap = null,
@@ -610,14 +640,34 @@ object PagerPagePreparer {
         }
     }
 
-    /** Only the holder may register a split. An inserted half already has a slot. */
+    // Bounds alone can succeed on a truncated file. Leave ambiguous inputs to the
+    // regular holder, including otherwise readable files with nonstandard trailers.
+    private val jpegEnd = "ffd9".decodeHex()
+    private val pngEnd = "0000000049454e44ae426082".decodeHex()
+
+    internal suspend fun confirmSpread(
+        page: ReaderPage,
+        source: BufferedSource,
+        jpeg: Boolean,
+        width: Int,
+        height: Int,
+        onWidePageAhead: (suspend () -> Unit)?,
+    ): Boolean {
+        if (height <= 0 || width <= height) return false
+        if (onWidePageAhead != null && page !is InsertPage && source is Buffer) {
+            val end = if (jpeg) jpegEnd else pngEnd
+            if (source.size >= end.size && source.rangeEquals(source.size - end.size, end)) onWidePageAhead()
+        }
+        return true
+    }
+
     internal suspend fun prepareSplit(
         viewer: PagerViewer,
         page: ReaderPage,
         source: BufferedSource,
         enhancementMode: Int,
         enhancementKey: String,
-        ahead: Boolean = false,
+        onWidePageAhead: (suspend () -> Unit)? = null,
     ): PagerPreparedPage? {
         val config = viewer.config
         if (!config.dualPageSplitActive || config.dualPageRotateToFit || config.imageCropBorders ||
@@ -634,7 +684,10 @@ object PagerPagePreparer {
         val region: Rect?
         val filtered = ui.isEinkGrayscaleActive || gamma
         val (width, height) = ImageUtil.readImageSize { source.peek().inputStream() } ?: return null
-        if (width <= height) return null
+        // A joining holder waits for the shared bitmap. Publish the slot before
+        // either decoder runs so the next turn can already reach the second half.
+        if (!confirmSpread(page, source, jpeg, width, height, onWidePageAhead)) return null
+        val ahead = onWidePageAhead != null
         val start = SystemClock.uptimeMillis()
         if (filtered) {
             // Bound speculative work even before the decoder determines its sample size.

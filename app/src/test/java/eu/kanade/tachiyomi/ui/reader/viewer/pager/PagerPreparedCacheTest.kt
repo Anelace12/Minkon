@@ -242,6 +242,52 @@ class PagerPreparedCacheTest {
     }
 
     @Test
+    fun compressedSpreadIsPromotedOnceAndAJoiningHolderSharesTheBitmap() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.LEFT }, enhancementKey = { "same" })
+        val key = cache.key(ReaderPage(0), null)
+        val raw = preparedPage("same", splitSide = Side.LEFT, layoutApplied = false)
+        val decoded = half(16, Side.LEFT)
+        cache.retainSplitHistory(true)
+        cache.put(key, raw)
+        assertTrue(raw.pendingSplitDecode)
+        assertFalse(decoded.pendingSplitDecode)
+        assertFalse(preparedPage("same", layoutApplied = false).pendingSplitDecode)
+        assertFalse(preparedPage("same", splitSide = Side.LEFT, region = mockk()).pendingSplitDecode)
+        assertSame(raw, cache.beginInFlight(key, "same", CompletableDeferred())?.await())
+        val work = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(key, "same", work, promote = raw))
+        assertNull(cache.get(key))
+        val joining = cache.beginInFlight(key, "same", CompletableDeferred())
+        assertSame(work, joining)
+        cache.put(key, decoded)
+        cache.endInFlight(key, "same", decoded)
+        assertSame(decoded, joining?.await())
+        assertSame(decoded, cache.get(key))
+        // A late speculative task cannot remove a finished result for the same file.
+        assertSame(decoded, cache.beginInFlight(key, "same", CompletableDeferred(), promote = raw)?.await())
+        assertSame(decoded, cache.get(key))
+    }
+
+    @Test
+    fun changingSettingsDuringSplitPromotionRejectsBothTheProducerAndTheStagedBytes() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val page = ReaderPage(0)
+        val key = cache.key(page, null)
+        val raw = preparedPage("same", splitSide = Side.RIGHT, layoutApplied = false)
+        cache.put(key, raw)
+        val work = CompletableDeferred<PagerPreparedPage?>()
+        assertNull(cache.beginInFlight(key, "same", work, promote = raw))
+        cache.beginLayoutChange()
+        cache.finishLayoutChange()
+        val decoded = half(16, Side.RIGHT)
+        cache.put(key, decoded)
+        cache.endInFlight(key, "same", decoded)
+        assertNull(work.await())
+        assertNull(cache.get(key))
+        assertNull(cache.get(cache.key(page, null)))
+    }
+
+    @Test
     fun aHolderMayOnlyPromoteItsOwnLiveInputAndCannotInsertTheWrongSide() = runTest {
         val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
         val page = ReaderPage(0)

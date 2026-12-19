@@ -53,17 +53,34 @@ internal suspend fun ProgressJournal.unopenedDirectoryPosition(
     }
 }
 
-/** Apply after loading so preloaded chapters and newly fetched chapters use the same anchor. */
+/** The activity consumes the switch before the new viewer asks for its opening half.
+ * Keep the decision (including a null half) until this chapter actually draws. */
+internal class KomgaDirectoryOpen(private val chapter: ReaderChapter, private val half: String?) {
+    private val index = chapter.requestedPage
+    private var consumed = false
+
+    fun consume(target: ReaderChapter): Boolean {
+        if (consumed || target !== chapter) return false
+        consumed = true
+        return true
+    }
+
+    fun halfFor(current: ReaderChapter?): String? =
+        if (current === chapter && chapter.requestedPage == index) half else null
+}
+
+/** Resolve both the physical page and the optional local half from the same journal snapshot. */
 internal fun ReaderChapter.resumeFromDirectory(
     incognito: Boolean,
     catalogue: Position?,
+    readHalf: (Long) -> String? = { null },
     read: (String) -> BookProgress,
-) {
+): String? {
     val key = chapter.url
-    if (incognito || !key.startsWith(KomgaSource.BOOK_URL_PREFIX)) return
+    if (incognito || !key.startsWith(KomgaSource.BOOK_URL_PREFIX)) return null
     val parts = key.removePrefix(KomgaSource.BOOK_URL_PREFIX).split('/')
-    if (parts.size != 2 || parts.any { it.isBlank() }) return
-    val pages = pages?.takeIf { it.isNotEmpty() } ?: return
+    if (parts.size != 2 || parts.any { it.isBlank() }) return null
+    val pages = pages?.takeIf { it.isNotEmpty() } ?: return null
     val entry = read(key)
     // A seeded chapter can still have the database default last_page_read = 0.
     // Never take the conflicting remote position until the reader chooses it.
@@ -73,7 +90,7 @@ internal fun ReaderChapter.resumeFromDirectory(
         chapter.read -> Position(pages.size, completed = true)
         chapter.last_page_read > 0 -> Position(chapter.last_page_read + 1)
         else -> catalogue ?: entry.baseline
-    } ?: return
+    } ?: return null
     val target = if (position.completed) pages.lastIndex else position.page.coerceAtLeast(1) - 1
     val archive = pageLoader as? ArchivePageLoader
     if (archive != null) {
@@ -89,4 +106,6 @@ internal fun ReaderChapter.resumeFromDirectory(
         }
     }
     requestedPage = target.coerceIn(pages.indices)
+    if (requestedPage != target || !KomgaSplitResume.canResume(entry, fromStart = false)) return null
+    return chapter.id?.let(readHalf)
 }

@@ -51,6 +51,63 @@ class KomgaProgressDeliveryTest {
     }
 
     @Test
+    fun freshRecentGetCanReplaceOnlyAnExistingHintInItsOwnAccount() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val other = "komga://book/a/7"
+        val legacy = "komga://book/b/8"
+        journal.seedAll(mapOf(key to Position(2), other to Position(3)))
+        journal.withCatalogueRead("komga://book/b/") { request ->
+            for (id in listOf(legacy, other)) {
+                assertNull(journal.recentSnapshot(id, request, 6, refreshHint = true).refreshedFrom)
+            }
+            assertNull(journal.recentSnapshot(key, request, 0, refreshHint = true).refreshedFrom)
+            assertNull(journal.recentSnapshot(key, request, 6).refreshedFrom)
+            val refreshed = journal.recentSnapshot(key, request, 6, refreshHint = true)
+            assertEquals(Position(2), refreshed.refreshedFrom)
+            assertEquals(Position(6), refreshed.opening)
+        }
+        assertEquals(BookProgress(), journal.read(legacy))
+        assertEquals(Position(3), journal.read(other).openingPosition)
+        assertEquals(BookProgress(baseline = Position(6), catalogOnly = true), journal.read(key))
+    }
+
+    @Test
+    fun delayedRecentGetCannotUndoManualMarkOrLaterCatalogueRead() = runTest {
+        val prefix = "komga://book/b/"
+        val journal = ProgressJournal(journalContext())
+        journal.seedAll(mapOf(key to Position(2)))
+        journal.withCatalogueRead(prefix) { delayed ->
+            assertTrue(journal.mark(mapOf(key to Position())) {})
+            assertNull(journal.recentSnapshot(key, delayed, 6, refreshHint = true).refreshedFrom)
+            assertEquals(Position(), journal.read(key).openingPosition)
+        }
+        journal.withCatalogueRead(prefix) { delayed ->
+            journal.withCatalogueRead(prefix) { fresh ->
+                val accepted = journal.recentSnapshot(key, fresh, 7, refreshHint = true)
+                assertEquals(Position(), accepted.refreshedFrom)
+            }
+            assertNull(journal.recentSnapshot(key, delayed, 6, refreshHint = true).refreshedFrom)
+            assertEquals(Position(7), journal.read(key).openingPosition)
+        }
+    }
+
+    @Test
+    fun recentGetCannotReplaceARenderedPageOrPendingEdit() = runTest {
+        val journal = ProgressJournal(journalContext())
+        journal.seedAll(mapOf(key to Position(2)))
+        journal.withCatalogueRead("komga://book/b/") { request ->
+            for (page in listOf(2, 8)) {
+                journal.record(key, Position(page), scheduleNow = false)
+                val before = journal.read(key)
+                val recent = journal.recentSnapshot(key, request, 6, refreshHint = true)
+                assertNull(recent.refreshedFrom)
+                assertEquals(Position(page), recent.opening)
+                assertEquals(before, journal.read(key))
+            }
+        }
+    }
+
+    @Test
     fun recentRequestSeesOnlyItsOwnOverlappingDeliveryIncludingAConfirmedLostResponse() = runTest {
         val prefix = "komga://book/b/"
         val old = Position(6)

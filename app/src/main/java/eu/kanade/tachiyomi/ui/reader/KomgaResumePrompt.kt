@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +55,8 @@ internal class KomgaResumeSession {
     val retrying = MutableStateFlow<String?>(null)
     val retry = MutableStateFlow<Retry?>(null)
     val comparison = MutableStateFlow<ResumeComparison?>(null)
+    // Main thread. A deferred dialog can outlive a successfully resolved server jump.
+    var conflictingBook: String? = null
 
     suspend fun choosePosition(local: Position, server: Position, totalPages: Int): ResumeChoice {
         val request = ResumeComparison(local, server, totalPages)
@@ -106,7 +109,9 @@ internal fun ReaderActivity.observeKomgaResume(jump: (Int) -> Unit) {
                             }
                         }
                     }
-                    val conflicts = journal.conflicts(key)
+                    val conflicts = journal.conflicts(key).onEach { entry ->
+                        session.conflictingBook = if (entry == null) null else key
+                    }
                     combine(conflicts, session.deferred, viewModel.state, hudEditorVisible) { entry, deferred, state, hud ->
                         entry?.takeIf {
                             key !in deferred && !hud && state.dialog == null && !state.menuVisible &&
@@ -137,9 +142,11 @@ internal fun ReaderActivity.observeKomgaResume(jump: (Int) -> Unit) {
                             // would discard the local half the reader just chose to keep.
                             val pager = latest.viewer as? PagerViewer
                             val visible = pager?.currentPage as? InsertPage
-                            if (visible == null || visible.chapter !== latest.currentChapter ||
-                                visible.index != index || !pager.showsPage(visible)
-                            ) jump(index)
+                            if (visible != null && visible.chapter === latest.currentChapter &&
+                                visible.index == index && pager.showsPage(visible)
+                            ) return@prompt
+                            // Reopening the choice can still be decoding the previously drawn half.
+                            if (pager == null || !viewModel.restoreDrawnHalf(pager, index)) jump(index)
                         } else if (target != null && journal.read(key) == entry) {
                             session.defer(key)
                             viewModel.requestServerPage(key, entry, target, jump)

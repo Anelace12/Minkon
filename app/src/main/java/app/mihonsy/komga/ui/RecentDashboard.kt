@@ -29,7 +29,23 @@ internal data class DashboardRecent(
     val upload: Position? = null,
     /** Watch for a new conflict only for the edit awaiting verification at load time. */
     val checking: Position? = null,
+    /** Previous catalogue hint replaced by this live request, never restored from disk. */
+    val refreshedFrom: Position? = null,
 )
+
+/** A live response may replace only the exact catalogue hint in the local snapshot. */
+internal fun DashboardRecent.recentOpening(
+    local: RecentPosition?,
+    live: DashboardRecent?,
+    requestedAt: Long,
+): Position? {
+    if (local == null) return openingPosition
+    if (local.catalogOnly && !local.pending && local.readAt <= requestedAt &&
+        live != null && live.chapterUrl == chapterUrl && live.chapterId == chapterId &&
+        live.refreshedFrom == local.position
+    ) return live.openingPosition ?: local.position
+    return local.position
+}
 
 // A different server page may be a newer edit on another device. Only retire the
 // old baseline of an overlapping upload after that exact edit is acknowledged.
@@ -62,6 +78,9 @@ internal fun dashboardLayout(visible: Map<String, List<DashboardRecent>>): Dashb
 
 internal fun visibleDashboardLimits(ids: List<String>, limitFor: (String) -> Int): Map<String, Int> =
     ids.associateWith(limitFor).filterValues { it > 0 }
+
+// Each visible account can have a pending request. Evicting one cancels its only loader.
+internal fun recentCacheCapacity(accountCount: Int): Int = maxOf(16, accountCount)
 
 /** Do not skip a finished or unavailable last book to open an older one. */
 internal fun ResumeChapter.resumePage(visible: Boolean, position: Position? = null): Int? {

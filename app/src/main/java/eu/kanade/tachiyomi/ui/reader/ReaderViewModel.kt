@@ -63,6 +63,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.L2RPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.splitSideFor
@@ -557,6 +558,8 @@ class ReaderViewModel @JvmOverloads constructor(
 
     internal fun openingSplitToken(initial: String?): String? {
         if (manga?.source != KomgaSource.ID || incognitoMode) return null
+        // The last confirmed frame (and the launch intent) may still belong to the previous book.
+        directoryOpen?.let { return it.halfFor(getCurrentChapter()) }
         // A freshly drawn first half must win over a stale second-half intent after rotation.
         return KomgaSplitResume.opening(
             initial, savedState.contains("rendered_chapter_page"), savedState[KomgaSplitResume.SAVED_HALF],
@@ -945,6 +948,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val owner = manga
         var verifiedPosition: Position? = null
         var verifiedCount = 0
+        var directoryHalf: String? = null
         if (owner?.source == KomgaSource.ID) {
             val key = chapter.chapter.url
             val preloaded = chapter.state is ReaderChapter.State.Loaded
@@ -977,9 +981,11 @@ class ReaderViewModel @JvmOverloads constructor(
                         ?: KomgaNameCache.pageCount(chapter.chapter.memo)
                 }
                 (chapter.pageLoader as? KomgaPageLoader)?.reconcilePageCount(verifiedCount, preloaded, verifiedFile)
-                chapter.resumeFromDirectory(incognitoMode, fresh ?: state.value.komgaDirectoryProgress[key]?.position) {
-                    ProgressJournal(Injekt.get<Application>()).read(it)
-                }
+                val context = Injekt.get<Application>()
+                directoryHalf = chapter.resumeFromDirectory(
+                    incognitoMode, fresh ?: state.value.komgaDirectoryProgress[key]?.position,
+                    readHalf = { id -> if (fromDirectory) KomgaSplitResume.read(context, id) else null },
+                ) { ProgressJournal(context).read(it) }
             }
             // Resolve the actual starting page before queuing any image or its neighbors.
             if (refreshUnopened) (chapter.pageLoader as? KomgaPageLoader)?.select(chapter.requestedPage)
@@ -1035,7 +1041,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 if (chapterPos >= 0) directory.getOrNull(chapterPos + 1) else null,
             )
             chapterToDownload = downloadManagerHandle.cancelForReader(currentId)
-            directoryChapter = chapter.takeIf { fromDirectory }
+            directoryOpen = if (fromDirectory) KomgaDirectoryOpen(chapter, directoryHalf) else null
             verifiedPosition?.let { directoryChanges[chapterUrl] = ChapterDirectoryProgress(it, verifiedCount) }
             mutableState.installViewer(installed)
             installed
@@ -1086,13 +1092,10 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
-    private var directoryChapter: ReaderChapter? = null
+    private var directoryOpen: KomgaDirectoryOpen? = null
 
-    internal fun consumeDirectoryOpen(chapter: ReaderChapter): Boolean {
-        if (chapter !== directoryChapter || chapter !== getCurrentChapter()) return false
-        directoryChapter = null
-        return true
-    }
+    internal fun consumeDirectoryOpen(chapter: ReaderChapter): Boolean =
+        chapter === getCurrentChapter() && directoryOpen?.consume(chapter) == true
 
     fun loadNewChapterFromDialog(chapter: Chapter) {
         viewModelScope.launch {
@@ -1116,6 +1119,8 @@ class ReaderViewModel @JvmOverloads constructor(
 
         logcat { "Loading adjacent chapter" }
 
+        // A second directory switch can arrive before the previous target drew and flushed the old half.
+        if (fromDirectory) splitResume.flush()
         mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
         try {
             return withIOContext { loadChapter(loader, chapter, fromDirectory = fromDirectory).currChapter }
@@ -2617,8 +2622,23 @@ class ReaderViewModel @JvmOverloads constructor(
         val viewer = current.viewer ?: return
         if (current.currentChapter !== target.chapter) return
         val local = current.bookmarkPage?.takeIf { it.chapterId == target.chapter.chapter.id } ?: return
+        if (viewer is PagerViewer && restoreDrawnHalf(viewer, local.index)) return
         val page = target.chapter.pages?.getOrNull(local.index) ?: return
         viewer.moveToPage(page)
+    }
+
+    /** A distant server jump may already have recycled the local holder. Re-select its
+     * original slot only if this viewer still has the exact half that reached pre-draw. */
+    internal fun restoreDrawnHalf(pager: PagerViewer, index: Int): Boolean {
+        val current = state.value
+        if (pager !== current.viewer || current.activeBookmarkPage?.index != index) return false
+        val saved = savedState.get<String>(KomgaSplitResume.SAVED_HALF) ?: return false
+        val parent = current.currentChapter?.pages?.getOrNull(index) ?: return false
+        val half = pager.insertedHalf(parent) ?: return false
+        KomgaSplitResume.confirmedHalf(half, splitSideFor(pager, half), saved, savedState["rendered_chapter_page"])
+            ?: return false
+        pager.moveToPage(half)
+        return true
     }
 
     private fun commitRendered(page: ReaderPage, position: Position) {
@@ -2659,14 +2679,23 @@ class ReaderViewModel @JvmOverloads constructor(
         val choice = renderedProgress.confirmServer(page)
         if (!incognitoMode && manga?.source == KomgaSource.ID) {
             val pager = state.value.viewer as? PagerViewer
-            val half = if (page is InsertPage && pager != null && !position.completed && choice == null) {
-                KomgaSplitResume.token(page, splitSideFor(pager, page))
-            } else null
-            page.chapter.chapter.id?.let { splitResume.displayed(it, half) }
-            if (savedState.get<String>(KomgaSplitResume.SAVED_HALF) != half) {
-                savedState[KomgaSplitResume.SAVED_HALF] = half
+            val saved = savedState.get<String>(KomgaSplitResume.SAVED_HALF)
+            val half = when {
+                pager == null || position.completed || choice != null -> null
+                page is InsertPage -> KomgaSplitResume.token(page, splitSideFor(pager, page))
+                saved != null && directoryOpen == null && pager.config.doublePages && pager.config.dualPageSplit &&
+                    !pager.config.dualPageRotateToFit && pager.isCurrentItem(page to null) &&
+                    page.chapter.chapter.url != komgaResume.conflictingBook ->
+                    KomgaSplitResume.confirmedHalf(
+                        page, splitSideFor(pager is L2RPagerViewer, true, pager.config.dualPageInvert),
+                        saved, savedState["rendered_chapter_page"],
+                    )
+                else -> null
             }
+            page.chapter.chapter.id?.let { splitResume.displayed(it, half) }
+            if (saved != half) savedState[KomgaSplitResume.SAVED_HALF] = half
         }
+        if (directoryOpen != null && page.chapter === getCurrentChapter()) directoryOpen = null
         if (renderedProgress.repeatedSplitDraw(page) && choice == null) return
         val second = renderedProgress.displayedSecond(page)
         val anchorSecondNumber = renderedProgress.anchorSecondNumber(page)

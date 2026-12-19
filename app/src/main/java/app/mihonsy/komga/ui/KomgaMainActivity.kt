@@ -1065,7 +1065,9 @@ private fun KomgaMainScreen(
     val homeCache = rememberTabDataCache<HomeQuery, HomeSectionContent>(connectionOwner, 32)
     val homeScroll = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val dashboardLocalCache = rememberTabDataCache<DashboardQuery, DashboardLocal>(connectionOwner, 3)
-    val dashboardRemoteCache = rememberTabDataCache<RecentBooksQuery, RemoteRecents>(connectionOwner, 16)
+    val dashboardRemoteCache = rememberTabDataCache<RecentBooksQuery, RemoteRecents>(
+        connectionOwner, recentCacheCapacity(komgaConns.size),
+    )
     val dashboardScroll = rememberScrollState()
     var dashboardHistoryRevision by remember { mutableIntStateOf(0) }
     // Library tab also gets per-orientation column counts (read-only from
@@ -9371,7 +9373,10 @@ private suspend fun dashboardLocal(
             val entry = if (row.chapterUrl == client.bookUrl(id)) journal.read(row.chapterUrl) else null
             val position = entry?.openingPosition
                 ?: app.mihonsy.komga.data.sync.Position(row.lastPageRead.toInt() + 1, row.completed)
-            id to RecentPosition(position, entry?.pending != null, row.readAt?.time ?: 0L)
+            id to RecentPosition(
+                position, entry?.pending != null, row.readAt?.time ?: 0L,
+                catalogOnly = entry?.catalogOnly == true && entry.baseline != null,
+            )
         }.toMap()
         val fallback = recentHistory.map { row ->
             val book = KomgaNameCache.localBook(row)
@@ -9421,22 +9426,32 @@ private suspend fun dashboardRemote(
         }
         return series to KomgaDbBridge.ensureBook(client, manga.id, book, request = request)
     }
-    val serverRecents = mutableListOf<DashboardRecent>()
     var firstFailure: Exception? = null
-    books.forEach { book ->
-        val resolved = try {
-            resolve(book)
+    val resolvedBooks = books.mapNotNull { book ->
+        try {
+            book to resolve(book)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             if (firstFailure == null) firstFailure = failure
-            return@forEach
+            null
         }
+    }
+    // Another book's metadata may take seconds. Account for marks and uploads
+    // made while resolving the entire list before taking any opening positions.
+    val serverRecents = resolvedBooks.map { (book, resolved) ->
         val (series, chapter) = resolved
         val progress = if (chapter.url == client.bookUrl(book.id)) {
-            journal.recentSnapshot(chapter.url, request, book.readProgress?.page)
+            val history = storedById[book.id]
+            val remote = book.readProgress
+            journal.recentSnapshot(
+                chapter.url, request, remote?.page,
+                refreshHint = history != null && history.chapterId == chapter.id && history.chapterUrl == chapter.url &&
+                    (history.readAt?.time ?: 0L) <= requestedAt && !book.deleted && remote != null && !remote.completed &&
+                    (book.media.pagesCount <= 0 || remote.page <= book.media.pagesCount),
+            )
         } else null
-        serverRecents += DashboardRecent(
+        DashboardRecent(
             mangaId = chapter.mangaId,
             chapterId = chapter.id,
             title = KomgaTitles.recent(series, book, query.showTitles),
@@ -9448,6 +9463,7 @@ private suspend fun dashboardRemote(
             openingPosition = progress?.opening,
             upload = progress?.upload,
             checking = progress?.checking,
+            refreshedFrom = progress?.refreshedFrom,
         )
     }
     firstFailure?.let { cause ->
@@ -9613,8 +9629,9 @@ private fun rememberRemoteRecents(
         val original = if (localRow != null && localRow.chapterUrl != row.chapterUrl) {
             row.copy(chapterUrl = localRow.chapterUrl, chapterId = localRow.chapterId, mangaId = localRow.mangaId)
         } else row
+        val opening = (localRow ?: row).recentOpening(positions[id], live, remote?.requestedAt ?: 0L)
         original.copy(bookSummary = summary, upload = live?.upload, checking = live?.checking)
-            .atOpeningPosition(positions[id]?.position ?: row.openingPosition, summary?.readProgress?.page)
+            .atOpeningPosition(opening, summary?.readProgress?.page)
     }
     return if (failure != null) DashboardRows(items, failure) { retryTick++ } else DashboardRows(items)
 }

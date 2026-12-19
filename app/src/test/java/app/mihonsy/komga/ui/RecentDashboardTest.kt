@@ -11,11 +11,56 @@ import app.mihonsy.komga.data.KomgaException as ServerException
 import eu.kanade.tachiyomi.R
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
 import tachiyomi.domain.history.repository.ResumeChapter
 
 class RecentDashboardTest {
     private fun row(id: String, time: Long, page: Int = 0, total: Int = 4) =
         DashboardRecent(1L, 2L, id, page, total, time, chapterUrl = id)
+
+    @Test fun allSeventeenAccountsCanLoadRecentsWithoutEvictingTheFirstRequest() = runTest {
+        val accounts = (1..17).toList()
+        val cache = TabDataCache<Int, Int>(this, recentCacheCapacity(accounts.size))
+        val release = CompletableDeferred<Unit>()
+        val requests = accounts.map { account ->
+            async(start = CoroutineStart.UNDISPATCHED) {
+                cache.load(account, 1) {
+                    release.await()
+                    account
+                }
+            }
+        }
+        release.complete(Unit)
+        assertEquals(accounts, requests.awaitAll())
+        assertEquals(accounts, accounts.map { cache.current(it, 1) })
+        assertEquals(16, recentCacheCapacity(0))
+    }
+
+    @Test fun onlyTheConfirmedReplacementOfTheSameLocalHintChangesTheOpeningPage() {
+        val history = row("komga://book/a/7", 10, page = 2, total = 12)
+        val old = RecentPosition(Position(3), pending = false, readAt = 10, catalogOnly = true)
+        val live = history.copy(page = 5, openingPosition = Position(6), refreshedFrom = old.position)
+        val opening = history.recentOpening(old, live, requestedAt = 15)
+        assertEquals(Position(6), opening)
+        assertNull(live.atOpeningPosition(opening, remotePage = 6).serverPage)
+        for (local in listOf(
+            old.copy(pending = true), old.copy(catalogOnly = false), old.copy(readAt = 16),
+            old.copy(position = Position()), old.copy(position = Position(8)),
+        )) {
+            assertEquals(local.position, history.recentOpening(local, live, requestedAt = 15))
+        }
+        for (unconfirmed in listOf(
+            null, live.copy(refreshedFrom = null), live.copy(chapterId = 3),
+            live.copy(chapterUrl = "komga://book/b/7"),
+        )) {
+            assertEquals(old.position, history.recentOpening(old, unconfirmed, requestedAt = 15))
+        }
+        assertEquals(Position(6), live.recentOpening(null, live, requestedAt = 15))
+    }
 
     @Test fun aManualUnreadOrCompletedMarkSuppressesStaleDiskProgressBeforeHistoryArrives() {
         val stale = row("book", 10, page = 5, total = 12)

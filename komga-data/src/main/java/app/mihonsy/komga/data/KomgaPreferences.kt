@@ -238,9 +238,10 @@ class KomgaPreferences(context: Context) {
     // 自动迁移成单条连接（无感升级，旧用户不丢配置）。
     private val json = Json { ignoreUnknownKeys = true }
 
+    @Volatile
     private var migrated = false
 
-    private class ConnectionSnapshot(val raw: String, val connections: List<KomgaConnection>)
+    private class ConnectionSnapshot(val raw: String, val decoded: Lazy<List<KomgaConnection>>)
 
     @Volatile
     private var connectionSnapshot: ConnectionSnapshot? = null
@@ -254,17 +255,34 @@ class KomgaPreferences(context: Context) {
 
     fun connections(): List<KomgaConnection> {
         ensureMigrated()
+        while (true) {
+            val cached = connectionSnapshot
+            if (cached != null && cached.decoded.isInitialized() && cached.raw == prefs.getString(KEY_CONNECTIONS, null)) {
+                return cached.decoded.value
+            }
+            val snapshot = currentSnapshot() ?: return emptyList()
+            val decoded = snapshot.decoded.value
+            // A restore or sign-out may have replaced the list while decryption was in flight.
+            if (snapshot.raw == prefs.getString(KEY_CONNECTIONS, null)) return decoded
+        }
+    }
+
+    // Publish the lazy value before touching the keystore. Warm-up and the first
+    // composition share the work, but a restored account list need not wait for it.
+    @Synchronized
+    private fun currentSnapshot(): ConnectionSnapshot? {
         val raw = prefs.getString(KEY_CONNECTIONS, null)
         if (raw.isNullOrBlank()) {
             connectionSnapshot = null
-            return emptyList()
+            return null
         }
-        connectionSnapshot?.let { if (it.raw == raw) return it.connections }
-        val decoded = runCatching { json.decodeFromString<List<KomgaConnection>>(raw) }
-            .getOrDefault(emptyList())
-            .map { it.decryptCredentials() }
-        connectionSnapshot = ConnectionSnapshot(raw, decoded)
-        return decoded
+        connectionSnapshot?.let { if (it.raw == raw) return it }
+        val decoded = lazy {
+            runCatching { json.decodeFromString<List<KomgaConnection>>(raw) }
+                .getOrDefault(emptyList())
+                .map { it.decryptCredentials() }
+        }
+        return ConnectionSnapshot(raw, decoded).also { connectionSnapshot = it }
     }
 
     var activeConnectionId: String
@@ -323,17 +341,27 @@ class KomgaPreferences(context: Context) {
             .apply()
     }
 
-    private fun persist(list: List<KomgaConnection>) {
+    private fun persist(list: List<KomgaConnection>, editor: SharedPreferences.Editor = prefs.edit()) {
         val encoded = json.encodeToString(list.map { it.encryptCredentials() })
-        connectionSnapshot = ConnectionSnapshot(encoded, list.toList())
-        prefs.edit().putString(KEY_CONNECTIONS, encoded).apply()
+        connectionSnapshot = ConnectionSnapshot(encoded, lazyOf(list.toList()))
+        editor.putString(KEY_CONNECTIONS, encoded).apply()
     }
 
-    @Synchronized
     private fun ensureMigrated() {
         if (migrated) return
-        migrated = true
-        if (prefs.contains(KEY_CONNECTIONS)) return
+        // A second preferences instance can be opened by backup during startup.
+        // Keep a failed conversion retryable and publish all legacy changes at once.
+        if (!prefs.contains(KEY_CONNECTIONS)) {
+            synchronized(migrationLock) {
+                if (!migrated && !prefs.contains(KEY_CONNECTIONS)) migrateLegacyConnection()
+                migrated = true
+            }
+        } else {
+            migrated = true
+        }
+    }
+
+    private fun migrateLegacyConnection() {
         val bu = prefs.getString(KEY_BASE_URL, "").orEmpty()
         if (bu.isNotBlank()) {
             val conn = KomgaConnection(
@@ -345,15 +373,14 @@ class KomgaPreferences(context: Context) {
                 username = username,
                 password = password,
             )
-            persist(listOf(conn))
-            activeConnectionId = conn.id
             // 迁移后清除遗留的明文凭据旧键（api_key/username/password），避免明文残留；
             // 非敏感的 base_url / auth_type 保留不动。
-            prefs.edit()
+            val editor = prefs.edit()
+                .putString(KEY_ACTIVE_CONNECTION_ID, conn.id)
                 .remove(KEY_API_KEY)
                 .remove(KEY_USERNAME)
                 .remove(KEY_PASSWORD)
-                .apply()
+            persist(listOf(conn), editor)
         }
     }
 
@@ -418,6 +445,7 @@ class KomgaPreferences(context: Context) {
         set(v) = prefs.edit().putBoolean(KEY_SHOW_TITLES, v).apply()
 
     companion object {
+        private val migrationLock = Any()
         @Volatile private var lastPlatformNightMode: Int? = null
 
         /**

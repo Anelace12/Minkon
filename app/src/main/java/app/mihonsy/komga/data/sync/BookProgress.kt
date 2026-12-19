@@ -219,10 +219,28 @@ class ProgressJournal(private val context: Context) {
         val opening: Position?,
         val upload: Position?,
         val checking: Position?,
+        val refreshedFrom: Position? = null,
     )
 
-    internal fun recentSnapshot(key: String, request: CatalogueRead, remotePage: Int?): RecentSnapshot = synchronized(lock) {
+    internal fun recentSnapshot(
+        key: String,
+        request: CatalogueRead,
+        remotePage: Int?,
+        refreshHint: Boolean = false,
+    ): RecentSnapshot = synchronized(lock) {
         val current = read(key)
+        // A chapter from older versions can have real history without a journal entry.
+        // Only advance a known catalogue hint, under the same lock as marks and newer GETs.
+        val previous = current.baseline
+        if (refreshHint && remotePage != null && remotePage > 0 &&
+            previous != null && current.catalogOnly && current.localPosition == null &&
+            current.conflict == null && current.sending == null &&
+            request in catalogueReads && key.startsWith(request.prefix) && key !in request.superseded
+        ) {
+            val next = Position(remotePage)
+            seedAll(mapOf(key to next), request)
+            return@synchronized RecentSnapshot(next, null, null, refreshedFrom = previous)
+        }
         val replaced = remotePage != null && (
             current.pending != null && current.baseline?.page == remotePage ||
                 request.deliveries[key]?.covers(current.baseline, remotePage) == true

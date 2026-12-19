@@ -2,13 +2,20 @@ package eu.kanade.tachiyomi.ui.reader
 
 import app.mihonsy.komga.data.download.KomgaDownloadEntry
 import app.mihonsy.komga.data.sync.BookProgress
-import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
-import okio.Buffer
 import app.mihonsy.komga.data.sync.Position
+import eu.kanade.tachiyomi.data.database.models.ChapterImpl
+import eu.kanade.tachiyomi.ui.reader.loader.ArchivePageLoader
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import io.mockk.every
+import io.mockk.mockk
+import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.util.system.ImageUtil.Side
@@ -73,6 +80,72 @@ class KomgaSplitResumeTest {
         assertNull(KomgaSplitResume.opening("old", true, null))
         assertEquals("new", KomgaSplitResume.opening(null, true, "new"))
         assertEquals("new", KomgaSplitResume.opening("old", true, "new"))
+    }
+
+    @Test
+    fun wholeLandscapeImageCanOnlyKeepTheSamePreviouslyDrawnPortraitHalf() {
+        val archive = mockk<ArchivePageLoader>()
+        every { archive.komgaSplitEdition } returns "edition-1"
+        val chapter = ReaderChapter(ChapterImpl().apply { id = 42L }).apply { pageLoader = archive }
+        val pages = List(12) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val page = pages[7]
+        KomgaSplitResume.identify(page.renderIdentity, Buffer().writeUtf8("wide-page"))
+        val saved = requireNotNull(KomgaSplitResume.token(InsertPage(page), Side.LEFT))
+        val frame = longArrayOf(42L, 7L, 0L)
+        fun retained(side: Side = Side.LEFT, previous: LongArray? = frame) =
+            KomgaSplitResume.confirmedHalf(page, side, saved, previous)
+
+        assertEquals(saved, retained())
+        assertNull(retained(Side.RIGHT))
+        assertNull(retained(previous = null))
+        assertNull(retained(previous = longArrayOf(41L, 7L)))
+        assertNull(retained(previous = longArrayOf(42L, 6L)))
+        every { archive.komgaSplitEdition } returns "edition-2"
+        assertNull(retained())
+        every { archive.komgaSplitEdition } returns "edition-1"
+        page.resetForReplacement()
+        assertNull(retained())
+        KomgaSplitResume.identify(page.renderIdentity, Buffer().writeUtf8("new-image"))
+        assertNull(retained())
+    }
+
+    @Test
+    fun cancellingADistantServerJumpCanRestoreOnlyTheHalfActuallyDrawn() {
+        val archive = mockk<ArchivePageLoader>()
+        every { archive.komgaSplitEdition } returns "edition-1"
+        val chapter = ReaderChapter(ChapterImpl().apply { id = 42L }).apply { pageLoader = archive }
+        val pages = List(12) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val parent = pages[7]
+        val half = InsertPage(parent)
+        val remote = pages[1]
+        val frame = longArrayOf(42L, 7L, 0L)
+        val progress = RenderedPageProgress()
+        KomgaSplitResume.identify(parent.renderIdentity, Buffer().writeUtf8("wide-page"))
+        progress.select(parent, null)
+        assertEquals(Position(8), progress.render(parent, null))
+        // The insert is preloaded but has never been selected or drawn.
+        assertNull(progress.render(half, null))
+        assertNull(KomgaSplitResume.confirmedHalf(half, Side.LEFT, null, frame))
+        assertEquals(Position(8), progress.select(half, null))
+        val saved = requireNotNull(KomgaSplitResume.token(half, Side.LEFT))
+        val conflict = BookProgress(pending = Position(8), conflict = Position(2))
+        assertNull(progress.requestServer(remote, conflict))
+        assertNull(progress.select(remote, null))
+        progress.invalidate(half)
+        assertSame(remote, progress.cancelServer())
+        assertNull(progress.render(remote, null))
+        assertNull(progress.confirmServer(remote))
+
+        // Re-selecting local while the returning holder is still loading must retain its side.
+        assertEquals(saved, KomgaSplitResume.confirmedHalf(half, Side.LEFT, saved, frame))
+        assertNull(progress.select(half, null))
+        assertEquals(saved, KomgaSplitResume.confirmedHalf(half, Side.LEFT, saved, frame))
+        assertNull(KomgaSplitResume.confirmedHalf(half, Side.RIGHT, saved, frame))
+        assertEquals(Position(8), progress.render(half, null))
+        parent.stream = { byteArrayOf(1).inputStream() }
+        assertNull(KomgaSplitResume.confirmedHalf(half, Side.LEFT, saved, frame))
     }
 
     @Test

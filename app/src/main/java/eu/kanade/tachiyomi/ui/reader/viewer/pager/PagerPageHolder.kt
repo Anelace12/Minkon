@@ -77,6 +77,9 @@ class PagerPageHolder(
     override val item
         get() = page to extraPage
 
+    // The same (page, null) can mean a half in portrait and a whole spread in landscape.
+    internal val splitLayout = viewer.config.dualPageSplitActive && !viewer.config.dualPageRotateToFit
+
     /**
      * Loading progress bar to indicate the current progress.
      */
@@ -464,8 +467,8 @@ class PagerPageHolder(
             if (settingsChanged(result.enhancementKey)) return@withLock
             if (failures.current != null || page.status is Page.State.Error || extraPage?.status is Page.State.Error) return@withLock
             if (result.splitSide != null && result.splitSide != key.side) return@withLock
-            // Only a real holder can publish the second slot. A cached half may
-            // outlive that slot regardless of which path originally produced it.
+            // A cached half may outlive a slot announced by read-ahead. Restore
+            // it here if needed, including older results without an announcement.
             if (result.needsSplitSlot(page)) viewer.onPageSplit(page, key.first)
             if (result.decodedHalf != null) {
                 logSplit {

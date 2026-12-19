@@ -85,9 +85,29 @@ internal class KomgaSplitResume(private val save: (Long, String?) -> Unit) {
         }
 
         fun token(page: InsertPage, side: ImageUtil.Side): String? {
-            if (page.chapter.pages?.getOrNull(page.index) !== page.parent || page.stream !== page.parent.stream) return null
-            val digest = page.parent.renderIdentity.splitDigest ?: return null
-            return token(edition(page.parent), page.index, side, digest)
+            if (page.chapter !== page.parent.chapter || page.stream !== page.parent.stream) return null
+            return physicalToken(page.parent, side)
+        }
+
+        // A whole-page layout or a cancelled jump can reuse an actual draw. A decoded
+        // neighbour, an intent or a reversed reading order cannot establish a new half.
+        fun confirmedHalf(
+            page: ReaderPage,
+            secondSide: ImageUtil.Side,
+            saved: String?,
+            frame: LongArray?,
+        ): String? {
+            if (saved == null || frame == null || frame.size < 2 || frame[0] != page.chapter.chapter.id ||
+                frame[1] != page.index.toLong()
+            ) return null
+            val current = if (page is InsertPage) token(page, secondSide) else physicalToken(page, secondSide)
+            return saved.takeIf { it == current }
+        }
+
+        private fun physicalToken(page: ReaderPage, side: ImageUtil.Side): String? {
+            if (page.chapter.pages?.getOrNull(page.index) !== page) return null
+            val digest = page.renderIdentity.splitDigest ?: return null
+            return token(edition(page), page.index, side, digest)
         }
 
         // No URLs, book IDs or filenames in preferences or intents. A different

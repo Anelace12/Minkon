@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 import android.graphics.Color
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -14,14 +15,18 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import okio.Buffer
+import okio.ByteString.Companion.decodeHex
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.core.common.util.system.ImageUtil.Side
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 
@@ -128,6 +133,133 @@ class PagerSplitTest {
     }
 
     private fun PagerViewerAdapter.halves() = joinedItems.mapNotNull { it.first as? InsertPage }
+
+    @Test
+    fun onlyAnUnsplitAdjacentPredecessorCanRedirectAnActualBackTurn() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
+            val book = chapter(12, 4)
+            setChapters(ViewerChapters(book, prev, next), false)
+            val (first, second, third) = book.pages!!
+            assertEquals(second, unresolvedPrevious(third, second))
+            assertEquals(null, unresolvedPrevious(first, second))
+            assertEquals(null, unresolvedPrevious(third, first))
+            assertEquals(null, unresolvedPrevious(third, next.pages!![1]))
+            assertEquals(null, unresolvedPrevious(third, chapter(12, 4).pages!![1]))
+            assertEquals(null, unresolvedPrevious(InsertPage(third), second))
+            every { viewer.config.dualPageRotateToFit } returns true
+            assertEquals(null, unresolvedPrevious(third, second))
+            every { viewer.config.dualPageRotateToFit } returns false
+            val half = InsertPage(second)
+            onPageSplit(second, half)
+            assertEquals(null, unresolvedPrevious(third, second))
+            assertEquals(null, unresolvedPrevious(third, half))
+        }
+    }
+
+    @Test
+    fun changingToDoublePagesMapsAnInsertBackToItsParentInEitherReadingDirection() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
+            val book = chapter(12, 12)
+            val chapters = ViewerChapters(book, null, null)
+            setChapters(chapters, false)
+            val pages = book.pages!!
+            pages.forEach { onPageSplit(it, InsertPage(it)) }
+            val parent = pages[3]
+            val selected = halves().single { it.parent === parent }
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === selected }
+            every { viewer.config.dualPageSplitActive } returns false
+            every { viewer.config.doublePages } returns true
+            setChapters(chapters, false)
+            val target = joinedItems.indexOfFirst { it.first === parent || it.second === parent }
+            assertNotEquals(-1, target)
+            assertEquals(emptyList<InsertPage>(), halves())
+            verify { viewer.pager.setCurrentItem(target, false) }
+        }
+    }
+
+    @Test
+    fun nextHalfIsSelectableWhileTheHolderStillAwaitsTheSharedBitmap() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
+            val book = chapter(4, 3)
+            setChapters(ViewerChapters(book, prev, next), false)
+            val target = book.pages!![1]
+            target.status = Page.State.Ready
+            target.stream = { byteArrayOf().inputStream() }
+            onPageSplit(book.first, InsertPage(book.first))
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === book.first }
+            assertEquals(target, secondSplitNeighbour(book.first, true))
+            val cache = PagerPreparedCache(splitSide = { if (rtl) Side.RIGHT else Side.LEFT }, enhancementKey = { "gray" })
+            cache.retainSplitHistory(true)
+            val key = cache.key(target, null)
+            val started = cache.generation
+            val pending = CompletableDeferred<PagerPreparedPage?>()
+            assertEquals(null, cache.beginInFlight(key, "gray", pending))
+            val waiter = cache.beginInFlight(key, "gray", CompletableDeferred())
+            runTest {
+                val source = Buffer().write("ffd8ffd9".decodeHex())
+                PagerPagePreparer.confirmSpread(target, source, true, 4992, 3328) {
+                    if (cache.canPublishSplitAhead(target, currentChapter, key, "gray", started) && canSplit(target)) {
+                        onPageSplit(target, InsertPage(target))
+                    }
+                }
+                assertEquals(4L, source.size)
+                assertEquals(false, waiter?.isCompleted)
+                val position = joinedItems.indexOfFirst { it.first === target }
+                val step = if (rtl) -1 else 1
+                assertEquals(target, (joinedItems[position + step].first as? InsertPage)?.parent)
+                assertEquals(book.last, joinedItems[position + 2 * step].first)
+                cache.endInFlight(key, "gray")
+            }
+        }
+    }
+
+    @Test
+    fun readAheadCannotPublishAStaleSplitAfterSettingsTrimOrReplacement() {
+        val page = current.first.apply {
+            status = Page.State.Ready
+            stream = { byteArrayOf().inputStream() }
+        }
+        val cache = PagerPreparedCache(splitSide = { Side.LEFT }, enhancementKey = { "gray" })
+        cache.retainSplitHistory(true)
+        val key = cache.key(page, null)
+        val started = cache.generation
+        assertEquals(true, cache.canPublishSplitAhead(page, current, key, "gray", started))
+        assertEquals(false, cache.canPublishSplitAhead(page, next, key, "gray", started))
+        assertEquals(false, cache.canPublishSplitAhead(page, current, key, "old", started))
+        page.status = Page.State.Queue
+        assertEquals(false, cache.canPublishSplitAhead(page, current, key, "gray", started))
+        page.status = Page.State.Ready
+        cache.clear()
+        cache.retainSplitHistory(true)
+        assertEquals(false, cache.canPublishSplitAhead(page, current, key, "gray", started))
+        cache.beginLayoutChange()
+        cache.finishLayoutChange()
+        cache.retainSplitHistory(true)
+        assertEquals(false, cache.canPublishSplitAhead(page, current, key, "gray", cache.generation))
+        val latest = cache.key(page, null)
+        page.resetForReplacement()
+        page.stream = { byteArrayOf().inputStream() }
+        page.status = Page.State.Ready
+        assertEquals(false, cache.canPublishSplitAhead(page, current, latest, "gray", cache.generation))
+    }
+
+    @Test
+    fun onlyWideFirstHalvesWithACompleteTrailerAreAnnouncedBeforeDecode() = runTest {
+        val jpeg = Buffer().write("ffd8ffd9".decodeHex())
+        val png = Buffer().write("89504e470000000049454e44ae426082".decodeHex())
+        var announced = 0
+        val announce: suspend () -> Unit = { announced++ }
+        val page = current.first
+        PagerPagePreparer.confirmSpread(page, jpeg, true, 300, 300, announce)
+        PagerPagePreparer.confirmSpread(page, jpeg, true, 300, 0, announce)
+        PagerPagePreparer.confirmSpread(page, Buffer(), true, 400, 300, announce)
+        PagerPagePreparer.confirmSpread(page, png, true, 400, 300, announce)
+        PagerPagePreparer.confirmSpread(page, jpeg, false, 400, 300, announce)
+        PagerPagePreparer.confirmSpread(InsertPage(page), jpeg, true, 400, 300, announce)
+        assertEquals(0, announced)
+        PagerPagePreparer.confirmSpread(page, png, false, 400, 300, announce)
+        assertEquals(1, announced)
+    }
 
     @Test
     fun togglingOffThenOnInsideSettingsKeepsTheLiveSlotEvenDuringAChapterUpdate() = runTest {

@@ -160,6 +160,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
      * Returns the current position of the given [view] on the adapter.
      */
     override fun getItemPosition(view: Any): Int {
+        if (view is PagerPageHolder && view.splitLayout != splitting) return POSITION_NONE
         if (view is PositionableView) {
             val position = joinedItems.indexOf(view.item)
             if (position != -1) {
@@ -180,6 +181,16 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
     internal fun canSplit(page: ReaderPage): Boolean =
         splitting && page !is InsertPage && !splitPages.containsKey(page) && page.chapter.ownsTurnPage(page) &&
             joinedItems.any { it.first === page }
+
+    /** A user going back one slot wants the last half of the previous image.
+     * Before its file arrives that image has just one, provisional slot. */
+    internal fun unresolvedPrevious(from: ReaderItem?, to: ReaderItem): ReaderPage? {
+        if (!splitting || from !is ReaderPage || to !is ReaderPage || from is InsertPage || to is InsertPage ||
+            from.index != to.index + 1 || from.chapter !== currentChapter || to.chapter !== currentChapter ||
+            splitPages.containsKey(to) || !from.chapter.ownsTurnPage(from) || !to.chapter.ownsTurnPage(to)
+        ) return null
+        return to
+    }
 
     /** Follow the actual slots, including inserts. An undiscovered spread can move
      * the second slot, so never speculate past the adjacent physical image. */
@@ -349,6 +360,9 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
             else -> oldCurrent?.first ?: return
         }
 
+        // A removed insert has no numeric equivalent after pairing. Locate its
+        // physical page in either side of the new spread before reattaching the listener.
+        val anchor = if (newPage is InsertPage && !splitting) newPage.parent else newPage
         val index = when {
             newPage is ChapterTransition && joinedItems.none { it.first == newPage || it.second == newPage } -> {
                 val filteredPages = joinedItems.filter {
@@ -362,7 +376,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
                 }
                 joinedItems.indexOfFirst { it.first == page || it.second == page }
             }
-            else -> joinedItems.indexOfFirst { it.first == newPage || it.second == newPage }
+            else -> joinedItems.indexOfFirst { it.first == anchor || it.second == anchor }
         }
 
         if (index >= 0) viewer.pager.setCurrentItem(index, false)
