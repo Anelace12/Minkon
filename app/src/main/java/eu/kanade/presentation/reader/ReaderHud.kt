@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,7 +62,6 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderHudLayout
 import kotlinx.coroutines.awaitCancellation
 import tachiyomi.core.common.preference.Preference
 import java.util.Date
-import kotlin.math.ceil
 
 /** Parsing a custom layout on every page selection would repeat work unrelated to the page. */
 @Composable
@@ -272,6 +272,11 @@ internal fun HudBand(
             List(3) { col -> layout.items.filter { it.visible && it.slot.ordinal == row * 3 + col } }
         }
         val items = remember(columns) { columns.flatten() }
+        val pageAtMinimum = remember(items) { items.indexOfFirst { it.field == HudField.PAGE && it.size == 8 } }
+        val pageMeasurer = if (pageAtMinimum < 0 && items.any { it.field == HudField.PAGE }) {
+            rememberTextMeasurer(cacheSize = 1)
+        } else null
+        val textStyle = LocalTextStyle.current
         Layout(
             content = { for (item in items) HudCell(item, values(item.field), wifi, background) },
             modifier = modifier.background(background).fillMaxWidth().padding(
@@ -286,23 +291,37 @@ internal fun HudBand(
             val gap = 4.dp.roundToPx()
             val wanted = IntArray(children.size) { children[it].maxIntrinsicWidth(height) }
             val starts = intArrayOf(0, columns[0].size, columns[0].size + columns[1].size)
-            fun preferred(col: Int) = hudItemsWidth(wanted, gap, starts[col], columns[col].size)
-            fun counter(col: Int): Int {
+            val preferred = IntArray(3) { col -> hudItemsWidth(wanted, gap, starts[col], columns[col].size) }
+            val counter = IntArray(3) { col ->
                 val index = columns[col].indexOfFirst { it.field == HudField.PAGE }
-                return if (index < 0) 0 else wanted[starts[col] + index]
+                if (index < 0) 0 else wanted[starts[col] + index]
             }
-            val widths = hudBandWidths(
-                width, gap, preferred(0), preferred(1), preferred(2),
-                centerHasPage = counter(1) > 0, leftPage = counter(0), rightPage = counter(2),
+            fun allocate(minimum: Int) = hudBandWidths(
+                width, gap, preferred[0], preferred[1], preferred[2],
+                centerHasPage = counter[1] > 0, leftPage = counter[0], rightPage = counter[2],
+                minimumPage = minimum,
             )
-            val room = intArrayOf(widths.left, widths.center, widths.right)
+            var widths = allocate(0)
+            // All copies have the same 8sp text. Only measure it if a column or its status
+            // labels could squeeze the counter. Scaling the preferred width misses font
+            // hinting and Android's non-linear text scaling.
+            val minimum = when {
+                pageAtMinimum >= 0 -> wanted[pageAtMinimum]
+                pageMeasurer != null && columns.indices.any { col ->
+                    val room = widths[col]
+                    preferred[col] > room && counter[col] > room - room / 3
+                } -> pageMeasurer.measure(
+                    values(HudField.PAGE),
+                    style = textStyle.copy(fontSize = 8.sp, letterSpacing = 0.sp, lineHeight = 11.sp),
+                    maxLines = 1,
+                ).size.width
+                else -> 0
+            }
+            if (minimum > 0 && columns.indices.any { minOf(counter[it], minimum) > widths[it] }) {
+                widths = allocate(minimum)
+            }
             for (col in columns.indices) {
-                val start = starts[col]
-                val page = columns[col].firstOrNull { it.field == HudField.PAGE }
-                // Android may scale large and small sp values differently.
-                val minimum = if (page == null || columns[col].size == 1) 0
-                    else ceil(counter(col) * (8.sp.toPx() / page.size.sp.toPx())).toInt()
-                fitHudItems(columns[col], room[col], gap, wanted, start, minimum)
+                fitHudItems(columns[col], widths[col], gap, wanted, starts[col], minimum)
             }
             val cells = children.mapIndexed { i, child ->
                 child.measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = wanted[i]))
@@ -310,7 +329,7 @@ internal fun HudBand(
             // Auto-sized text can be narrower than its allowance. Align what is actually drawn.
             val positions = IntArray(cells.size) { cells[it].width }
             for (col in columns.indices) {
-                positionHudItems(positions, col, width, gap, starts[col], columns[col].size)
+                positionHudItems(positions, col, width, gap, starts[col], columns[col].size, widths)
             }
             layout(width, height) {
                 cells.forEachIndexed { i, cell ->
@@ -323,7 +342,23 @@ internal fun HudBand(
 
 internal fun hudColor(rgb: Int) = Color(rgb or 0xFF000000.toInt())
 
-internal data class HudBandWidths(val left: Int, val center: Int, val right: Int)
+internal data class HudBandWidths(val left: Int, val center: Int, val right: Int) {
+    operator fun get(col: Int) = when (col) {
+        0 -> left
+        1 -> center
+        else -> right
+    }
+
+    // A counter beside a second copy may force the middle off its anchor. Move it
+    // only far enough to clear the edge, reducing the gap before clipping digits.
+    fun centerStart(free: Int, gap: Int): Int {
+        val space = free - left - right
+        val gutter = minOf(gap, if (left > 0 && right > 0) space / 2 else space)
+        val start = if (left > 0) left + gutter else 0
+        val end = if (right > 0) free - right - gutter else free
+        return (free / 2).coerceIn(start, end)
+    }
+}
 
 /** Keep the center anchored even when a long title is opposite a small battery indicator. */
 internal fun hudBandWidths(
@@ -335,16 +370,37 @@ internal fun hudBandWidths(
     centerHasPage: Boolean,
     leftPage: Int = 0,
     rightPage: Int = 0,
+    minimumPage: Int = 0,
 ): HudBandWidths {
-    if (center == 0) {
-        val room = if (left == 0 || right == 0) width else (width - gap).coerceAtLeast(0)
+    val minLeft = minOf(leftPage, minimumPage)
+    val minRight = minOf(rightPage, minimumPage)
+    val minCenter = if (centerHasPage) minOf(center, minimumPage) else 0
+    val edges = minLeft + minRight
+    val widest = maxOf(minLeft, minRight)
+    val maxCenter = if (widest == 0) width else width - 2 * (widest + gap)
+    if (minCenter > 0 && maxCenter < minCenter) {
+        if (edges + minCenter <= width) return HudBandWidths(minLeft, minCenter, minRight)
+        // If even gapless copies won't fit, keep both edges if possible, otherwise
+        // prefer one complete centered counter to two or three truncated copies.
+        if (minLeft == 0 || minRight == 0 || edges > width) {
+            return HudBandWidths(0, minOf(center, width), 0)
+        }
+    }
+    if (edges > width) {
+        return if (minLeft > 0 && (minLeft <= width || minRight == 0)) {
+            HudBandWidths(minOf(left, width), 0, 0)
+        } else HudBandWidths(0, 0, minOf(right, width))
+    }
+    val centerTooSmall = widest > 0 && minCenter == 0 && maxCenter < minOf(center, 3 * gap)
+    if (center == 0 || maxCenter < minCenter || centerTooSmall) {
+        val room = if (left == 0 || right == 0) width else maxOf(edges, width - gap)
         // A counter can borrow space from a long title opposite it, in either reading direction.
         val split = when {
             rightPage == 0 -> maxOf(room / 2, minOf(leftPage, room * 2 / 3))
             leftPage == 0 -> minOf(room / 2, room - minOf(rightPage, room * 2 / 3))
             else -> room / 2
         }
-        val l = minOf(left, maxOf(split, room - right))
+        val l = minOf(left, maxOf(split, room - right)).coerceIn(minLeft, room - minRight)
         return HudBandWidths(l, 0, minOf(right, room - l))
     }
     // Give a double-page counter up to half the band even with long titles on both sides.
@@ -354,7 +410,7 @@ internal fun hudBandWidths(
         centerHasPage -> minOf(sides + gap, width / 4)
         else -> minOf(sides + gap, maxOf(width / 3, minOf(maxOf(leftPage, rightPage) + gap, width * 3 / 8)))
     }
-    val middle = minOf(center, width - 2 * reserve)
+    val middle = minOf(center, (width - 2 * reserve).coerceIn(minCenter, maxCenter))
     val edge = ((width - middle) / 2 - gap).coerceAtLeast(0)
     return HudBandWidths(minOf(left, edge), middle, minOf(right, edge))
 }
@@ -370,11 +426,19 @@ private fun hudItemsWidth(widths: IntArray, gap: Int, start: Int, count: Int): I
 }
 
 /** Replace measured widths in one column with their physical x positions. */
-internal fun positionHudItems(positions: IntArray, col: Int, width: Int, gap: Int, start: Int, count: Int) {
+internal fun positionHudItems(
+    positions: IntArray,
+    col: Int,
+    width: Int,
+    gap: Int,
+    start: Int,
+    count: Int,
+    band: HudBandWidths? = null,
+) {
     val free = width - hudItemsWidth(positions, gap, start, count)
     var cursor = when (col) {
         0 -> 0
-        1 -> free / 2
+        1 -> band?.centerStart(free, gap) ?: (free / 2)
         else -> free
     }
     for (i in start until start + count) {

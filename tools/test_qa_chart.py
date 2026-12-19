@@ -39,6 +39,13 @@ class ChartTest(unittest.TestCase):
         self.assertEqual("Page mismatch", check_chart(frame, "5-10", 64))
         self.assertEqual("Volume mismatch", check_chart(frame, "5-11", 63))
 
+    def test_four_digit_pages_fit_and_remain_distinguishable(self):
+        for page in (999, 1000, 1234, 9999):
+            frame = png("27-4", page, False)
+            self.assertIsNone(check_chart(frame, "27-4", page))
+            self.assertIsNotNone(check_chart(frame, "27-4", page - 1))
+        self.assertIsNotNone(check_chart(frame, "27-4", 10000))
+
     def test_cover_or_invalid_image_fails(self):
         self.assertIsNotNone(check_chart(png("5-10", 0, True), "5-10", 1))
         self.assertIsNotNone(check_chart(b"", "5-10", 1))

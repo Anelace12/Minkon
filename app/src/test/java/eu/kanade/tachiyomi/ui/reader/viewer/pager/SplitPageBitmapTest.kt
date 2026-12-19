@@ -1,10 +1,17 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.content.ComponentCallbacks2
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 class SplitPageBitmapTest {
     private val mib = 1024L * 1024
@@ -36,6 +43,92 @@ class SplitPageBitmapTest {
         assertFalse(fits(1024, 1024, spare = -1))
         assertFalse(fits(1024, 1024, low = true))
         assertFalse(fits(1024, 1024, ram = 0))
+    }
+
+    private fun sample(
+        width: Int = 2496,
+        height: Int = 3328,
+        ram: Int = 3900,
+        spare: Int = 1024,
+        low: Boolean = false,
+        texture: Int = 8192,
+        png: Boolean = true,
+        screen: Long = 720L * 1280,
+    ) = splitBitmapSample(width, height, texture, ram * mib, (spare + 256) * mib, 256 * mib, low, png, screen)
+
+    @Test
+    fun keepOriginalWhenItFitsAndRetainZoomableTilesForOversizedJpeg() {
+        for (png in listOf(false, true)) {
+            assertEquals(1, sample(png = png))
+            assertEquals(1, sample(2052, 3000, ram = 2800, png = png))
+        }
+        assertNull(sample(ram = 1800, png = false))
+        assertNull(sample(low = true, png = false))
+        assertNull(sample(texture = 2048, png = false))
+        assertEquals(2, sample(texture = 2048))
+    }
+
+    @Test
+    fun pngRegionKeepsTheMostDetailWithinTheScreenAndMemoryBudgets() {
+        assertEquals(2, sample(ram = 1800))
+        assertEquals(2, sample(ram = 1490))
+        assertEquals(2, sample(spare = 250))
+        assertEquals(4, sample(low = true))
+        assertEquals(4, sample(spare = -1))
+        assertEquals(4, sample(ram = 0))
+        assertEquals(4, sample(4096, 4096))
+        assertEquals(2, sample(4096, 4096, screen = 1440L * 2160))
+        // Round both sampled dimensions up before comparing with the 16 MiB tier.
+        assertEquals(4, sample(4097, 4096, ram = 1800, screen = 1440L * 2160))
+        assertNull(sample(0, 1024))
+        assertNull(sample(Int.MAX_VALUE, Int.MAX_VALUE, texture = 1))
+    }
+
+    @Test
+    fun aPngAllocationFailureAllowsOnlyOneSmallerAttemptAndNoFullDecode() = runTest {
+        val oom = OutOfMemoryError("region")
+        val attempted = mutableListOf<Int>()
+        val decoded = decodePngRegion(2) {
+            attempted += it
+            if (it == 2) throw oom
+            "smaller"
+        }
+        assertEquals("smaller", decoded)
+        assertEquals(listOf(2, 4), attempted)
+        for (mode in 0..2) {
+            attempted.clear()
+            val failure = runCatching {
+                decodePngRegion<Unit>(1) {
+                    attempted += it
+                    if (it == 1 || mode == 0) throw oom
+                    if (mode == 1) throw IOException("unsupported")
+                    null
+                }
+            }
+            assertSame(oom, failure.exceptionOrNull())
+            assertEquals(listOf(1, 2), attempted)
+        }
+        assertNull(decodePngRegion<Unit>(2) { null })
+    }
+
+    @Test
+    fun aCancelledPngDecodeDoesNotRetryOrBecomeAnAllocationFailure() = runTest {
+        var calls = 0
+        val task = launch {
+            decodePngRegion<Unit>(2) {
+                calls++
+                cancel()
+                throw OutOfMemoryError("cancelled")
+            }
+        }
+        task.join()
+        assertTrue(task.isCancelled)
+        assertEquals(1, calls)
+        val cancellation = CancellationException("cancelled")
+        val failure = runCatching {
+            decodePngRegion<Unit>(1) { if (it == 1) throw OutOfMemoryError("region") else throw cancellation }
+        }
+        assertSame(cancellation, failure.exceptionOrNull())
     }
 
     @Test

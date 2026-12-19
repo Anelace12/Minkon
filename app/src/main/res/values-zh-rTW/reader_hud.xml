@@ -70,6 +70,8 @@
     <string name="reader_hud_page_layout">漫畫與資訊列</string>
     <string name="reader_hud_order">同位置順序：%1$s</string>
     <string name="reader_hud_preview">閱讀預覽</string>
+    <string name="reader_hud_full_preview">全螢幕預覽</string>
+    <string name="reader_hud_preview_return">範例畫面 · 輕觸返回編輯</string>
     <string name="reader_hud_reset_profile">還原目前模式的頁首與頁尾預設值？</string>
     <string name="reader_hud_live_updates_eink">即時更新時間、電量和 Wi-Fi</string>
     <string name="reader_hud_live_updates_eink_summary">關閉時只在翻頁或開關選單時更新，避免靜置閱讀時頻繁刷新螢幕耗電</string>

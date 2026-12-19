@@ -113,6 +113,23 @@ internal fun ReaderPage.hasNearbySplit(): Boolean {
     return (index - 2..index + 2).any { pages.getOrNull(it)?.hasSplitPage == true }
 }
 
+/** When several turns outrun drawing, compare against the image the reader actually saw.
+ * A return from two failed forward turns is still ahead of it and wants the first half.
+ * A second consecutive back turn is behind it and wants the last half of a late spread. */
+internal fun PagerPreparedCache.backTurnTarget(
+    previous: ReaderPage?,
+    waitingForDraw: Boolean,
+    displayed: PagerPreparedCache.PageKey?,
+): PagerPreparedCache.PageKey? {
+    if (previous == null || layoutPending) return null
+    if (waitingForDraw) {
+        if (displayed == null || previous.index >= displayed.index) return null
+        val anchor = previous.chapter.pages?.getOrNull(displayed.index) ?: return null
+        if (key(anchor, null) != displayed) return null
+    }
+    return key(previous, null)
+}
+
 /**
  * Implementation of a [Viewer] to display pages with a [ViewPager].
  */
@@ -223,6 +240,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private var pendingTiming: ReaderPage? = null
     private var tapTarget: Any? = null
     private var pendingPrevious: PagerPreparedCache.PageKey? = null
+    private var displayedSplitAnchor: PagerPreparedCache.PageKey? = null
     private var finishingReverse = false
     private var openingHalf: String? = null
     @Volatile internal var splitResumePage: ReaderPage? = null
@@ -575,6 +593,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             if (!isCurrentItem(holder.item) || !holder.displayReady) return@doOnPreDraw
             if (!isIdle && previousHalf() != null) return@doOnPreDraw
             pendingPrevious = null
+            // Never retain the chapter, bitmap or view just for direction tracking.
+            displayedSplitAnchor = if (config.dualPageSplitActive && !config.dualPageRotateToFit) {
+                preparedCache.key((holder.page as? InsertPage)?.parent ?: holder.page, null)
+            } else null
             clearSplitResume()
             clearHeldFrame()
             activity.viewModel.onPagerSettled()
@@ -943,10 +965,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val page = pagePair?.first
         if (page != null && currentPage != page) {
             tapTarget = null
-            // Backing out of two failed forward turns is still ahead of the held
-            // image. Retrying that target must begin at its first half.
-            pendingPrevious = if (userTurn && pagePair.second == null && !isHoldingPage && pendingTiming == null) {
-                adapter.unresolvedPrevious(currentPage, page)?.let { preparedCache.key(it, null) }
+            if (!userTurn && !finishingReverse) displayedSplitAnchor = null
+            pendingPrevious = if (userTurn && pagePair.second == null) {
+                preparedCache.backTurnTarget(
+                    adapter.unresolvedPrevious(currentPage, page),
+                    waitingForDraw = isHoldingPage || pendingTiming != null,
+                    displayed = displayedSplitAnchor,
+                )
             } else null
             scanWindowTrimmed = false
             val allowPreload = checkAllowPreload(page as? ReaderPage)
@@ -1401,6 +1426,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     override fun moveToPage(page: ReaderPage) {
         tapTarget = null
         pendingPrevious = null
+        displayedSplitAnchor = null
         val position = adapter.joinedItems.indexOfFirst { it.first == page || it.second == page }
         if (position != -1) {
             adapter.requestPage(page)

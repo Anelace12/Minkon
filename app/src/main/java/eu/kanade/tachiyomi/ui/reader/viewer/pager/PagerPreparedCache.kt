@@ -11,6 +11,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.size.Precision
+import eu.kanade.tachiyomi.data.coil.PngHalf
 import eu.kanade.tachiyomi.data.coil.cropBorders
 import eu.kanade.tachiyomi.data.coil.cropBordersAggressive
 import eu.kanade.tachiyomi.data.coil.customDecoder
@@ -109,6 +110,8 @@ class PagerPreparedPage(
     /** Also set for tiled and deferred halves. The adapter may have lost its slot. */
     val splitSide: ImageUtil.Side? = decodedHalf,
     val decodedAhead: Boolean = false,
+    /** Deliver exhausted PNG allocations to waiting holders without caching or retrying the whole image. */
+    val splitAllocationFailure: OutOfMemoryError? = null,
 ) {
     internal fun needsSplitSlot(page: ReaderPage): Boolean = splitSide != null && page !is InsertPage
 
@@ -327,7 +330,9 @@ class PagerPreparedCache(
     ) = synchronized(lock) {
         // A holder may finish layout after a trim, or join an older in-flight
         // request after it. Promote only the exact input still owned by this cache.
-        if (layoutPending || key.revision != layout.value.revision || generation != this.generation) return@synchronized
+        if (layoutPending || key.revision != layout.value.revision || generation != this.generation ||
+            value.splitAllocationFailure != null
+        ) return@synchronized
         if (input != null && input !== (map[key] ?: history[key])) return@synchronized
         if (value.enhancementKey != enhancementKey() ||
             value.splitSide != null && value.splitSide != key.side
@@ -696,6 +701,7 @@ object PagerPagePreparer {
         val gamma = ToneCurveLut.appliesAtDecode() && Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
         val bitmap: Bitmap?
         val region: Rect?
+        var allocationFailure: OutOfMemoryError? = null
         val filtered = ui.isEinkGrayscaleActive || gamma
         val (width, height) = ImageUtil.readImageSize { source.peek().inputStream() } ?: return null
         // A joining holder waits for the shared bitmap. Publish the slot before
@@ -714,11 +720,22 @@ object PagerPagePreparer {
             region = null
         } else {
             // SSIV can keep the original JPEG for full-resolution tiles at deeper zoom.
-            val columns = splitColumns(width, side)
+            val png = if (jpeg) null else PngHalf(width, height, side, cropBorders = false)
+            val columns = png?.columns ?: splitColumns(width, side)
             val bounds = Rect(columns.first, 0, columns.last + 1, height)
-            bitmap = decodeSplitBitmap(viewer.activity, source, bounds)
-            if (bitmap == null && !jpeg) return null
-            region = if (bitmap == null) bounds else null
+            bitmap = try {
+                val viewport = viewer.pager.width.toLong() * viewer.pager.height
+                decodeSplitBitmap(viewer.activity, source, bounds, png, viewport)
+            } catch (oom: OutOfMemoryError) {
+                currentCoroutineContext().ensureActive()
+                // Keep the compressed JPEG for zoomable tiles as on a budget miss.
+                // Falling through to the legacy splitter would allocate the whole spread.
+                if (!jpeg) allocationFailure = oom
+                logSplit { "splitAllocationFallback=" + if (jpeg) "tiles" else "error" }
+                null
+            }
+            if (bitmap == null && !jpeg && allocationFailure == null) return null
+            region = if (bitmap == null && jpeg) bounds else null
         }
         logSplit {
             "splitDecode=${bitmap != null} side=$side ahead=$ahead filtered=$filtered " +
@@ -730,6 +747,7 @@ object PagerPagePreparer {
             decodedHalf = side.takeIf { bitmap != null && bitmap.allocationByteCount <= 32L * 1024 * 1024 },
             splitSide = side,
             decodedAhead = ahead,
+            splitAllocationFailure = allocationFailure,
             source2 = null,
             isAnimated = false,
             background = null,

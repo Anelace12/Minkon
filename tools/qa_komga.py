@@ -2,6 +2,7 @@
 """Loopback-only Komga subset for disposable Minkon tests. No real credentials needed.
 
     python3 tools/qa_komga.py --port 25600
+    python3 tools/qa_komga.py --book-pages 1-3:2100 --page 1-3:1234
     python3 tools/qa_komga.py --pages 64 --scan 1-1:wide --scan 2-1:single --scan 2-2:mixed
     python3 tools/qa_komga.py --pages 64 --scan 1-1:single --scan 1-2:single:4096
     python3 tools/qa_komga.py --series 4 --pages 4 --scan 3-1:wide:3328:png --scan 4-1:wide:3328:trns
@@ -11,6 +12,7 @@
     python3 tools/qa_komga.py --control --offline 1
     python3 tools/qa_komga.py --control --offline 0 --delay-ms 0
     python3 tools/qa_komga.py --control --delay-page 1-1:6:3000
+    python3 tools/qa_komga.py --control --delay-page 1-1:8,9:14000
     python3 tools/qa_komga.py --control --delay-page off
     python3 tools/qa_komga.py --control --page-list 1-1:duplicate
     python3 tools/qa_komga.py --control --page-list off
@@ -120,7 +122,7 @@ def chart(book, page, scale, edition, scan=False):
     if page:
         if edition:
             digits(str(edition), 65, 4, 0)
-        digits(str(page), 90, 16, 0)
+        digits(str(page), 90, 12 if page >= 1000 else 16, 0)
         box(5 + (page * 17) % 164, 192, 18, 10, 0)
     else:
         for n in range(6):
@@ -171,21 +173,40 @@ def scan_layouts(specs):
     return layouts
 
 
+def page_count(book):
+    return books[book] or args.pages
+
+
+def page_limits(options):
+    limits = {}
+    for spec in options:
+        book, count = spec.split(":")
+        if book not in books or book in limits or not 2 <= int(count) <= 9999:
+            raise ValueError("expected one --book-pages SERIES-VOLUME:2..9999 per selected book")
+        limits[book] = int(count)
+    return limits
+
+
+def wide_page(scan, page):
+    return scan.layout == "wide" or (scan.layout == "mixed" and page % 2 == 0)
+
+
 def page_info(book, page):
     scan = scans.get(book)
+    digits = max(3, len(str(page_count(book))))
     if not scan:
-        return dict(number=page, fileName=f"{page:03}.png", mediaType="image/png", width=768, height=1024)
-    wide = scan.layout == "wide" or (scan.layout == "mixed" and page % 2 == 0)
+        return dict(number=page, fileName=f"{page:0{digits}}.png", mediaType="image/png", width=768, height=1024)
+    wide = wide_page(scan, page)
     ext, mime = ("jpg", "image/jpeg") if scan.encoding == "jpeg" else ("png", "image/png")
-    return dict(number=page, fileName=f"{page:03}.{ext}", mediaType=mime,
+    return dict(number=page, fileName=f"{page:0{digits}}.{ext}", mediaType=mime,
                 width=(384 if wide else 192) * scan.scale, height=256 * scan.scale)
 
 
 def scan_rows(book, page, edition):
-    info = page_info(book, page)
-    scale = scans[book].scale
-    rows = chart(book, page, scale, edition, scan=scans[book].encoding != "trns")
-    if info["width"] > info["height"]:
+    scan = scans[book]
+    scale = scan.scale
+    rows = chart(book, page, scale, edition, scan=scan.encoding != "trns")
+    if wide_page(scan, page):
         for row in rows:
             row.extend(bytes(row))
         left = (192 + 10) * scale
@@ -212,7 +233,7 @@ def encode_scan(book, page, edition):
 def prepare_scans(directory):
     for book in scans:
         edition = edition_for(book)
-        for page in range(1, args.pages + 1):
+        for page in range(1, page_count(book) + 1):
             path = Path(directory) / f"{book}-{page_info(book, page)['fileName']}"
             path.write_bytes(encode_scan(book, page, edition))
             scan_files[book, page] = edition, path
@@ -239,7 +260,7 @@ def archive(book, edition=0, corrupt=False):
     with zipfile.ZipFile(out, "w") as cbz:
         if corrupt:
             cbz.writestr("notes.txt", "No pages")
-        for page in range(1, args.pages + 1):
+        for page in range(1, page_count(book) + 1):
             image = b"bad" if corrupt and page == 2 else full_page(book, page, edition)
             cbz.writestr(page_info(book, page)["fileName"], image)
     return out.getvalue()
@@ -248,14 +269,14 @@ def archive(book, edition=0, corrupt=False):
 def mark(book, page, completed=False):
     if book not in books:
         raise ValueError("unknown book ID")
-    if not 0 <= page <= args.pages:
+    if not 0 <= page <= page_count(book):
         raise ValueError("page out of range")
     if page == 0 and not completed:
         progress.pop(book, None)
     else:
         now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")
-        progress[book] = dict(page=args.pages if completed else page,
-                              completed=completed or page == args.pages, readDate=now)
+        progress[book] = dict(page=page_count(book) if completed else page,
+                              completed=completed or page == page_count(book), readDate=now)
 
 
 def configure(update):
@@ -309,10 +330,13 @@ def configure(update):
         if item == "off":
             pending["delay_page"] = None
         else:
-            book, page, milliseconds = item.split(":")
-            if book not in books or not 1 <= int(page) <= args.pages or not 0 <= int(milliseconds) <= 120000:
+            book, raw_pages, milliseconds = item.split(":")
+            pages = [int(page) for page in raw_pages.split(",")]
+            if (book not in books or any(not 1 <= page <= page_count(book) for page in pages)
+                    or not 0 <= int(milliseconds) <= 120000):
                 raise ValueError("invalid delay target")
-            pending["delay_page"] = (book, int(page), int(milliseconds))
+            # Preserve the original single-target control response.
+            pending["delay_page"] = (book, pages[0] if len(pages) == 1 else pages, int(milliseconds))
     if "file_mode" in update:
         if update["file_mode"] not in ("valid", "error", "empty", "corrupt", "truncated"):
             raise ValueError
@@ -355,7 +379,7 @@ def book_data(book):
         name = f"第{int(volume):02}卷 · {subtitles[int(volume) % len(subtitles)]}"
     edition = edition_for(book)
     # Synthetic identity changes only with content, never with read progress.
-    identity = f"{book}/{args.pages}/{edition}".encode()
+    identity = f"{book}/{page_count(book)}/{edition}".encode()
     if book in scans:
         scan = scans[book]
         identity += f"/scan-v1/{scan.layout}".encode()
@@ -367,7 +391,7 @@ def book_data(book):
     return dict(**extra, id=book, name=name + ".cbz", number=int(volume), libraryId="1",
                 seriesId=series, seriesTitle=title(series), readProgress=progress.get(book),
                 metadata=dict(title=name, number=volume),
-                media=dict(mediaType="application/zip", pagesCount=args.pages, status="READY"))
+                media=dict(mediaType="application/zip", pagesCount=page_count(book), status="READY"))
 
 
 def series_tag(series):
@@ -624,7 +648,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     mark(key, 0)
                 else:
                     for book in volumes[key]:
-                        mark(book, args.pages if self.command == "POST" else 0)
+                        mark(book, page_count(book) if self.command == "POST" else 0)
             if mark_fault == f"{kind}/{key}:lost":
                 return self.drop("APPLIED_DROP")
             return self.send(b"", code=204)
@@ -673,7 +697,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif tail == ["thumbnail"]:
             return self.send(png(book, 0, True), "image/png")
         elif tail == ["pages"]:
-            numbers = list(range(1, args.pages + 1))
+            numbers = list(range(1, page_count(book) + 1))
             if page_list and page_list[0] == book:
                 if page_list[1] == "duplicate":
                     numbers[-1] = numbers[-2]
@@ -682,12 +706,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 elif page_list[1] == "swap":
                     numbers[-2], numbers[-1] = numbers[-1], numbers[-2]
             return self.send([page_info(book, p) for p in numbers])
-        elif tail[0] == "pages" and 1 <= int(tail[1]) <= args.pages:
-            if delay_page and delay_page[:2] == (book, int(tail[1])) and tail[-1] != "thumbnail":
-                time.sleep(delay_page[2] / 1000)
+        elif tail[0] == "pages" and 1 <= int(tail[1]) <= page_count(book):
             page = int(tail[1])
             if tail[-1] == "thumbnail":
                 return self.send(png(book, page, True, edition), "image/png")
+            if delay_page and delay_page[0] == book:
+                targets = delay_page[1]
+                if page in (targets if isinstance(targets, list) else [targets]):
+                    time.sleep(delay_page[2] / 1000)
             return self.send(full_page(book, page, edition), page_info(book, page)["mediaType"])
         return self.send({}, code=404)
 
@@ -702,6 +728,8 @@ if __name__ == "__main__":
     parser.add_argument("--series", type=int, default=2)
     parser.add_argument("--books", type=int, default=3, help="volumes per series")
     parser.add_argument("--pages", type=int, default=24)
+    parser.add_argument("--book-pages", action="append", default=[], metavar="SERIES-VOLUME:COUNT",
+                        help="override the page count of one volume, e.g. 1-3:2100 (repeatable)")
     parser.add_argument("--scan", action="append", default=[], metavar="SERIES-VOLUME:LAYOUT[:HEIGHT[:FORMAT]]",
                         help="prebuild single, wide or mixed scans at height 3328 (default), 4096 or 4608 "
                              "as jpeg (default), png or trns (repeatable)")
@@ -713,7 +741,7 @@ if __name__ == "__main__":
                         help="return a duplicate, short or swapped page list for one book")
     parser.add_argument("--delay-ms", type=int)
     parser.add_argument("--delay-page", metavar="SERIES-VOLUME:PAGE:MS|off",
-                        help="delay only the selected full page to test partial spreads")
+                        help="delay selected full pages, e.g. 1-1:8,9:14000 for two successive reverse turns")
     parser.add_argument("--offline", type=int, choices=(0, 1))
     parser.add_argument("--disconnect", type=int, choices=(0, 1))
     parser.add_argument("--file-mode", choices=("valid", "error", "empty", "corrupt", "truncated"))
@@ -727,26 +755,30 @@ if __name__ == "__main__":
                 "mark_fault", "list_fault", "fail_get")
     update = {k: v for k, v in vars(args).items() if k in settings and v is not None}
     if args.control:
-        if args.scan:
-            parser.error("--scan is a startup option")
+        if args.scan or args.book_pages:
+            parser.error("--scan and --book-pages are startup options")
         client = http.client.HTTPConnection("127.0.0.1", args.port, timeout=5)
         client.request("POST", "/_qa", json.dumps(update))
         response = client.getresponse()
         print(response.read().decode())
         raise SystemExit(0 if response.status == 200 else 1)
-    if not (1 <= args.series <= 999 and 1 <= args.books <= 999 and 2 <= args.pages <= 999):
-        parser.error("series and books must be 1..999, pages 2..999")
+    if not (1 <= args.series <= 999 and 1 <= args.books <= 999 and 2 <= args.pages <= 9999):
+        parser.error("series and books must be 1..999, pages 2..9999")
     volumes = {str(s): [f"{s}-{v}" for v in range(1, args.books + 1)] for s in range(1, args.series + 1)}
     books = dict.fromkeys(b for group in volumes.values() for b in group)
+    try:
+        books.update(page_limits(args.book_pages))
+    except ValueError as error:
+        parser.error(str(error))
     lock = threading.Lock()
     progress = {}
     lists = FixtureLists(args.label, volumes) if args.lists else None
     state = dict(delay_ms=0, offline=0, disconnect=0, file_mode="valid", mark_fault="off", list_fault="off")
     if args.books >= 2:
-        mark("1-2", args.pages)
+        mark("1-2", page_count("1-2"))
     if args.series >= 2:
         mark("2-1", 1)
-    mark("1-1", min(3, args.pages - 1))
+    mark("1-1", min(3, page_count("1-1") - 1))
     try:
         scans = scan_layouts(args.scan)
         configure(update)

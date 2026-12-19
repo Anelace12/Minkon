@@ -297,6 +297,40 @@ class KomgaFixtureTest(unittest.TestCase):
         self.request("GET", "/api/v1/series/1", expected=503)
         self.assertEqual(self.control(offline=0)["mark_fault"], "off")
 
+    def test_long_volume_has_its_own_page_range_progress_and_padding(self):
+        for args in (["4-2:9", "4-2:10"], ["4-2:10000"], ["4-4:12"], ["2-2:1"]):
+            with self.assertRaises(ValueError):
+                qa.page_limits(args)
+        qa.books.update(qa.page_limits(["4-2:2100", "4-3:3"]))
+        path = "/api/v1/books/4-2"
+        self.assertEqual(self.request("GET", path)["media"]["pagesCount"], 2100)
+        self.assertEqual(self.request("GET", "/api/v1/books/4-1")["media"]["pagesCount"], 24)
+        pages = self.request("GET", path + "/pages")
+        self.assertEqual(len(pages), 2100)
+        self.assertEqual([pages[i]["fileName"] for i in (0, 998, -1)], ["0001.png", "0999.png", "2100.png"])
+        self.assertEqual(self.request("GET", path + "/pages/1234"), qa.png("4-2", 1234, False))
+        self.request("GET", path + "/pages/2101", expected=404)
+        self.request("POST", "/_qa", {"delay_page": "4-3:4:80"}, 400)
+        self.control(page="4-2:1234", delay_page="4-2:1234:50")
+        self.assertFalse(self.control()["progress"]["4-2"]["completed"])
+        self.request("POST", "/api/v1/series/4/read-progress", expected=204)
+        self.assertEqual([qa.progress["4-" + str(i)]["page"] for i in (1, 2, 3)], [24, 2100, 3])
+        with zipfile.ZipFile(io.BytesIO(qa.archive("4-3"))) as cbz:
+            self.assertEqual(cbz.namelist(), ["001.png", "002.png", "003.png"])
+
+    def test_delay_two_previous_pages_without_delaying_thumbnails_or_other_books(self):
+        self.assertEqual(self.control(delay_page="2-3:9:12000")["delay_page"], ["2-3", 9, 12000])
+        pair = self.control(delay_page="2-3:8,9:14000")
+        for value in ("2-3:8,25:100", "2-3:0,8:100", "2-3:9,:100"):
+            self.request("POST", "/_qa", {"delay_page": value, "page": "2-3:2"}, 400)
+            self.assertEqual(self.control(), pair)
+        for path, delayed in (("2-3/pages/8", True), ("2-3/pages/9", True), ("2-3/pages/10", False),
+                              ("2-3/pages/9/thumbnail", False), ("2-2/pages/8", False)):
+            with patch.object(qa.time, "sleep") as wait:
+                self.request("GET", "/api/v1/books/" + path)
+                self.assertEqual([c.args[0] for c in wait.call_args_list if c.args[0]], [14] if delayed else [])
+        self.assertIsNone(self.control(delay_page="off")["delay_page"])
+
     def test_optional_tags_are_scoped_and_filtered_before_pagination(self):
         self.assertNotIn("tags", self.request("GET", "/api/v1/series/4")["metadata"])
         self.assertEqual(self.request("GET", "/api/v1/tags/series"), [])

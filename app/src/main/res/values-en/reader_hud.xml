@@ -71,6 +71,8 @@
     <string name="reader_hud_page_layout">Page layout</string>
     <string name="reader_hud_order">Order in this position: %1$s</string>
     <string name="reader_hud_preview">Reading preview</string>
+    <string name="reader_hud_full_preview">Full-screen preview</string>
+    <string name="reader_hud_preview_return">Sample page · Tap to go back</string>
     <string name="reader_hud_reset_profile">Restore default header and footer for this mode?</string>
     <string name="reader_hud_live_updates_eink">Live clock, battery and Wi-Fi</string>
     <string name="reader_hud_live_updates_eink_summary">When off, update only on page turn or menu toggle to avoid idle E Ink refreshes</string>

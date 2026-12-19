@@ -2,7 +2,9 @@ package app.mihonsy.komga.ui
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
+import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.download.KomgaDownloadStore
@@ -11,6 +13,7 @@ import app.mihonsy.komga.data.KomgaException as ServerException
 import eu.kanade.tachiyomi.R
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -21,6 +24,49 @@ import tachiyomi.domain.history.repository.ResumeChapter
 class RecentDashboardTest {
     private fun row(id: String, time: Long, page: Int = 0, total: Int = 4) =
         DashboardRecent(1L, 2L, id, page, total, time, chapterUrl = id)
+
+    @Test fun failedSeriesIsFetchedOncePerRefreshAndRetryCanRecover() = runTest {
+        val requests = mutableListOf<String>()
+        val unavailable = ServerException("unavailable", 503)
+        var offline = true
+        fun refresh() = RecentSeriesDetails { id ->
+            requests += id
+            if (id == "2" && offline) throw unavailable
+            SeriesDto(id, "Series $id")
+        }
+        val first = refresh()
+        repeat(3) {
+            assertSame(unavailable, runCatching { first.get("2") }.exceptionOrNull())
+        }
+        assertEquals("1", first.get("1").id)
+        assertEquals(listOf("2", "1"), requests)
+
+        offline = false
+        val retry = refresh()
+        repeat(3) { assertEquals("2", retry.get("2").id) }
+        assertEquals(listOf("2", "1", "2"), requests)
+        val anotherAccount = RecentSeriesDetails { id -> SeriesDto(id, "Other account") }
+        assertEquals("Other account", anotherAccount.get("2").name)
+    }
+
+    @Test fun cancelledFetchIsNotCachedAndOneChapterFailureDoesNotPoisonItsSeries() = runTest {
+        var requests = 0
+        val cancelled = CancellationException("left dashboard")
+        val details = RecentSeriesDetails { id ->
+            if (++requests == 1) throw cancelled
+            SeriesDto(id, "Series")
+        }
+        assertSame(cancelled, runCatching { details.get("2") }.exceptionOrNull())
+        val badChapter = IllegalStateException("chapter unavailable")
+        suspend fun resolve(volume: Int): String {
+            val series = details.get("2")
+            if (volume == 1) throw badChapter
+            return series.name
+        }
+        assertSame(badChapter, runCatching { resolve(1) }.exceptionOrNull())
+        assertEquals("Series", resolve(2))
+        assertEquals(2, requests)
+    }
 
     @Test fun allSeventeenAccountsCanLoadRecentsWithoutEvictingTheFirstRequest() = runTest {
         val accounts = (1..17).toList()

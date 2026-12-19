@@ -15,8 +15,8 @@ from qa_komga import DIGITS
 
 def check_chart(png, book, page, edition=None, half=None):
     """Return an explanation for a mismatch or None for the expected chart."""
-    if not re.fullmatch(r"[0-9]+-[0-9]+", book) or len(book) > 11 or not 1 <= page <= 999:
-        return "Expected a numeric series-volume and a page from 1 through 999"
+    if not re.fullmatch(r"[0-9]+-[0-9]+", book) or len(book) > 11 or not 1 <= page <= 9999:
+        return "Expected a numeric series-volume and a page from 1 through 9999"
     if len(png) < 24 or not png.startswith(b"\x89PNG\r\n\x1a\n"):
         return "Not a PNG screenshot"
     width, height = struct.unpack(">II", png[16:24])
@@ -63,7 +63,7 @@ def check_chart(png, book, page, edition=None, half=None):
         return "Volume mismatch"
     if edition is not None and (not 1 <= edition <= 9 or not matches(str(edition), 65, 4, False)):
         return "Edition mismatch"
-    if not matches(str(page), 90, 16, False):
+    if not matches(str(page), 90, 12 if page >= 1000 else 16, False):
         return "Page mismatch"
     if sample(14 + (page * 17) % 164, 197) > 84:
         return "Page marker mismatch"

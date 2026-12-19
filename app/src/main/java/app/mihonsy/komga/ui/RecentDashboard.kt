@@ -1,6 +1,7 @@
 package app.mihonsy.komga.ui
 
 import app.mihonsy.komga.data.model.BookDto
+import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
@@ -8,7 +9,29 @@ import app.mihonsy.komga.source.KomgaSource
 import app.mihonsy.komga.data.KomgaAuthException
 import app.mihonsy.komga.data.KomgaException as ServerException
 import eu.kanade.tachiyomi.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import tachiyomi.domain.history.repository.ResumeChapter
+
+/** One account's sequential dashboard refresh. A failed detail GET belongs to
+ * the series, while database writes and chapter failures remain independent. */
+internal class RecentSeriesDetails(private val fetch: suspend (String) -> SeriesDto) {
+    private val results = mutableMapOf<String, Result<SeriesDto>>()
+
+    suspend fun get(id: String): SeriesDto {
+        currentCoroutineContext().ensureActive()
+        return results.getOrPut(id) {
+            try {
+                Result.success(fetch(id))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        }.getOrThrow()
+    }
+}
 
 internal data class DashboardRecent(
     val mangaId: Long,

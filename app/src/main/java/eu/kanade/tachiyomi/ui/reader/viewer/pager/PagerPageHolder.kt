@@ -472,6 +472,10 @@ class PagerPageHolder(
             if (settingsChanged(result.enhancementKey)) return@withLock
             if (failures.current != null || page.loadTarget.status is Page.State.Error || extraPage?.status is Page.State.Error) return@withLock
             if (result.splitSide != null && result.splitSide != key.side) return@withLock
+            result.splitAllocationFailure?.let {
+                setError(it)
+                return@withLock
+            }
             // A cached half may outlive a slot announced by read-ahead. Restore
             // it here if needed, including older results without an announcement.
             if (result.needsSplitSlot(page)) viewer.onPageSplit(page, key.first)

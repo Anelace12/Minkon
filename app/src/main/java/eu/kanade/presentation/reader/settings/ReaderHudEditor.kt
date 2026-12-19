@@ -1,5 +1,7 @@
 package eu.kanade.presentation.reader.settings
 
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,8 +23,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -70,13 +78,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.reader.HudBand
@@ -170,6 +185,7 @@ internal fun ReaderHudEditor(
     val mono = mode && !colorDisplay
     var appearance by rememberSaveable { mutableStateOf(false) }
     var previewOpen by rememberSaveable { mutableStateOf(false) }
+    var fullPreview by rememberSaveable { mutableStateOf(false) }
     // Keep the editing session above the dialog and its compact/expanded content.
     val pref = remember(preferences, mode, mono) { preferences.hud(mode, mono) }
     val profile = pref.key()
@@ -295,27 +311,42 @@ internal fun ReaderHudEditor(
                     val pinPreview = sheetHeight >= 400.dp + bandHeight && LocalDensity.current.fontScale <= 1.5f
                     @Composable
                     fun preview() {
-                        FlowRow(
-                            Modifier.fillMaxWidth().padding(vertical = if (deviceMono) 6.dp else 0.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                stringResource(if (reading == null) R.string.reader_settings_sample else R.string.reader_hud_current_preview),
-                                Modifier.align(Alignment.CenterVertically),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            if (!compact && !deviceMono) {
-                                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    for (profile in listOf(false, true)) {
-                                        ReaderOption(
-                                            selected = mode == profile, onClick = { chosenMode = profile },
-                                            label = { Text(stringResource(if (profile) R.string.reader_hud_eink else R.string.reader_hud_standard)) },
-                                        )
-                                    }
+                        if (!compact && !deviceMono) {
+                            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (profile in listOf(false, true)) {
+                                    ReaderOption(
+                                        selected = mode == profile, onClick = { chosenMode = profile },
+                                        label = { Text(stringResource(if (profile) R.string.reader_hud_eink else R.string.reader_hud_standard)) },
+                                    )
                                 }
                             }
                         }
-                        HudPreview(previewLayout, reading)
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { fullPreview = true },
+                        ) {
+                            // Keep the action above even a tall header on a short landscape screen.
+                            FlowRow(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.reader_hud_full_preview),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    textDecoration = TextDecoration.Underline,
+                                )
+                                Text(
+                                    stringResource(if (reading == null) R.string.reader_settings_sample else R.string.reader_hud_current_preview),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            HudPreview(
+                                previewLayout,
+                                reading,
+                                Modifier.fillMaxWidth().height(32.dp + bandHeight).background(Color.White).border(1.dp, Color.Gray)
+                                    .padding(1.dp).clearAndSetSemantics {},
+                            )
+                        }
                     }
                     if (pinPreview) preview()
                     val scroll = if (previewOnly) previewScroll else if (appearance) styleScroll else contentScroll
@@ -521,6 +552,10 @@ internal fun ReaderHudEditor(
                 }
             }
         }
+    }
+    // Leave the sheet mounted so its selection, scroll and undo survive a preview.
+    if (fullPreview) {
+        FullHudPreview(layout, reading, preferences) { fullPreview = false }
     }
 }
 
@@ -868,7 +903,59 @@ private fun HudColorPicker(label: Int, value: Int?, allowNoBackground: Boolean, 
 }
 
 @Composable
-private fun HudPreview(layout: ReaderHudLayout, reading: HudReading?) {
+private fun FullHudPreview(
+    layout: ReaderHudLayout,
+    reading: HudReading?,
+    preferences: ReaderPreferences,
+    onClose: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val fullscreen by preferences.fullscreen.collectAsState()
+        val drawUnderCutout by preferences.drawUnderCutout.collectAsState()
+        // Only change the temporary dialog. The menu and editor keep their system bars.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(window, fullscreen) {
+            if (window == null) return@LaunchedEffect
+            window.setDimAmount(0f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (fullscreen) controller.hide(WindowInsetsCompat.Type.systemBars())
+            else controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        val safe = when {
+            !fullscreen -> WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            !drawUnderCutout -> WindowInsets.displayCutout
+            else -> WindowInsets(0)
+        }
+        val previewTitle = stringResource(R.string.reader_hud_preview)
+        HudPreview(
+            fitHudBands(layout, safe),
+            reading,
+            Modifier.fillMaxSize().semantics { paneTitle = previewTitle }
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClose)
+                .background(Color.White).windowInsetsPadding(safe),
+            returnHint = stringResource(R.string.reader_hud_preview_return),
+        )
+    }
+}
+
+@Composable
+private fun HudPreview(
+    layout: ReaderHudLayout,
+    reading: HudReading?,
+    modifier: Modifier,
+    returnHint: String? = null,
+) {
     val values = mapOf(
         HudField.CLOCK to "12:34", HudField.PAGE to (reading?.pages?.counter ?: "12 / 48"),
         HudField.BATTERY to "86%", HudField.WIFI_BATTERY to "86%", HudField.PERCENT to (reading?.pages?.percent ?: "25%"),
@@ -877,9 +964,7 @@ private fun HudPreview(layout: ReaderHudLayout, reading: HudReading?) {
     )
     val top = hudBandHeight(layout, 0)
     val bottom = hudBandHeight(layout, 1)
-    val previewTitle = stringResource(R.string.reader_hud_preview)
-    Box(Modifier.fillMaxWidth().height(32.dp + top + bottom).background(Color.White).border(1.dp, Color.Gray)
-        .padding(1.dp).clearAndSetSemantics { contentDescription = previewTitle }) {
+    Box(modifier) {
         Canvas(Modifier.fillMaxSize().padding(
             top = if (layout.reserve) top else 0.dp,
             bottom = if (layout.reserve) bottom else 0.dp,
@@ -890,7 +975,7 @@ private fun HudPreview(layout: ReaderHudLayout, reading: HudReading?) {
             drawRect(Color.Gray, Offset(w * .02f, h * .08f), Size(w * .55f, h * .84f), style = Stroke(stroke))
             drawRect(Color.Gray, Offset(w * .59f, h * .08f), Size(w * .39f, h * .84f), style = Stroke(stroke))
             // A quiet panel and a motion panel show how text behaves over light and busy artwork.
-            drawCircle(Color.Gray, h * .13f, Offset(w * .41f, h * .34f))
+            drawCircle(Color.Gray, minOf(h * .13f, w * .115f), Offset(w * .41f, h * .34f))
             val hills = androidx.compose.ui.graphics.Path().apply {
                 moveTo(w * .02f, h * .92f)
                 lineTo(w * .17f, h * .28f)
@@ -903,6 +988,21 @@ private fun HudPreview(layout: ReaderHudLayout, reading: HudReading?) {
             for (i in 0..6) {
                 val y = h * (.20f + i * .10f)
                 drawLine(Color.Gray, Offset(w * (.62f + (i % 3) * .06f), y), Offset(w * .98f, y), stroke)
+            }
+        }
+        if (returnHint != null) {
+            // Even in overlay mode the hint must never paint over a header or footer.
+            Box(
+                Modifier.fillMaxSize().padding(top = top, bottom = bottom).clipToBounds(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    returnHint,
+                    modifier = Modifier.background(Color.White).padding(horizontal = 8.dp, vertical = 4.dp),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.Black,
+                )
             }
         }
         if (top > 0.dp) HudBand(layout, 0, { values[it].orEmpty() }, Modifier.align(Alignment.TopCenter).height(top))

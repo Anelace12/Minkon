@@ -158,6 +158,45 @@ class PagerSplitTest {
     }
 
     @Test
+    fun twoBackTurnsBeforeEitherFileArrivesStillSelectTheLastHalfOfTheTarget() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) {
+            val book = chapter(12, 15)
+            setChapters(ViewerChapters(book, prev, next), false)
+            val pages = book.pages!!
+            val cache = PagerPreparedCache(splitSide = { splitSideFor(!rtl, it is InsertPage, false) })
+            val ten = cache.key(pages[9], null)
+            val nine = unresolvedPrevious(pages[9], pages[8])
+            val eight = unresolvedPrevious(pages[8], pages[7])
+            assertEquals(cache.key(pages[8], null), cache.backTurnTarget(nine, false, ten))
+            assertEquals(cache.key(pages[7], null), cache.backTurnTarget(eight, true, ten))
+            // From a held 10, forward to 11 and 12, then back to 11 or 10.
+            // The late image at 11 still needs its first half on retry.
+            assertEquals(null, cache.backTurnTarget(unresolvedPrevious(pages[11], pages[10]), true, ten))
+            assertEquals(null, cache.backTurnTarget(unresolvedPrevious(pages[10], pages[9]), true, ten))
+            assertEquals(null, cache.backTurnTarget(unresolvedPrevious(pages[8], pages[9]), true, ten))
+            assertEquals(null, cache.backTurnTarget(eight, true, null))
+        }
+    }
+
+    @Test
+    fun delayedReverseNeverReusesADifferentChapterEditionOrLayout() {
+        val cache = PagerPreparedCache()
+        val book = chapter(5, 10)
+        val other = chapter(5, 10)
+        val anchor = cache.key(book.last, null)
+        val eight = book.pages!![7]
+        assertEquals(null, cache.backTurnTarget(other.pages!![7], true, anchor))
+        book.last.resetForReplacement()
+        assertEquals(null, cache.backTurnTarget(eight, true, anchor))
+        val replacement = cache.key(book.last, null)
+        cache.beginLayoutChange()
+        assertEquals(null, cache.backTurnTarget(eight, true, replacement))
+        cache.finishLayoutChange()
+        assertEquals(null, cache.backTurnTarget(eight, true, replacement))
+        assertEquals(cache.key(eight, null), cache.backTurnTarget(eight, true, cache.key(book.last, null)))
+    }
+
+    @Test
     fun changingToDoublePagesMapsAnInsertBackToItsParentInEitherReadingDirection() {
         for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
             val book = chapter(12, 12)

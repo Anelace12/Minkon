@@ -9406,14 +9406,13 @@ private suspend fun dashboardRemote(
         sort = "readProgress.readDate,desc",
         size = query.limit,
     ).content
-    val seriesCache = mutableMapOf<String, Pair<SeriesDto, Manga>>()
+    val seriesDetails = RecentSeriesDetails(client::getSeriesDetail)
+    val mangaCache = mutableMapOf<String, Manga>()
     val storedById = recentHistory.associateBy { it.chapterUrl.substringAfterLast('/') }
     suspend fun resolve(book: BookDto): Pair<SeriesDto, Chapter> {
         val seriesId = requireNotNull(book.seriesId?.takeIf(String::isNotBlank))
-        val (series, manga) = seriesCache.getOrPut(seriesId) {
-            val series = client.getSeriesDetail(seriesId)
-            series to KomgaDbBridge.ensureManga(client, series)
-        }
+        val series = seriesDetails.get(seriesId)
+        val manga = mangaCache.getOrPut(seriesId) { KomgaDbBridge.ensureManga(client, series) }
         // Refreshing the dashboard must not create a second, scoped chapter before
         // a legacy row can be migrated, or seed a remote position over a local page.
         val existing = storedById[book.id]?.let { row ->

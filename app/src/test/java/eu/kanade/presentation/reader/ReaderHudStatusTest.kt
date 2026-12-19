@@ -32,6 +32,63 @@ class ReaderHudStatusTest {
     }
 
     @Test
+    fun minimumCounterWidthOverridesTheUsualShareOfLongTitles() {
+        // The same double-page range at 8sp and at larger requested sizes.
+        for (preferred in listOf(120, 171, 302, 480)) {
+            val left = hudBandWidths(256, 4, preferred, 600, 0, false, leftPage = preferred, minimumPage = 120)
+            val right = hudBandWidths(256, 4, 0, 600, preferred, false, rightPage = preferred, minimumPage = 120)
+            assertEquals(HudBandWidths(minOf(preferred, 256), 0, 0), left)
+            assertEquals(HudBandWidths(0, 0, left.left), right)
+        }
+        assertEquals(
+            HudBandWidths(120, 53, 120),
+            hudBandWidths(301, 4, 600, 600, 600, false, leftPage = 300, minimumPage = 120),
+        )
+        assertEquals(
+            HudBandWidths(51, 210, 51),
+            hudBandWidths(320, 4, 600, 630, 600, true, minimumPage = 210),
+        )
+        assertEquals(
+            HudBandWidths(19, 0, 230),
+            hudBandWidths(253, 4, 600, 0, 420, false, rightPage = 420, minimumPage = 230),
+        )
+    }
+
+    @Test
+    fun centerMovesOnlyEnoughToClearAnotherPageCounterOnEitherSide() {
+        val left = hudBandWidths(257, 4, 120, 480, 600, true, leftPage = 120, minimumPage = 120)
+        val right = hudBandWidths(257, 4, 600, 480, 120, true, rightPage = 120, minimumPage = 120)
+        assertEquals(HudBandWidths(120, 120, 0), left)
+        assertEquals(HudBandWidths(0, 120, 120), right)
+        val first = intArrayOf(120, 120, 0)
+        val second = intArrayOf(0, 120, 120)
+        positionHudItems(first, 1, 257, 4, 1, 1, left)
+        positionHudItems(second, 1, 257, 4, 1, 1, right)
+        assertEquals(124, first[1])
+        assertEquals(13, second[1])
+        assertEquals(120, left.centerStart(120, 4))
+        assertEquals(0, right.centerStart(120, 4))
+        assertEquals(140, left.centerStart(281, 4))
+    }
+
+    @Test
+    fun multipleCountersShareTightBandsBeforeDroppingDuplicateCopies() {
+        for (mask in 1..7) {
+            val left = if (mask and 1 != 0) 120 else 0
+            val center = mask and 2 != 0
+            val right = if (mask and 4 != 0) 480 else 0
+            for (width in 0..500) {
+                val band = hudBandWidths(width, 4, 700, 630, 800, center, left, right, minimumPage = 120)
+                val x = band.centerStart(width - band.center, 4)
+                assertTrue(band.left >= 0 && band.center >= 0 && band.right >= 0)
+                assertTrue(x >= band.left && x + band.center <= width - band.right)
+                val complete = (0..2).count { mask and (1 shl it) != 0 && band[it] >= 120 }
+                assertEquals(minOf(mask.countOneBits(), width / 120), complete, "width=$width mask=$mask")
+            }
+        }
+    }
+
+    @Test
     fun narrowSlotGivesPagesPriorityWithoutReorderingOrChangingNeighboringSlots() {
         val fields = listOf(HudField.SERIES, HudField.CLOCK, HudField.PAGE, HudField.WIFI_BATTERY, HudField.BOOK)
         val items = fields.map { HudItem(it, HudSlot.TOP_RIGHT, true) }

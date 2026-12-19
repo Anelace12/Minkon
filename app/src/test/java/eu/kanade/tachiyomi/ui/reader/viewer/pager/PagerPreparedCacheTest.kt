@@ -238,6 +238,26 @@ class PagerPreparedCacheTest {
     }
 
     @Test
+    fun failedPngRegionsReachWaitingHoldersOnceAndDoNotBlockAnExplicitRetry() = runTest {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val key = cache.key(ReaderPage(0), null)
+        val oom = OutOfMemoryError("region")
+        val failure = preparedPage("same", splitSide = Side.RIGHT, allocationFailure = oom)
+        cache.retainSplitHistory(SplitHistory.FULL)
+        assertNull(cache.beginInFlight(key, "same", CompletableDeferred()))
+        val waiting = cache.beginInFlight(key, "same", CompletableDeferred())
+        cache.put(key, failure)
+        cache.endInFlight(key, "same", failure)
+        assertSame(oom, waiting?.await()?.splitAllocationFailure)
+        assertNull(cache.get(key))
+        assertNull(cache.beginInFlight(key, "same", CompletableDeferred()))
+        val retry = half(8, Side.RIGHT)
+        cache.put(key, retry)
+        cache.endInFlight(key, "same", retry)
+        assertSame(retry, cache.get(key))
+    }
+
+    @Test
     fun aLateHalfAfterTrimCanStillSatisfyItsHolderWithoutRepopulatingHistory() = runTest {
         val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
         val key = cache.key(ReaderPage(0), null)
@@ -492,6 +512,7 @@ class PagerPreparedCacheTest {
         splitSide: Side? = side,
         region: Rect? = null,
         layoutApplied: Boolean = true,
+        allocationFailure: OutOfMemoryError? = null,
     ) = PagerPreparedPage(
         source = Buffer(),
         source2 = null,
@@ -501,6 +522,7 @@ class PagerPreparedCacheTest {
         decodedHalf = side,
         splitSide = splitSide,
         splitRegion = region,
+        splitAllocationFailure = allocationFailure,
         enhancementMode = 0,
         cropBorders = false,
         enhancementKey = key,
