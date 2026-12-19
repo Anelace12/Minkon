@@ -1365,7 +1365,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             preparedCache.retainSplitHistory(false)
             setScanWindow(config.offscreenPageLimit)
         }
-        if (pager.isGone) {
+        if (pager.isGone || adapter.returningToSplit && adapter.currentChapter === chapters.currChapter) {
             val chapter = chapters.currChapter
             openingHalf = activity.viewModel.openingSplitToken(activity.intent.getStringExtra(KomgaSplitResume.EXTRA))
             splitResumePage = if (openingHalf == null) null else chapter.pages?.getOrNull(chapter.requestedPage)
@@ -1686,9 +1686,20 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun splitDoublePages(currentPage: ReaderPage) {
+        if (!config.doublePages || !currentPage.chapter.ownsTurnPage(currentPage) ||
+            adapter.joinedItems.none { it.first === currentPage || it.second === currentPage }
+        ) return
         // Komiho: 拆跨页会重排 joinedItems（holder 全部重建），会话先收尾，理由同上。
         pageFlip.end()
-        adapter.splitDoublePages(currentPage)
+        // notifyDataSetChanged can briefly select the old numeric slot. Only
+        // publish the final physical selection to progress and prefetch.
+        pager.removeOnPageChangeListener(pagerListener)
+        try {
+            adapter.splitDoublePages()
+        } finally {
+            pager.addOnPageChangeListener(pagerListener)
+        }
+        onPageChange(pager.currentItem)
     }
 
     fun getShiftedPage(): ReaderPage? = adapter.pageToShift

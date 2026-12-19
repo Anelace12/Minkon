@@ -71,6 +71,10 @@ open class ReaderPage(
     @Synchronized
     internal fun resetForReplacement() {
         renderIdentity = RenderIdentity()
+        fullPage = false
+        shiftedPage = false
+        isolatedPage = false
+        hasSplitPage = false
         stream = null
         publishKomgaStatus(State.Queue)
     }

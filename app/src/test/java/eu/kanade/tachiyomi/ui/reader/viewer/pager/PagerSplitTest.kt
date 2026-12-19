@@ -172,9 +172,68 @@ class PagerSplitTest {
             setChapters(chapters, false)
             val target = joinedItems.indexOfFirst { it.first === parent || it.second === parent }
             assertNotEquals(-1, target)
+            assertEquals(parent to null, joinedItems[target])
             assertEquals(emptyList<InsertPage>(), halves())
             verify { viewer.pager.setCurrentItem(target, false) }
+            every { viewer.config.dualPageSplitActive } returns true
+            every { viewer.config.doublePages } returns false
+            assertEquals(true, returningToSplit)
+            setChapters(chapters, false)
+            assertEquals(false, returningToSplit)
         }
+    }
+
+    @Test
+    fun outOfOrderNeighbourBoundsCannotAdvanceTheRequestedSpread() {
+        for (rtl in listOf(false, true)) {
+            for (request in listOf(6, 7)) withAdapter(rtl) { viewer ->
+                val book = chapter(13, 12)
+                val pages = book.pages!!
+                book.requestedPage = request
+                every { viewer.config.dualPageSplitActive } returns false
+                every { viewer.config.doublePages } returns true
+                setChapters(ViewerChapters(book, null, null), false)
+                val item = joinedItems.indexOfFirst { it.first === pages[6] && it.second === pages[7] }
+                assertNotEquals(-1, item)
+                every { viewer.pager.currentItem } returns item
+                // Bounds for the previous pair and the visible pair become
+                // available together, but the previous holder fires first.
+                pages[4].fullPage = true
+                pages[6].fullPage = true
+                splitDoublePages()
+                val target = joinedItems.indexOfFirst { it.first === pages[request] }
+                assertNotEquals(-1, target)
+                verify { viewer.pager.setCurrentItem(target, false) }
+            }
+        }
+    }
+
+    @Test
+    fun serverJumpToMissingPartnerSurvivesALateNeighbourRebuild() = withAdapter { viewer ->
+        val book = chapter(13, 8)
+        book.requestedPage = 2
+        val pages = book.pages!!
+        every { viewer.config.dualPageSplitActive } returns false
+        every { viewer.config.doublePages } returns true
+        setChapters(ViewerChapters(book, null, null), false)
+        every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === pages[4] }
+        every { viewer.activity.viewModel.waitingForServerSecond(pages[5], null) } returns true
+        pages[4].fullPage = true
+        splitDoublePages()
+        val target = joinedItems.indexOfFirst { it.first === pages[5] }
+        assertNotEquals(-1, target)
+        verify { viewer.pager.setCurrentItem(target, false) }
+    }
+
+    @Test
+    fun anEditionReplacementCannotInheritOldLayoutHints() {
+        val page = current.first
+        InsertPage(page)
+        assertEquals(true, page.fullPage)
+        page.isolatedPage = true
+        page.shiftedPage = true
+        page.resetForReplacement()
+        assertEquals(false, page.fullPage || page.hasSplitPage || page.isolatedPage || page.shiftedPage)
     }
 
     @Test

@@ -11,8 +11,6 @@ import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.viewer.calculateChapterGap
 import eu.kanade.tachiyomi.util.system.createReaderThemeContext
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
-import kotlinx.coroutines.delay
-import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.core.common.util.system.logcat
 import java.util.IdentityHashMap
 
@@ -50,6 +48,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
     /** Varibles used to check if config of the pages have changed */
     private var shifted = viewer.config.shiftDoublePage
     private var doubledUp = viewer.config.doublePages
+    internal val returningToSplit: Boolean get() = doubledUp && splitting
     // SY <--
 
     /**
@@ -382,20 +381,13 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         if (index >= 0) viewer.pager.setCurrentItem(index, false)
     }
 
-    fun splitDoublePages(current: ReaderPage) {
-        val oldCurrent = joinedItems.getOrNull(viewer.pager.currentItem)
-        val oldSecondPage = oldCurrent?.second as? ReaderPage
-        val oldFirstPage = oldCurrent?.first as? ReaderPage
-        val oldPage = oldSecondPage ?: oldFirstPage
-
-        setJoinedItems(oldSecondPage == current || (current.index + 1) < (oldPage?.index ?: 0))
-
-        // The listener may be removed when we split a page, so the ui may not have updated properly
-        // This case usually happens when we load a new chapter and the first 2 pages need to split og
-        viewer.scope.launchUI {
-            delay(100)
-            viewer.onPageChange(viewer.pager.currentItem)
-        }
+    fun splitDoublePages() {
+        val second = joinedItems.getOrNull(viewer.pager.currentItem)?.second as? ReaderPage
+        // A neighbour may finish before this spread or after another neighbour.
+        // Its index says nothing about which member of the visible pair was requested.
+        val keepSecond = second != null && (second.chapter.requestedPage == second.index ||
+            viewer.activity.viewModel.waitingForServerSecond(second, null))
+        setJoinedItems(useSecondPage = keepSecond)
     }
     // SY <--
 }

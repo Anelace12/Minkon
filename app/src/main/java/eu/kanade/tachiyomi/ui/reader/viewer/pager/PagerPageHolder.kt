@@ -782,11 +782,14 @@ class PagerPageHolder(
         }
 
         if (page.fullPage) return PageLayout(imageSource)
-        if (ImageUtil.isAnimatedAndSupported(imageSource)) {
+        // Check both headers before allocating either full bitmap. An unpaired
+        // spread goes straight to the normal display decoder. Keep the decoded
+        // dimension check below for formats without readable header bounds.
+        if (ImageUtil.isAnimatedAndSupported(imageSource) || ImageUtil.isWideImage(imageSource)) {
             page.fullPage = true
             splitDoublePages()
             return PageLayout(imageSource)
-        } else if (ImageUtil.isAnimatedAndSupported(imageSource2)) {
+        } else if (ImageUtil.isAnimatedAndSupported(imageSource2) || ImageUtil.isWideImage(imageSource2)) {
             page.isolatedPage = true
             extraPage?.fullPage = true
             splitDoublePages()
