@@ -53,6 +53,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +98,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.grayRgb
 import eu.kanade.tachiyomi.ui.reader.setting.grayTone
 import eu.kanade.tachiyomi.ui.reader.setting.hudHex
 import eu.kanade.tachiyomi.ui.reader.setting.parseHudColor
+import tachiyomi.core.common.preference.toggle
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -169,8 +171,36 @@ internal fun ReaderHudEditor(
     val mono = mode && !colorDisplay
     var appearance by rememberSaveable { mutableStateOf(false) }
     var previewOpen by rememberSaveable { mutableStateOf(false) }
+    // Keep the editing session above the dialog and its compact/expanded content.
+    val pref = remember(preferences, mode, mono) { preferences.hud(mode, mono) }
+    val profile = pref.key()
+    val layout by pref.collectHudLayout()
+    var selectedSlot by rememberSaveable(profile) { mutableStateOf(layout.initialHudSlot()) }
+    var selectedField by rememberSaveable(profile) { mutableStateOf(layout.initialHudField(selectedSlot)) }
+    var selectedRow by rememberSaveable(profile) { mutableIntStateOf(selectedSlot.ordinal / 3) }
+    var resetProfile by rememberSaveable(profile) { mutableStateOf<String?>(null) }
+    val undoSaver = remember(pref) {
+        listSaver<HudVisibilityEdit?, String>(
+            save = { it?.takeIf { edit -> edit.after == pref.get() }?.save(profile).orEmpty() },
+            restore = { HudVisibilityEdit.restore(it, profile, pref.get()) },
+        )
+    }
+    var undo by rememberSaveable(profile, stateSaver = undoSaver) { mutableStateOf<HudVisibilityEdit?>(null) }
+    LaunchedEffect(pref, layout) {
+        // Two quick edits can get ahead of the collected preference. An older
+        // emission must never discard the undo for the most recent button.
+        val current = pref.get()
+        if (undo?.after != current) undo = null
+        if (current.item(selectedSlot, selectedField)?.visible != true) {
+            selectedField = current.initialHudField(selectedSlot)
+        }
+    }
+    val closeEditor = {
+        undo = null
+        onDismissRequest()
+    }
     AdaptiveSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = closeEditor,
         modifier = Modifier.fillMaxHeight(.95f),
         enableSwipeDismiss = false,
         border = readerSheetBorder(eink),
@@ -204,34 +234,29 @@ internal fun ReaderHudEditor(
                             }
                         }
                     }
-                    TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.reader_hud_done)) }
+                    TextButton(onClick = closeEditor) { Text(stringResource(R.string.reader_hud_done)) }
                 }
                 key(mode, mono) {
-                    val pref = remember(preferences) { preferences.hud(mode, mono) }
-                    val layout by pref.collectHudLayout()
-                    var selectedSlot by rememberSaveable { mutableStateOf(layout.initialHudSlot()) }
-                    var selectedField by rememberSaveable { mutableStateOf(layout.initialHudField(selectedSlot)) }
-                    var selectedRow by rememberSaveable { mutableIntStateOf(selectedSlot.ordinal / 3) }
                     // Bind actions to the controls actually drawn. Hiding the page can select
                     // the clock before the next frame, while its old Hide button is still live.
                     val slot = selectedSlot
                     val field = selectedField
                     val styleRow = selectedRow
-                    var reset by rememberSaveable { mutableStateOf(false) }
-                    var undo by remember(pref) { mutableStateOf<HudVisibilityEdit?>(null) }
-                    LaunchedEffect(layout) {
-                        if (undo?.after != layout) undo = null
-                    }
                     fun selectPosition(target: HudSlot, targetField: HudField = layout.initialHudField(target)) {
                         selectedSlot = target
                         selectedField = targetField
                         selectedRow = target.ordinal / 3
                     }
+                    fun editLayout(change: ReaderHudLayout.() -> ReaderHudLayout) {
+                        val before = pref.get()
+                        val after = before.change()
+                        if (after == before) return
+                        undo = null
+                        pref.set(after)
+                    }
                     fun editItem(edit: ReaderHudLayout.(HudItem) -> ReaderHudLayout) {
                         if (slot != selectedSlot || field != selectedField) return
-                        val before = pref.get()
-                        val after = before.editVisibleItem(slot, field, edit)
-                        if (after != before) pref.set(after)
+                        editLayout { editVisibleItem(slot, field, edit) }
                     }
                     fun editVisibility(clearAll: Boolean = false, destination: HudSlot? = null) {
                         if (slot != selectedSlot || field != selectedField) return
@@ -362,11 +387,13 @@ internal fun ReaderHudEditor(
                                     }
                                     Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                                     TextButton(onClick = {
-                                        edit.undo(pref.get())?.let { restored ->
-                                            pref.set(restored)
-                                            selectPosition(edit.slot, edit.field)
+                                        if (undo === edit && selectedSlot == slot) {
+                                            undo = null
+                                            edit.undo(pref.get())?.let { restored ->
+                                                pref.set(restored)
+                                                selectPosition(edit.slot, edit.field)
+                                            }
                                         }
-                                        undo = null
                                     }) { Text(stringResource(R.string.reader_settings_undo)) }
                                 }
                             }
@@ -428,8 +455,10 @@ internal fun ReaderHudEditor(
                                                 else Icon(Icons.Default.Add, null, Modifier.size(16.dp))
                                             },
                                         ) {
-                                            selectedField = choice
-                                            pref.set(pref.get().showField(choice, slot))
+                                            if (slot == selectedSlot) {
+                                                selectedField = choice
+                                                editLayout { showField(choice, slot) }
+                                            }
                                         }
                                     }
                                 }
@@ -437,10 +466,10 @@ internal fun ReaderHudEditor(
                         } else {
                             SectionTitle(stringResource(R.string.reader_hud_page_layout))
                             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (reserve in listOf(true, false)) {
-                                    val label = if (reserve) R.string.reader_hud_reserve else R.string.reader_hud_overlay
-                                    HudChoice(stringResource(label), layout.reserve == reserve, Modifier.weight(1f)) {
-                                        pref.set(pref.get().copy(reserve = reserve))
+                                for (reserveSpace in listOf(true, false)) {
+                                    val label = if (reserveSpace) R.string.reader_hud_reserve else R.string.reader_hud_overlay
+                                    HudChoice(stringResource(label), layout.reserve == reserveSpace, Modifier.weight(1f)) {
+                                        editLayout { copy(reserve = reserveSpace) }
                                     }
                                 }
                             }
@@ -456,8 +485,7 @@ internal fun ReaderHudEditor(
                             @Composable
                             fun margin(label: Int, read: (HudBandStyle) -> Int, update: HudBandStyle.(Int) -> HudBandStyle) {
                                 HudNumber(label, read(band), 0..HudBandStyle.MAX_PADDING, "dp", { read(pref.get().band(styleRow)) }, showSlider = true) { value ->
-                                    val current = pref.get()
-                                    pref.set(current.withBand(styleRow, current.band(styleRow).update(value)))
+                                    editLayout { withBand(styleRow, this.band(styleRow).update(value)) }
                                 }
                             }
                             margin(R.string.reader_hud_top_padding, { it.top }) { copy(top = it) }
@@ -468,8 +496,7 @@ internal fun ReaderHudEditor(
                                 if (mono) R.string.reader_gray_background else R.string.reader_hud_background,
                                 band.background, allowNoBackground = true, monochrome = mono,
                             ) { color ->
-                                val current = pref.get()
-                                pref.set(current.withBand(styleRow, current.band(styleRow).copy(background = color)))
+                                editLayout { withBand(styleRow, this.band(styleRow).copy(background = color)) }
                             }
                             if (mode) {
                                 val liveUpdates by preferences.readerHudLiveUpdatesOnEink.collectAsState()
@@ -479,7 +506,8 @@ internal fun ReaderHudEditor(
                                         .fillMaxWidth()
                                         .heightIn(min = 56.dp)
                                         .clickable(role = Role.Switch) {
-                                            preferences.readerHudLiveUpdatesOnEink.set(!liveUpdates)
+                                            undo = null
+                                            preferences.readerHudLiveUpdatesOnEink.toggle()
                                         }
                                         .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -503,18 +531,19 @@ internal fun ReaderHudEditor(
                                 }
                             }
                             HorizontalDivider()
-                            TextButton(onClick = { reset = true }) { Text(stringResource(R.string.reader_hud_reset)) }
+                            TextButton(onClick = { resetProfile = profile }) { Text(stringResource(R.string.reader_hud_reset)) }
                         }
                     }
-                    if (reset) {
+                    if (resetProfile == profile) {
                         AlertDialog(
-                            onDismissRequest = { reset = false },
+                            onDismissRequest = { resetProfile = null },
                             title = { Text(stringResource(R.string.reader_hud_reset_profile)) },
-                            dismissButton = { TextButton(onClick = { reset = false }) { Text(stringResource(R.string.reader_hud_cancel)) } },
+                            dismissButton = { TextButton(onClick = { resetProfile = null }) { Text(stringResource(R.string.reader_hud_cancel)) } },
                             confirmButton = { TextButton(onClick = {
+                                undo = null
                                 pref.set(ReaderHudLayout.defaults(mode))
                                 selectPosition(HudSlot.BOTTOM_CENTER, HudField.PAGE)
-                                reset = false
+                                resetProfile = null
                             }) { Text(stringResource(R.string.reader_hud_reset)) } },
                         )
                     }

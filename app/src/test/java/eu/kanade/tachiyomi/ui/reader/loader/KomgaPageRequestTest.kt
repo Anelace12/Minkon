@@ -222,6 +222,18 @@ class KomgaPageRequestTest {
     }
 
     @Test
+    fun refillCommittedDuringOpenIsReadWithoutAnotherRequest(@TempDir directory: File) {
+        val image = object : File(directory, "page") {
+            override fun exists(): Boolean {
+                writeText("refilled")
+                return super.exists()
+            }
+        }
+        val stream = openKomgaCachedPage(image) { error("Unexpected reload") }
+        assertEquals("refilled", stream.bufferedReader().use { it.readText() })
+    }
+
+    @Test
     fun recycledLoaderCannotReloadMissingPage(@TempDir directory: File) {
         assertThrows(FileNotFoundException::class.java) {
             openKomgaCachedPage(directory.resolve("missing")) { false }

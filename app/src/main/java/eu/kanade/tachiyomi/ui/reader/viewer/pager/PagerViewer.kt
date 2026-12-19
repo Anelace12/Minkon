@@ -43,6 +43,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderItem
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.model.loadTarget
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderNetworkPanel
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageKeys
@@ -410,10 +411,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     private var scanWindowTrimmed = false
     private var resumeExpandedScan = false
     private val scanBudget = ScanNeighbourBudget()
-    private val splitBudget = ScanNeighbourBudget()
+    private val splitBudget = SplitNeighbourBudget()
 
     // Keep the default three holders. Only the cache and a serial decode slot
-    // expand, and only after a full-resolution split has actually been shown.
+    // expand, and only after a decoded half has actually been shown.
     private fun updateSplitWindow(holder: PagerPageHolder) {
         if (scanWindowTrimmed || prefetchPaused || !holder.isAttachedToWindow ||
             !isCurrentItem(holder.item) || !holder.displayReady
@@ -426,10 +427,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
             }
         } else null
-        val expand = info != null && splitBudget.canExpand(info.totalMem, info.availMem, info.threshold, info.lowMemory)
-        preparedCache.retainSplitHistory(expand)
+        val limit = if (info == null) SplitHistory.OFF else splitBudget.choose(
+            info.totalMem, info.availMem, info.threshold, info.lowMemory,
+            uiPreferences.isEinkGrayscaleActive, pager.width.toLong() * pager.height,
+        )
+        preparedCache.retainSplitHistory(limit)
         logSplit { preparedCache.splitStats() }
-        if (expand) prewarmSplitNeighbours()
+        if (preparedCache.retainHalves) prewarmSplitNeighbours()
     }
 
     private fun prewarmSplitNeighbours() {
@@ -440,17 +444,18 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             val next = adapter.secondSplitNeighbour(current, forward) ?: continue
             val key = preparedCache.key(next, null)
             if (getPageHolder(next) != null || preparedCache.get(key)?.pendingSplitDecode == false) continue
+            val file = next.loadTarget
             scope.launch {
                 // Komga already fetches the file. Never occupy the decode slot while waiting.
                 val status = withTimeoutOrNull(1_200L) {
-                    next.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                    file.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
                 }
                 if (status != Page.State.Ready) return@launch
                 prewarmMutex.withLock {
                     if (generation != preparedCache.generation || prefetchPaused || !preparedCache.retainHalves ||
                         currentPage !== current ||
                         adapter.secondSplitNeighbour(current, forward) !== next || getPageHolder(next) != null ||
-                        key != preparedCache.key(next, null) || next.status != Page.State.Ready ||
+                        key != preparedCache.key(next, null) || file.status != Page.State.Ready ||
                         preparedCache.get(key)?.pendingSplitDecode == false
                     ) return@withLock
                     prepareShared(next, null, pager.height, splitAhead = true)
@@ -1367,7 +1372,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             config.alwaysShowChapterTransition ||
                 adapter.joinedItems.getOrNull(pager.currentItem)?.first is ChapterTransition
         if (adapter.currentChapter !== chapters.currChapter) {
-            preparedCache.retainSplitHistory(false)
+            preparedCache.retainSplitHistory(SplitHistory.OFF)
             setScanWindow(config.offscreenPageLimit)
         }
         if (pager.isGone || adapter.returningToSplit && adapter.currentChapter === chapters.currChapter) {

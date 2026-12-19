@@ -243,7 +243,7 @@ class PagerPreparedCacheTest {
         val key = cache.key(ReaderPage(0), null)
         val pending = CompletableDeferred<PagerPreparedPage?>()
         val image = half(24, Side.RIGHT)
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         assertNull(cache.beginInFlight(key, "same", pending))
         val holder = cache.beginInFlight(key, "same", CompletableDeferred())
         assertSame(pending, holder)
@@ -264,13 +264,13 @@ class PagerPreparedCacheTest {
         val region = preparedPage("same", splitSide = Side.LEFT, region = mockk())
         val raw = preparedPage("same", splitSide = Side.LEFT, layoutApplied = false)
         for (image in listOf(region, raw)) {
-            cache.retainSplitHistory(true)
+            cache.retainSplitHistory(SplitHistory.FULL)
             val generation = cache.generation
             val pending = CompletableDeferred<PagerPreparedPage?>()
             assertNull(cache.beginInFlight(key, "same", pending))
             val holder = cache.beginInFlight(key, "same", CompletableDeferred())
             cache.clear()
-            cache.retainSplitHistory(true)
+            cache.retainSplitHistory(SplitHistory.FULL)
             val late = cache.beginInFlight(key, "same", CompletableDeferred())
             cache.put(key, image, generation)
             cache.endInFlight(key, "same", image)
@@ -291,7 +291,7 @@ class PagerPreparedCacheTest {
         val key = cache.key(ReaderPage(0), null)
         val raw = preparedPage("same", splitSide = Side.LEFT, layoutApplied = false)
         val decoded = half(16, Side.LEFT)
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         cache.put(key, raw)
         assertTrue(raw.pendingSplitDecode)
         assertFalse(decoded.pendingSplitDecode)
@@ -357,11 +357,37 @@ class PagerPreparedCacheTest {
     }
 
     @Test
+    fun smallerHistoryBoundsBothBytesAndCountWithoutDisplacingTheLiveCacheOnTrim() {
+        val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
+        val keys = List(11) { cache.key(ReaderPage(it), null) }
+        for (size in listOf(1, 4, 5)) {
+            cache.clear()
+            cache.retainSplitHistory(SplitHistory.SMALL)
+            val start = cache.generation
+            val halves = keys.map { half(size, Side.RIGHT) }
+            keys.indices.forEach { cache.put(keys[it], halves[it]) }
+            val extra = when (size) {
+                1 -> 6
+                4 -> 4
+                else -> 0
+            }
+            for (i in 0 until keys.size - 3 - extra) assertNull(cache.get(keys[i]))
+            for (i in keys.size - 3 - extra until keys.size) assertSame(halves[i], cache.get(keys[i]))
+            cache.retainSplitHistory(SplitHistory.OFF)
+            cache.put(keys.first(), halves.first(), start)
+            for (i in keys.indices) {
+                if (i < 8) assertNull(cache.get(keys[i])) else assertSame(halves[i], cache.get(keys[i]))
+            }
+            halves.forEach { verify(exactly = 0) { it.decodedBitmap!!.recycle() } }
+        }
+    }
+
+    @Test
     fun displacedHalvesAreReusedOnReversalWithoutRecyclingSharedBitmaps() {
         val cache = PagerPreparedCache(splitSide = { Side.LEFT }, enhancementKey = { "same" })
         val keys = List(12) { cache.key(ReaderPage(it), null) }
         val halves = keys.map { half(32, Side.LEFT) }
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         // Three normal entries plus six 32 MiB history entries. Touch the oldest
         // one before the next insertion, as a reader reversing direction would.
         for (i in 0..8) cache.put(keys[i], halves[i])
@@ -374,7 +400,7 @@ class PagerPreparedCacheTest {
             cache.put(keys[i], halves[i])
         }
         // Removing the extra budget leaves the ordinary cache intact.
-        cache.retainSplitHistory(false)
+        cache.retainSplitHistory(SplitHistory.OFF)
         for (i in 2..4) assertSame(halves[i], cache.get(keys[i]))
         assertNull(cache.get(keys[5]))
         cache.clear()
@@ -387,10 +413,10 @@ class PagerPreparedCacheTest {
         val cache = PagerPreparedCache(splitSide = { Side.RIGHT }, enhancementKey = { "same" })
         val keys = List(8) { cache.key(ReaderPage(it), null) }
         val halves = keys.map { half(16, Side.RIGHT) }
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         for (i in keys.indices) cache.put(keys[i], halves[i])
         for (i in 4 downTo 2) assertSame(halves[i], cache.get(keys[i]))
-        cache.retainSplitHistory(false)
+        cache.retainSplitHistory(SplitHistory.OFF)
         for (i in 2..4) assertSame(halves[i], cache.get(keys[i]))
         for (i in 5..7) assertNull(cache.get(keys[i]))
     }
@@ -403,7 +429,7 @@ class PagerPreparedCacheTest {
         keys.take(4).forEach { cache.put(it, small) }
         assertNull(cache.get(keys[0]))
         cache.clear()
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         cache.put(keys[0], preparedPage("same"))
         keys.slice(1..3).forEach { cache.put(it, small) }
         assertNull(cache.get(keys[0]))
@@ -428,7 +454,7 @@ class PagerPreparedCacheTest {
         val right = half(24, Side.RIGHT)
         val wait = CompletableDeferred<PagerPreparedPage?>()
         assertNull(cache.beginInFlight(first, settings, wait))
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         cache.put(first, right)
         cache.put(cache.key(ReaderPage(2), null), preparedPage(settings))
         assertTrue(cache.matchesDisplayedScan(page, first, settings))

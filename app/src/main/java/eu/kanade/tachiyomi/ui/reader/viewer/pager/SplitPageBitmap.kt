@@ -107,6 +107,45 @@ internal class ScanNeighbourBudget {
     }
 }
 
+/** The normal three entries are independent of this extra history of decoded halves. */
+internal enum class SplitHistory(val maxBytes: Long, val maxEntries: Int, val maxHalfBytes: Long) {
+    OFF(0, 0, 0),
+    SMALL(16 * MIB, 6, 4 * MIB),
+    FULL(192 * MIB, 12, 32 * MIB),
+}
+
+/** A small quantized display can use screen-sized halves even if a full scan would be too large. */
+internal class SplitNeighbourBudget {
+    private val full = ScanNeighbourBudget()
+    private var recovering = false
+
+    fun onPressure() {
+        full.onPressure()
+        recovering = true
+    }
+
+    fun choose(
+        total: Long,
+        available: Long,
+        threshold: Long,
+        lowMemory: Boolean,
+        quantized: Boolean,
+        viewportPixels: Long,
+    ): SplitHistory {
+        if (total >= 3584 * MIB) {
+            return if (full.canExpand(total, available, threshold, lowMemory)) SplitHistory.FULL else SplitHistory.OFF
+        }
+        if (lowMemory || available <= threshold || available - threshold < 512 * MIB) {
+            onPressure()
+            return SplitHistory.OFF
+        }
+        if (total < 1280 * MIB || !quantized || viewportPixels !in 1..MIB) return SplitHistory.OFF
+        if (recovering && available - threshold < 640 * MIB) return SplitHistory.OFF
+        recovering = false
+        return SplitHistory.SMALL
+    }
+}
+
 /** UI_HIDDEN alone is a visibility change. Keep ready tiles for a quick return. */
 @Suppress("DEPRECATION")
 internal fun shouldTrimExtraScanNeighbours(level: Int): Boolean =

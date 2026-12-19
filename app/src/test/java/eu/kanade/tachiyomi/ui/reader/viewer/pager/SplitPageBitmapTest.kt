@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.content.ComponentCallbacks2
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -46,6 +47,30 @@ class SplitPageBitmapTest {
         assertFalse(canExpand(4096, 1279))
         assertFalse(canExpand(4096, 2048, low = true))
         assertFalse(canExpand(4096, 200))
+    }
+
+    @Test
+    fun onlyScreenSizedQuantizedHalvesGetTheSmallerBudget() {
+        val budget = SplitNeighbourBudget()
+        fun choose(ram: Int, spare: Int, quantized: Boolean = true, pixels: Long = 720L * 1280, low: Boolean = false) =
+            budget.choose(ram * mib, (spare + 256) * mib, 256 * mib, low, quantized, pixels)
+        assertEquals(SplitHistory.OFF, choose(1200, 768))
+        assertEquals(SplitHistory.OFF, choose(1490, 768, quantized = false))
+        assertEquals(SplitHistory.OFF, choose(3000, 768, pixels = mib + 1))
+        assertEquals(SplitHistory.OFF, choose(1490, 768, pixels = 0))
+        assertEquals(SplitHistory.SMALL, choose(1490, 512, pixels = mib))
+        assertEquals(SplitHistory.OFF, choose(1490, 511))
+        assertEquals(SplitHistory.OFF, choose(1490, 639))
+        assertEquals(SplitHistory.SMALL, choose(1490, 640))
+        assertEquals(SplitHistory.OFF, choose(1490, 768, low = true))
+        assertEquals(SplitHistory.OFF, choose(1490, 512))
+        assertEquals(SplitHistory.SMALL, choose(1490, 700))
+        budget.onPressure()
+        assertEquals(SplitHistory.OFF, choose(1490, 600))
+        // Never bypass the higher threshold or the recovery margin on a larger device.
+        assertEquals(SplitHistory.OFF, choose(3900, 900))
+        assertEquals(SplitHistory.OFF, choose(3900, 1024))
+        assertEquals(SplitHistory.FULL, choose(3900, 1152, quantized = false))
     }
 
     @Test

@@ -42,4 +42,28 @@ internal class HudVisibilityEdit(
     }
 
     fun undo(current: ReaderHudLayout): ReaderHudLayout? = before.takeIf { current == after }
+
+    // Activity state only. Reuse the layout codec so hidden copies, order, margins
+    // and colours survive rotation without persisting an undo stack in preferences.
+    fun save(profile: String): List<String> = listOf(
+        profile, before.encode(), slot.name, field.name, clearAll.toString(), destination?.name.orEmpty(),
+    )
+
+    companion object {
+        fun restore(saved: List<String>, profile: String, current: ReaderHudLayout): HudVisibilityEdit? {
+            if (saved.size != 6 || saved[0] != profile) return null
+            val before = ReaderHudLayout.decode(saved[1], current)
+            // The preference decoder tolerates partial input. Undo must be lossless.
+            if (before.encode() != saved[1]) return null
+            val slot = HudSlot.entries.find { it.name == saved[2] } ?: return null
+            val field = HudField.entries.find { it.name == saved[3] } ?: return null
+            val clearAll = saved[4].toBooleanStrictOrNull() ?: return null
+            val destination = saved[5].takeIf { it.isNotEmpty() }?.let { name ->
+                HudSlot.entries.find { it.name == name } ?: return null
+            }
+            if (before.item(slot, field)?.visible != true || (clearAll && destination != null)) return null
+            val edit = HudVisibilityEdit(before, slot, field, clearAll, destination)
+            return edit.takeIf { before != current && it.after == current }
+        }
+    }
 }

@@ -323,7 +323,7 @@ class PagerSplitTest {
             every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === book.first }
             assertEquals(target, secondSplitNeighbour(book.first, true))
             val cache = PagerPreparedCache(splitSide = { if (rtl) Side.RIGHT else Side.LEFT }, enhancementKey = { "gray" })
-            cache.retainSplitHistory(true)
+            cache.retainSplitHistory(SplitHistory.FULL)
             val key = cache.key(target, null)
             val started = cache.generation
             val pending = CompletableDeferred<PagerPreparedPage?>()
@@ -354,7 +354,7 @@ class PagerSplitTest {
             stream = { byteArrayOf().inputStream() }
         }
         val cache = PagerPreparedCache(splitSide = { Side.LEFT }, enhancementKey = { "gray" })
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         val key = cache.key(page, null)
         val started = cache.generation
         assertEquals(true, cache.canPublishSplitAhead(page, current, key, "gray", started))
@@ -364,11 +364,11 @@ class PagerSplitTest {
         assertEquals(false, cache.canPublishSplitAhead(page, current, key, "gray", started))
         page.status = Page.State.Ready
         cache.clear()
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         assertEquals(false, cache.canPublishSplitAhead(page, current, key, "gray", started))
         cache.beginLayoutChange()
         cache.finishLayoutChange()
-        cache.retainSplitHistory(true)
+        cache.retainSplitHistory(SplitHistory.FULL)
         assertEquals(false, cache.canPublishSplitAhead(page, current, key, "gray", cache.generation))
         val latest = cache.key(page, null)
         page.resetForReplacement()

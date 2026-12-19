@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.loader
 import android.content.Context
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaConnection
+import app.mihonsy.komga.data.KomgaDbBridge
 import app.mihonsy.komga.data.KomgaFileVersion
 import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.model.BookDto
@@ -15,6 +16,7 @@ import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.RenderedPageProgress
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -24,6 +26,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -41,12 +44,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -538,6 +544,175 @@ class KomgaLoaderIntegrationTest {
     @Test
     fun repeatedSelectionDoesNotRestartTheFifthImage() =
         checkTurns(1..3, expectedPeak = 4, reselect = true)
+
+    @Test
+    fun reversingChecksOnlyNewlyEnteredFilesAndRefillsWithoutInvalidatingASharedHalf() = runTest {
+        withReadyWindow(trace = true) { loader, slots, cache, requests ->
+            val page = slots[4]
+            val half = InsertPage(page)
+            val stream = requireNotNull(page.stream)
+            val identity = page.renderIdentity
+            val changes = mutableListOf<Page.State>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                page.displayStatus(loader).collect { changes += it }
+            }
+            val key = "$windowBase/pages/test/4"
+            assertTrue(cache.getImageFile(key).delete())
+            loader.select(7)
+            // select() must not open files on the calling thread.
+            verify(exactly = 1) { cache.isImageInCache(key) }
+            testScheduler.runCurrent()
+            assertEquals("new-4", stream().bufferedReader().use { it.readText() })
+            loader.select(7)
+            loader.loadPage(page)
+            loader.select(6)
+            testScheduler.runCurrent()
+            assertEquals((0..12).toList() + 4, requests)
+            verify(exactly = 2) { cache.isImageInCache(key) }
+            verify(exactly = 2) { cache.isImageInCache("$windowBase/pages/test/5") }
+            verify(exactly = requests.size) { cache.touchPageSnapshot(match { it.url == windowBase }) }
+            assertSame(stream, page.stream)
+            assertSame(stream, half.stream)
+            assertSame(identity, page.renderIdentity)
+            assertEquals(listOf(Page.State.Ready), changes)
+        }
+    }
+
+    @Test
+    fun aForegroundMissJoinsTheRunningRefillAndReceivesItsReadyState() = runTest {
+        val release = CompletableDeferred<Unit>()
+        withReadyWindow(refill = { if (it == 4) release.await() }) { loader, slots, cache, requests ->
+            val page = slots[4]
+            val stream = requireNotNull(page.stream)
+            assertTrue(cache.getImageFile("$windowBase/pages/test/4").delete())
+            loader.select(7)
+            testScheduler.runCurrent()
+            assertEquals(2, requests.count { it == 4 })
+            assertEquals(Page.State.Ready, page.status)
+            loader.select(4)
+            assertThrows(CancellationException::class.java) { stream() }
+            assertEquals(Page.State.Queue, page.status)
+            release.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(Page.State.Ready, page.status)
+            assertEquals("new-4", stream().bufferedReader().use { it.readText() })
+            assertEquals(2, requests.count { it == 4 })
+        }
+    }
+
+    @Test
+    fun pausedRechecksResumeOnceAndAnOfflineRefillCannotReplaceADecodedPageWithAnError() = runTest {
+        var attempts = 0
+        withReadyWindow(refill = {
+            if (it == 4) when (++attempts) {
+                1 -> awaitCancellation()
+                2 -> throw IOException("offline")
+                else -> Unit
+            }
+        }) { loader, slots, cache, _ ->
+            val page = slots[4]
+            val stream = requireNotNull(page.stream)
+            assertTrue(cache.getImageFile("$windowBase/pages/test/4").delete())
+            loader.select(7)
+            testScheduler.runCurrent()
+            assertEquals(1, attempts)
+            loader.setPrefetchPaused(true)
+            loader.select(6)
+            testScheduler.runCurrent()
+            assertEquals(1, attempts)
+            loader.setPrefetchPaused(false)
+            testScheduler.runCurrent()
+            assertEquals(2, attempts)
+            assertEquals(Page.State.Ready, page.status)
+            assertSame(stream, page.stream)
+            loader.select(4)
+            assertThrows(CancellationException::class.java) { stream() }
+            testScheduler.advanceUntilIdle()
+            assertEquals(3, attempts)
+            assertEquals(Page.State.Ready, page.status)
+        }
+    }
+
+    @Test
+    fun aRejectedEditionRefreshLeavesPreviouslyReadyFilesReadOnly() = runTest {
+        withReadyWindow { loader, slots, cache, requests ->
+            loader.reconcilePageCount(20, preloaded = true, version = KomgaFileVersion("replacement"))
+            assertNull(loader.splitEdition)
+            val file = cache.getImageFile("$windowBase/pages/test/4")
+            assertTrue(file.delete())
+            loader.select(7)
+            testScheduler.advanceUntilIdle()
+            assertEquals((0..12).toList(), requests)
+            assertFalse(file.exists())
+            assertEquals(Page.State.Ready, slots[4].status)
+        }
+    }
+
+    @Test
+    fun recheckingAMigratedImageKeepsItsSharedStreamButWritesOnlyTheScopedFile() = runTest {
+        withReadyWindow(trace = true, legacy = true) { loader, slots, cache, requests ->
+            val page = slots[4]
+            val half = InsertPage(page)
+            val stream = requireNotNull(half.stream)
+            assertEquals("legacy", stream().bufferedReader().use { it.readText() })
+            val old = cache.getImageFile("test/$oldBook/pages/test/4")
+            assertTrue(old.delete())
+            loader.select(7)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, requests.count { it == 4 })
+            assertSame(stream, page.stream)
+            assertEquals("new-4", stream().bufferedReader().use { it.readText() })
+            assertFalse(old.exists())
+            assertTrue(cache.getImageFile("$windowBase/pages/test/4").exists())
+            verify(exactly = requests.size) { cache.touchPageSnapshot(match { it.url == "test/$oldBook" }) }
+            verify(exactly = 0) { cache.touchPageSnapshot(match { it.url == windowBase }) }
+        }
+    }
+
+    private val windowBase = "test/komga://book/test/7"
+    private val oldBook = "komga://book/7"
+
+    private suspend fun TestScope.withReadyWindow(
+        trace: Boolean = false,
+        legacy: Boolean = false,
+        refill: suspend (Int) -> Unit = {},
+        check: suspend (KomgaPageLoader, List<ReaderPage>, ChapterCache, List<Int>) -> Unit,
+    ) {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val chapter = cachedBook(20)
+        val cache = if (trace) spyk(testImageCache()) else testImageCache()
+        val base = if (legacy) "test/$oldBook" else windowBase
+        val db = requireNotNull(chapter.chapter.toDomainChapter()).copy(url = base)
+        cache.putPageSnapshot(db, CachedPageList(pages(20), "test"))
+        val requests = mutableListOf<Int>()
+        var warm = false
+        val source = imageSource(requests) { if (warm) refill(it) }
+        coEvery { source.getPageList(any()) } throws app.mihonsy.komga.data.KomgaPageListException()
+        if (legacy) {
+            val book = chapter.chapter
+            book.memo = JsonObject(book.memo + (KomgaDbBridge.LEGACY_CHAPTER to JsonPrimitive(oldBook)))
+            every { source.forUrlOrNull(oldBook) } returns source
+            cache.putReaderImageToCache("$base/pages/test/4", "legacy".toResponseBody(), { it }) {}
+        }
+        val loader = KomgaPageLoader(chapter, source, cache, dispatcher = io)
+        chapter.pageLoader = loader
+        try {
+            val slots = loader.getPages().onEach { it.chapter = chapter }
+            chapter.state = ReaderChapter.State.Loaded(slots)
+            for (index in 0..8) {
+                loader.select(index)
+                testScheduler.runCurrent()
+            }
+            assertEquals((0..12).filterNot { legacy && it == 4 }, requests)
+            warm = true
+            check(loader, slots, cache, requests)
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun reloadingAnEvictedVisibleFileDoesNotRequeueTheDisplacedFifthImage() = runTest {

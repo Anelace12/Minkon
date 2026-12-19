@@ -1,5 +1,6 @@
 package eu.kanade.presentation.reader.settings
 
+import eu.kanade.tachiyomi.ui.reader.setting.HudBandStyle
 import eu.kanade.tachiyomi.ui.reader.setting.HudField
 import eu.kanade.tachiyomi.ui.reader.setting.HudItem
 import eu.kanade.tachiyomi.ui.reader.setting.HudSlot
@@ -14,6 +15,64 @@ class HudVisibilityEditTest {
     private val wifi = HudItem(HudField.WIFI_BATTERY, slot, true, 15, 0x555555)
     private val other = page.copy(slot = HudSlot.TOP_RIGHT)
     private val original = ReaderHudLayout(true, listOf(page, wifi, other))
+
+    @Test
+    fun hideClearAndMoveSurviveRepeatedRecreationWithOrderHiddenCopiesAndBothBands() {
+        val target = HudSlot.TOP_CENTER
+        val source = original.copy(
+            items = original.items + page.copy(slot = target, visible = false, size = 9, color = 0x443322),
+            header = HudBandStyle(top = 11, left = 3, background = 0xEFEFEF),
+            footer = HudBandStyle(bottom = 17, right = 14, background = 0x012345),
+        )
+        val edits = listOf(
+            HudVisibilityEdit(source, slot, page.field, clearAll = false),
+            HudVisibilityEdit(source, slot, wifi.field, clearAll = true),
+            HudVisibilityEdit(source, slot, page.field, clearAll = false, destination = target),
+        )
+        for (edit in edits) {
+            val current = ReaderHudLayout.decode(edit.after.encode(), ReaderHudLayout.defaults(false))
+            var saved = edit.save("standard")
+            repeat(2) {
+                val restored = requireNotNull(HudVisibilityEdit.restore(saved, "standard", current))
+                assertEquals(edit.slot, restored.slot)
+                assertEquals(edit.field, restored.field)
+                assertEquals(edit.destination, restored.destination)
+                assertEquals(edit.clearAll, restored.clearAll)
+                assertEquals(source, restored.undo(current))
+                saved = restored.save("standard")
+            }
+        }
+    }
+
+    @Test
+    fun undoCannotCrossProfilesOrReplaceANewerEditBeforeOrAfterRecreation() {
+        val edit = HudVisibilityEdit(original, slot, page.field, clearAll = false)
+        val saved = edit.save("mono")
+        val changed = edit.after.copy(footer = HudBandStyle(left = 9))
+        val newer = HudVisibilityEdit(edit.after, slot, wifi.field, clearAll = false)
+        assertNull(HudVisibilityEdit.restore(saved, "color", edit.after))
+        assertNull(HudVisibilityEdit.restore(saved, "mono", changed))
+        assertNull(HudVisibilityEdit.restore(saved, "mono", newer.after))
+        assertNull(HudVisibilityEdit.restore(saved, "mono", ReaderHudLayout.defaults(true)))
+        assertNull(HudVisibilityEdit.restore(saved, "mono", original))
+        val restored = requireNotNull(HudVisibilityEdit.restore(saved, "mono", edit.after))
+        assertNull(restored.undo(changed))
+        assertNull(restored.undo(newer.after))
+        val current = requireNotNull(HudVisibilityEdit.restore(newer.save("mono"), "mono", newer.after))
+        assertEquals(edit.after, current.undo(newer.after))
+    }
+
+    @Test
+    fun emptyOrDamagedUndoStateNeverCreatesAnEditFromDefaults() {
+        val edit = HudVisibilityEdit(original, slot, page.field, clearAll = false)
+        val saved = edit.save("mono")
+        assertNull(HudVisibilityEdit.restore(emptyList(), "mono", edit.after))
+        assertNull(HudVisibilityEdit.restore(saved.dropLast(1), "mono", edit.after))
+        for (index in saved.indices) {
+            val corrupt = saved.toMutableList().apply { this[index] += "|invalid" }
+            assertNull(HudVisibilityEdit.restore(corrupt, "mono", edit.after))
+        }
+    }
 
     @Test
     fun hideOnlyChangesOneFieldAndUndoRestoresItsOrderAndStyle() {

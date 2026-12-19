@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.model.loadTarget
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
@@ -320,14 +321,15 @@ class PagerPageHolder(
      * Otherwise, this function does not return. It will continue to process status changes until
      * the Job is cancelled.
      */
-    private suspend fun loadPageAndProcessStatus(physicalPage: ReaderPage) {
+    private suspend fun loadPageAndProcessStatus(slot: ReaderPage) {
+        val physicalPage = slot.loadTarget
         val loader = physicalPage.chapter.pageLoader ?: return
         supervisorScope {
             launchIO {
                 loader.loadPage(physicalPage)
             }
             physicalPage.displayStatus(loader).collectLatest { state ->
-                if (physicalPage !== page && physicalPage !== extraPage) return@collectLatest
+                if (slot !== page && slot !== extraPage) return@collectLatest
                 if (state !is Page.State.Error) {
                     val previous = failures.current
                     failures.clear(physicalPage)
@@ -407,7 +409,7 @@ class PagerPageHolder(
             // 双页：先等第二页也进入终态，否则会拿「只有一半」的输入去合并，并把那个结果
             // 当成这一对页的结果缓存下来（配合上面的「只渲染一次」会把半页固化）。
             awaitPairSettled()
-            if (failures.current != null || page.status != Page.State.Ready || extraPage?.status is Page.State.Error) {
+            if (failures.current != null || page.loadTarget.status != Page.State.Ready || extraPage?.status is Page.State.Error) {
                 return@withLock
             }
             // A timed-out second page may be displayed later. Only cache this preview as a single page.
@@ -468,7 +470,7 @@ class PagerPageHolder(
             }
             val result = prepared ?: return@withLock
             if (settingsChanged(result.enhancementKey)) return@withLock
-            if (failures.current != null || page.status is Page.State.Error || extraPage?.status is Page.State.Error) return@withLock
+            if (failures.current != null || page.loadTarget.status is Page.State.Error || extraPage?.status is Page.State.Error) return@withLock
             if (result.splitSide != null && result.splitSide != key.side) return@withLock
             // A cached half may outlive a slot announced by read-ahead. Restore
             // it here if needed, including older results without an announcement.
@@ -929,7 +931,7 @@ class PagerPageHolder(
      * Called when the page has an error.
      */
     private fun setError(error: Throwable?, physicalPage: ReaderPage = page) {
-        failures.record(physicalPage, error)
+        failures.record(physicalPage.loadTarget, error)
         renderedKey = null
         viewer.preparedCache.remove(viewer.preparedCache.key(page, extraPage))
         viewer.activity.viewModel.onPageInvalidated(page)

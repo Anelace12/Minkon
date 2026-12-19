@@ -598,7 +598,9 @@ class ReaderPreferences(
 
     val aggressivePageLoading: Preference<Boolean> = preferenceStore.getBoolean("eh_aggressive_page_loading", false)
 
-    val cacheSize: Preference<String> = preferenceStore.getString("eh_cache_size", "75")
+    // Leave room for a 40-page return trip plus neighbours on 2–3 MiB scans.
+    // Keep the existing key and all explicit limits, including 75 MiB.
+    val cacheSize: Preference<String> = preferenceStore.getString("eh_cache_size", "150")
 
     val autoscrollInterval: Preference<Float> = preferenceStore.getFloat("eh_util_autoscroll_interval", 3f)
 

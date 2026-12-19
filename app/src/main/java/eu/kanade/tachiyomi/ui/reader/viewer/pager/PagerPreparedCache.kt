@@ -137,8 +137,8 @@ class PagerPreparedCache(
     private val history = LinkedHashMap<PageKey, PagerPreparedPage>(16, 0.75f, true)
     private var historyBytes = 0L
     private var evicted = 0L
-    internal var retainHalves = false
-        private set
+    @Volatile private var historyLimit = SplitHistory.OFF
+    internal val retainHalves get() = historyLimit != SplitHistory.OFF
     @Volatile internal var generation = 0L
         private set
 
@@ -191,17 +191,16 @@ class PagerPreparedCache(
             if (extraPage == null) splitSide(page) else null, layout.value.revision,
         )
 
-    internal fun retainSplitHistory(enabled: Boolean) = synchronized(lock) {
-        if (retainHalves && !enabled) generation++
-        retainHalves = enabled
-        if (!enabled) {
-            history.clear()
-            historyBytes = 0L
-        }
+    internal fun retainSplitHistory(limit: SplitHistory) = synchronized(lock) {
+        if (limit == historyLimit) return@synchronized
+        if (retainHalves) generation++
+        historyLimit = limit
+        history.clear()
+        historyBytes = 0L
     }
 
     internal fun splitStats(): String = synchronized(lock) {
-        "splitReuse=$retainHalves historyCount=${history.size} historyBytes=$historyBytes evicted=$evicted"
+        "splitReuse=$retainHalves historyCount=${history.size} historyBytes=$historyBytes evicted=$evicted tier=$historyLimit"
     }
 
     private fun removeHistory(key: PageKey): PagerPreparedPage? {
@@ -213,12 +212,11 @@ class PagerPreparedCache(
     private fun remember(key: PageKey, value: PagerPreparedPage) {
         if (!retainHalves || value.decodedHalf == null) return
         val bitmap = value.decodedBitmap ?: return
-        if (bitmap.isRecycled) return
+        if (bitmap.isRecycled || bitmap.allocationByteCount > historyLimit.maxHalfBytes) return
         history[key] = value
         historyBytes += bitmap.allocationByteCount
-        // Six worst-case halves, or at most twelve smaller ones. A displayed holder
-        // can still own the same bitmap after eviction, so never recycle it here.
-        while (historyBytes > 192L * 1024 * 1024 || history.size > 12) {
+        // A displayed holder can still own the same bitmap after eviction. Never recycle it here.
+        while (historyBytes > historyLimit.maxBytes || history.size > historyLimit.maxEntries) {
             removeHistory(history.keys.first())
             evicted++
         }
@@ -357,7 +355,7 @@ class PagerPreparedCache(
     fun clear() = synchronized(lock) {
         generation++
         map.clear()
-        retainHalves = false
+        historyLimit = SplitHistory.OFF
         history.clear()
         historyBytes = 0L
     }

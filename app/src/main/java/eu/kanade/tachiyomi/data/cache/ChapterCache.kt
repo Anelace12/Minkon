@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.saveTo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,12 +109,24 @@ class ChapterCache(
     fun getPageListFromCache(chapter: Chapter): List<Page> = getPageSnapshot(chapter).pages
 
     internal fun getPageSnapshot(chapter: Chapter): CachedPageList {
-        val key = DiskUtil.hashKeyForDisk(getKey(chapter))
-        val payload = diskCache.get(key).use { it.getString(0) }
+        val payload = diskCache.get(pageListKey(chapter))?.use { it.getString(0) }
+            ?: throw IOException("Missing chapter page list")
         return if (payload.trimStart().startsWith("[")) {
             CachedPageList(json.decodeFromString<List<Page>>(payload))
         } else {
             json.decodeFromString<CachedPageList>(payload)
+        }
+    }
+
+    /** A long read can evict the page list before its images. Refresh its LRU
+     * position on IO without reading the JSON or publishing a loader's old edition. */
+    internal fun touchPageSnapshot(chapter: Chapter) {
+        try {
+            diskCache.get(pageListKey(chapter))?.close()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Missing, closed or unavailable cache: the image transfer can still proceed.
         }
     }
 
@@ -135,7 +148,7 @@ class ChapterCache(
 
         try {
             // Get editor from md5 key.
-            val key = DiskUtil.hashKeyForDisk(getKey(chapter))
+            val key = pageListKey(chapter)
             editor = diskCache.edit(key) ?: return
 
             // Write chapter urls to cache.
@@ -161,15 +174,17 @@ class ChapterCache(
      * @param imageUrl url of image.
      * @return true if in cache otherwise false.
      */
-    fun isImageInCache(imageUrl: String): Boolean {
+    fun isImageInCache(imageUrl: String): Boolean = hasImageKey(DiskUtil.hashKeyForDisk(imageUrl))
+
+    private fun hasImageKey(key: String): Boolean {
         return try {
-            val key = DiskUtil.hashKeyForDisk(imageUrl)
-            val inJournal = diskCache.get(key).use { it != null }
-            val fileExists = getImageFile(imageUrl).exists()
-            if (inJournal && !fileExists) {
+            val snapshot = diskCache.get(key) ?: return false
+            snapshot.close()
+            val fileExists = imageFileForKey(key).exists()
+            if (!fileExists) {
                 logcat(LogPriority.WARN) { "Image is in journal but file is missing" }
             }
-            inJournal && fileExists
+            fileExists
         } catch (_: IOException) {
             false
         }
@@ -181,11 +196,9 @@ class ChapterCache(
      * @param imageUrl url of image.
      * @return path of image.
      */
-    fun getImageFile(imageUrl: String): File {
-        // Get file from md5 key.
-        val imageName = DiskUtil.hashKeyForDisk(imageUrl) + ".0"
-        return File(diskCache.directory, imageName)
-    }
+    fun getImageFile(imageUrl: String): File = imageFileForKey(DiskUtil.hashKeyForDisk(imageUrl))
+
+    private fun imageFileForKey(key: String): File = File(cacheDir, "$key.0")
 
     /**
      * Add image to cache.
@@ -235,7 +248,8 @@ class ChapterCache(
         onReadFailure: (IOException) -> IOException,
         checkActive: () -> Unit,
     ) {
-        val editor = diskCache.edit(DiskUtil.hashKeyForDisk(imageUrl))
+        val key = DiskUtil.hashKeyForDisk(imageUrl)
+        val editor = diskCache.edit(key)
             ?: throw IOException("Page cache is busy")
         try {
             val source = body.source()
@@ -259,7 +273,7 @@ class ChapterCache(
             }
             checkActive()
             editor.commit()
-            if (!isImageInCache(imageUrl)) throw IOException("Page cache write failed")
+            if (!hasImageKey(key)) throw IOException("Page cache write failed")
         } finally {
             editor.abortUnlessCommitted()
         }
@@ -300,9 +314,7 @@ class ChapterCache(
         }
     }
 
-    private fun getKey(chapter: Chapter): String {
-        return "${chapter.mangaId}${chapter.url}"
-    }
+    private fun pageListKey(chapter: Chapter): String = DiskUtil.hashKeyForDisk("${chapter.mangaId}${chapter.url}")
 }
 
 /** Application cache version.  */

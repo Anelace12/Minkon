@@ -50,7 +50,9 @@ open class ReaderPage(
     // A slow collector can miss Ready -> Queue -> Ready entirely when retrying
     // an edition in place. Include the image identity in StateFlow's equality
     // check. Only bound Komga pages need this view of the loading state.
-    private data class DisplayStatus(val image: Any, val state: State)
+    // Identity equality matters even within one edition. The file can be evicted and refilled
+    // while a collector is still unwinding its cancelled read of the previous Ready stream.
+    private class DisplayStatus(val image: Any, val state: State)
     private var display: MutableStateFlow<DisplayStatus>? = null
 
     @Synchronized
@@ -65,7 +67,11 @@ open class ReaderPage(
     @Synchronized
     internal fun publishKomgaStatus(next: State) {
         status = next
-        display?.value = DisplayStatus(renderIdentity, next)
+        display?.let {
+            if (it.value.image !== renderIdentity || it.value.state != next) {
+                it.value = DisplayStatus(renderIdentity, next)
+            }
+        }
     }
 
     @Synchronized
