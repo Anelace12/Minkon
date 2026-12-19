@@ -29,7 +29,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,22 +69,59 @@ internal fun Preference<ReaderHudLayout>.collectHudLayout(): State<ReaderHudLayo
     remember { changes() }.collectAsState(initial)
 }
 
+internal data class HudPreviewStatus(
+    val time: String,
+    val battery: String,
+    val wifi: HudWifiState,
+    val usesSamples: Boolean,
+) {
+    companion object {
+        val Sample = HudPreviewStatus("12:34", "86%", HudWifiState.CONNECTED, usesSamples = true)
+    }
+}
+
+/** Shared by the reader and its editors for the lifetime of the overlay, never persisted. */
 @Stable
-private class HudState {
-    var time by mutableStateOf("")
-    var chargePct by mutableIntStateOf(-1)
+internal class HudState {
+    // Null means the reader isn't sampling this field. A measured -1 is an unknown
+    // battery and must produce the same dash (and width) in the preview.
+    var time by mutableStateOf<String?>(null)
+    var chargePct by mutableStateOf<Int?>(null)
+    var wifi by mutableStateOf(HudWifiState.UNKNOWN)
     var series by mutableStateOf("")
     var book by mutableStateOf("")
     var pageText by mutableStateOf("—")
     var percentText by mutableStateOf("—")
 
     fun valueOf(field: HudField): String = when (field) {
-        HudField.CLOCK -> time
-        HudField.BATTERY, HudField.WIFI_BATTERY -> hudBatteryLabel(chargePct)
+        HudField.CLOCK -> time.orEmpty()
+        HudField.BATTERY, HudField.WIFI_BATTERY -> hudBatteryLabel(chargePct ?: -1)
         HudField.SERIES -> series
         HudField.BOOK -> book
         HudField.PAGE -> pageText
         HudField.PERCENT -> percentText
+    }
+
+    fun clearUnused(clock: Boolean, battery: Boolean, network: Boolean) {
+        if (!clock) time = null
+        if (!battery) chargePct = null
+        if (!network) wifi = HudWifiState.UNKNOWN
+    }
+
+    // A different profile may show fields that the reader does not collect.
+    // Never start monitoring them merely to populate a preview.
+    fun preview(layout: ReaderHudLayout): HudPreviewStatus {
+        val clock = layout.items.any { it.visible && it.field == HudField.CLOCK }
+        val battery = layout.items.any { it.visible && it.field.showsBattery }
+        val network = layout.items.any { it.visible && it.field == HudField.WIFI_BATTERY }
+        val label = if (clock) time else null
+        val charge = if (battery) chargePct else null
+        return HudPreviewStatus(
+            time = label ?: HudPreviewStatus.Sample.time,
+            battery = charge?.let(::hudBatteryLabel) ?: HudPreviewStatus.Sample.battery,
+            wifi = if (network) wifi else HudWifiState.UNKNOWN,
+            usesSamples = (clock && label == null) || (battery && charge == null),
+        )
     }
 }
 
@@ -115,6 +151,7 @@ internal class HudReading(
     private val book: String,
     val pages: ReaderPageDisplay,
     private val komgaMetadata: Boolean,
+    val state: HudState = HudState(),
 ) {
     fun bookLabel(layout: ReaderHudLayout): String =
         if (komgaMetadata && layout.items.any { it.visible && it.field == HudField.SERIES }) {
@@ -152,8 +189,9 @@ internal fun ReaderHud(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val clock = visible.any { it.field == HudField.CLOCK }
     val battery = visible.any { it.field.showsBattery }
+    val network = visible.any { it.field == HudField.WIFI_BATTERY }
     val liveUpdates = !eink || liveUpdatesOnEink
-    val hudState = remember { HudState() }
+    val hudState = reading.state
     hudState.series = reading.series
     hudState.book = reading.bookLabel(layout)
     val pages = reading.pages
@@ -161,7 +199,7 @@ internal fun ReaderHud(
     hudState.pageText = pages.counter
     hudState.percentText = pages.percent
 
-    LaunchedEffect(lifecycle, context, clock, battery, liveUpdates) {
+    LaunchedEffect(hudState, lifecycle, context, clock, battery, liveUpdates) {
         if (!liveUpdates || (!clock && !battery)) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             fun updateClock() {
@@ -195,7 +233,7 @@ internal fun ReaderHud(
         }
     }
 
-    LaunchedEffect(context, clock, battery, liveUpdates, page, refreshTrigger, show) {
+    LaunchedEffect(hudState, context, clock, battery, liveUpdates, page, refreshTrigger, show) {
         if (liveUpdates || (!clock && !battery)) return@LaunchedEffect
         if (clock) hudState.time = DateFormat.getTimeFormat(context).format(Date())
         if (battery) {
@@ -204,13 +242,19 @@ internal fun ReaderHud(
         }
     }
 
-    if (!show || visible.isEmpty()) return
-
-    val wifi = if (visible.any { it.field == HudField.WIFI_BATTERY }) {
+    val wifi = if (show && network) {
         rememberHudWifi(liveUpdates, page, refreshTrigger)
     } else {
         HudWifiState.UNKNOWN
     }
+    SideEffect {
+        hudState.clearUnused(clock, battery, network)
+        // Keep the last displayed transport while a menu hides the HUD. The editor
+        // must not hold a network callback open, even for a newly added Wi-Fi icon.
+        if (show && network) hudState.wifi = wifi
+    }
+    if (!show || visible.isEmpty()) return
+
     Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
         if (top > 0.dp) HudBand(bands, 0, hudState::valueOf, Modifier.align(Alignment.TopCenter).height(top), wifi)
         if (bottom > 0.dp) HudBand(bands, 1, hudState::valueOf, Modifier.align(Alignment.BottomCenter).height(bottom), wifi)

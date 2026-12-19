@@ -165,6 +165,52 @@ class ReaderHudStatusTest {
     }
 
     @Test
+    fun previewSharesTheReadersLocalizedClockAndBatteryWidthAcrossPagesAndProfiles() {
+        val state = HudState().apply {
+            time = "5:05 AM"
+            chargePct = 100
+            wifi = HudWifiState.DISCONNECTED
+        }
+        val first = HudReading("A", "B", ReaderPageDisplay(1, 1, 24), false, state)
+        val next = HudReading("A", "B", ReaderPageDisplay(2, 2, 24), false, state)
+        val standard = ReaderHudLayout.defaults(false)
+        val eink = ReaderHudLayout.defaults(true).showField(HudField.WIFI_BATTERY, HudSlot.BOTTOM_RIGHT)
+        assertEquals("5:05 AM", first.state.preview(standard).time)
+        assertEquals("100%", first.state.preview(standard).battery)
+        assertEquals(HudPreviewStatus("5:05 AM", "100%", HudWifiState.DISCONNECTED, false), first.state.preview(eink))
+        state.time = "17:06"
+        for (charge in listOf(0, -1, 99)) {
+            state.chargePct = charge
+            val status = next.state.preview(eink)
+            assertEquals(state.valueOf(HudField.CLOCK), status.time)
+            assertEquals(state.valueOf(HudField.BATTERY), status.battery)
+            assertEquals(state.valueOf(HudField.WIFI_BATTERY), status.battery)
+            assertFalse(status.usesSamples)
+        }
+    }
+
+    @Test
+    fun alternateProfileOnlyUsesSamplesForVisibleFieldsMissingFromTheReader() {
+        val state = HudState().apply {
+            time = "09:41"
+            chargePct = 100
+            wifi = HudWifiState.CONNECTED
+        }
+        val layout = ReaderHudLayout.defaults(true).showField(HudField.WIFI_BATTERY, HudSlot.BOTTOM_RIGHT)
+        state.clearUnused(clock = false, battery = true, network = false)
+        val noClock = layout.clear(HudSlot.BOTTOM_LEFT)
+        assertEquals(HudPreviewStatus("12:34", "100%", HudWifiState.UNKNOWN, true), state.preview(layout))
+        assertFalse(state.preview(noClock).usesSamples)
+        state.clearUnused(clock = false, battery = false, network = false)
+        assertEquals("86%", state.preview(layout).battery)
+        assertFalse(state.preview(noClock.clear(HudSlot.BOTTOM_RIGHT)).usesSamples)
+        state.time = "10:01 AM"
+        state.chargePct = 11
+        assertEquals(HudPreviewStatus("10:01 AM", "11%", HudWifiState.UNKNOWN, false), state.preview(layout))
+        assertEquals(HudPreviewStatus("12:34", "86%", HudWifiState.CONNECTED, true), HudPreviewStatus.Sample)
+    }
+
+    @Test
     fun shortLandscapePreservesTextAndShrinksOnlyTheActiveVerticalPadding() {
         val style = HudBandStyle(top = 32, bottom = 16, left = 23, right = 4, background = 0xFFFFFF)
         val layout = ReaderHudLayout.defaults(true).add(HudField.SERIES, HudSlot.TOP_LEFT)

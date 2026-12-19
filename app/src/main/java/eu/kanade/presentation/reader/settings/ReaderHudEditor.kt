@@ -100,6 +100,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.reader.HudBand
+import eu.kanade.presentation.reader.HudPreviewStatus
 import eu.kanade.presentation.reader.HudReading
 import eu.kanade.presentation.reader.collectHudLayout
 import eu.kanade.presentation.reader.fitHudBands
@@ -197,6 +198,7 @@ internal fun ReaderHudEditor(
     val pref = remember(preferences, mode, mono) { preferences.hud(mode, mono) }
     val profile = pref.key()
     val layout by pref.collectHudLayout()
+    val previewStatus = reading?.state?.preview(layout) ?: HudPreviewStatus.Sample
     var selectedSlot by rememberSaveable(profile) { mutableStateOf(layout.initialHudSlot()) }
     var selectedField by rememberSaveable(profile) { mutableStateOf(layout.initialHudField(selectedSlot)) }
     var selectedRow by rememberSaveable(profile) { mutableIntStateOf(selectedSlot.ordinal / 3) }
@@ -395,14 +397,17 @@ internal fun ReaderHudEditor(
                                     style = MaterialTheme.typography.labelMedium,
                                     textDecoration = TextDecoration.Underline,
                                 )
-                                Text(
-                                    stringResource(if (reading == null) R.string.reader_settings_sample else R.string.reader_hud_current_preview),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
+                                val description = when {
+                                    reading == null -> R.string.reader_settings_sample
+                                    previewStatus.usesSamples -> R.string.reader_hud_partial_preview
+                                    else -> R.string.reader_hud_current_preview
+                                }
+                                Text(stringResource(description), style = MaterialTheme.typography.labelMedium)
                             }
                             HudPreview(
                                 previewLayout,
                                 reading,
+                                previewStatus,
                                 Modifier.fillMaxWidth().height(32.dp + bandHeight).background(Color.White).border(1.dp, Color.Gray)
                                     .padding(1.dp).clearAndSetSemantics {},
                             )
@@ -608,7 +613,7 @@ internal fun ReaderHudEditor(
     }
     // Leave the sheet mounted so its selection, scroll and undo survive a preview.
     if (fullPreview) {
-        FullHudPreview(layout, reading, preferences) { fullPreview = false }
+        FullHudPreview(layout, reading, previewStatus, preferences) { fullPreview = false }
     }
 }
 
@@ -959,6 +964,7 @@ private fun HudColorPicker(label: Int, value: Int?, allowNoBackground: Boolean, 
 private fun FullHudPreview(
     layout: ReaderHudLayout,
     reading: HudReading?,
+    status: HudPreviewStatus,
     preferences: ReaderPreferences,
     onClose: () -> Unit,
 ) {
@@ -994,6 +1000,7 @@ private fun FullHudPreview(
         HudPreview(
             fitHudBands(layout, safe),
             reading,
+            status,
             Modifier.fillMaxSize().semantics { paneTitle = previewTitle }
                 .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClose)
                 .background(Color.White).windowInsetsPadding(safe),
@@ -1006,12 +1013,14 @@ private fun FullHudPreview(
 private fun HudPreview(
     layout: ReaderHudLayout,
     reading: HudReading?,
+    status: HudPreviewStatus,
     modifier: Modifier,
     returnHint: String? = null,
 ) {
     val values = mapOf(
-        HudField.CLOCK to "12:34", HudField.PAGE to (reading?.pages?.counter ?: "12 / 48"),
-        HudField.BATTERY to "86%", HudField.WIFI_BATTERY to "86%", HudField.PERCENT to (reading?.pages?.percent ?: "25%"),
+        HudField.CLOCK to status.time, HudField.PAGE to (reading?.pages?.counter ?: "12 / 48"),
+        HudField.BATTERY to status.battery, HudField.WIFI_BATTERY to status.battery,
+        HudField.PERCENT to (reading?.pages?.percent ?: "25%"),
         HudField.SERIES to (reading?.series ?: stringResource(R.string.reader_hud_preview_series)),
         HudField.BOOK to (reading?.bookLabel(layout) ?: stringResource(R.string.reader_hud_preview_book)),
     )
@@ -1058,7 +1067,7 @@ private fun HudPreview(
                 )
             }
         }
-        if (top > 0.dp) HudBand(layout, 0, { values[it].orEmpty() }, Modifier.align(Alignment.TopCenter).height(top))
-        if (bottom > 0.dp) HudBand(layout, 1, { values[it].orEmpty() }, Modifier.align(Alignment.BottomCenter).height(bottom))
+        if (top > 0.dp) HudBand(layout, 0, { values[it].orEmpty() }, Modifier.align(Alignment.TopCenter).height(top), status.wifi)
+        if (bottom > 0.dp) HudBand(layout, 1, { values[it].orEmpty() }, Modifier.align(Alignment.BottomCenter).height(bottom), status.wifi)
     }
 }

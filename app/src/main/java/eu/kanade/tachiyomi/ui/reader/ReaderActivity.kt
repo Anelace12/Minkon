@@ -89,6 +89,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.grayFilter
 import eu.kanade.presentation.reader.ReaderHud
 import eu.kanade.presentation.reader.collectHudLayout
 import eu.kanade.presentation.reader.HudReading
+import eu.kanade.presentation.reader.HudState
 import eu.kanade.presentation.reader.ReaderPageDisplay
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.settings.ReaderHudEditor
@@ -558,8 +559,13 @@ class ReaderActivity : BaseActivity() {
             if (bookmarkTarget == null) ReaderPageDisplay(-1, -1, -1)
             else ReaderPageDisplay(state.currentPage, state.currentPageEnd, state.totalPages)
         }
+        val hudState = remember { HudState() }
         val hudReading = remember(names, pageDisplay, manga?.source, useMetadata) {
-            HudReading(names.series.orEmpty(), names.book.orEmpty(), pageDisplay, manga?.source == KomgaSource.ID && useMetadata)
+            HudReading(
+                names.series.orEmpty(), names.book.orEmpty(), pageDisplay,
+                komgaMetadata = manga?.source == KomgaSource.ID && useMetadata,
+                state = hudState,
+            )
         }
         val hudPreview = hudReading.takeIf { bookmarkTarget != null }
         Box(modifier = Modifier.fillMaxSize()) {
