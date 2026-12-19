@@ -24,8 +24,9 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.bindImageWebView
+import eu.kanade.tachiyomi.ui.reader.viewer.clearErrorActions
 import eu.kanade.tachiyomi.ui.reader.viewer.showPageListError
-import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -222,7 +223,7 @@ class WebtoonPageHolder(
         )
         // RecyclerView can rebind a holder directly without first calling onViewRecycled.
         // Drop the old image and its pending decode before the callback can see a new page.
-        if (this.page != null && this.page !== page) recycle()
+        if (this.page != null && this.page !== page) recycle() else removeErrorLayout()
         this.page = page
         requests.requested(page, viewer.resumeGeneration)
         loadJob?.cancel()
@@ -557,39 +558,26 @@ class WebtoonPageHolder(
         if (errorLayout == null) {
             errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), frame, true)
             errorLayout?.root?.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt())
-            errorLayout?.actionRetry?.setOnClickListener {
-                if (error is ArchivePasswordException) {
-                    viewer.activity.viewModel.openArchivePasswordDialog()
-                } else if (error is PdfPasswordException) {
-                    viewer.activity.viewModel.openPdfPasswordDialog(wrongPassword = error.wrongPassword)
-                } else {
-                    page?.let { it.chapter.pageLoader?.retryPage(it) }
-                }
-            }
         }
 
         val binding = requireNotNull(errorLayout)
+        // A new error can replace the old one without an intervening loading state.
+        binding.actionRetry.setOnClickListener {
+            when (error) {
+                is ArchivePasswordException -> viewer.activity.viewModel.openArchivePasswordDialog()
+                is PdfPasswordException -> viewer.activity.viewModel.openPdfPasswordDialog(wrongPassword = error.wrongPassword)
+                else -> page?.let { it.chapter.pageLoader?.retryPage(it) }
+            }
+        }
         if (binding.showPageListError(error, page)) {
             return binding
         }
 
-        val imageUrl = page?.imageUrl
-        errorLayout?.actionOpenInWebView?.isVisible = imageUrl != null
-        if (imageUrl != null) {
-            if (imageUrl.startsWith("http", true)) {
-                errorLayout?.actionOpenInWebView?.setOnClickListener {
-                    val sourceId = viewer.activity.viewModel.manga?.source
-
-                    val intent = WebViewActivity.newIntent(context, imageUrl, sourceId)
-                    context.startActivity(intent)
-                }
-            }
-        }
-
-        errorLayout?.errorMessage?.text = with(context) { error?.formattedMessage }
+        binding.bindImageWebView(page, viewer.activity.viewModel.manga?.source)
+        binding.errorMessage.text = with(context) { error?.formattedMessage }
             ?: context.stringResource(MR.strings.decode_image_error)
 
-        return errorLayout!!
+        return binding
     }
 
     /**
@@ -597,6 +585,7 @@ class WebtoonPageHolder(
      */
     private fun removeErrorLayout() {
         errorLayout?.let {
+            it.clearErrorActions()
             frame.removeView(it.root)
             errorLayout = null
         }

@@ -2,6 +2,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
         <changelogtext>墨水屏拆分宽图后，内存充足时会提前准备前后两侧的半张图，并保留刚读过的画面供回翻。Komga 续读时，若能核对原图和方向，会回到上次看到的那一半。</changelogtext>
+        <changelogtext>Komga 图片加载失败时，分页和条漫都能在原处重试。已移除错误提示中的「在 WebView 中打开」按钮。</changelogtext>
         <changelogtext>修复连续回翻遇到慢图时跳过后半张的问题。大幅 PNG 可按内存余量缩小解码，深度放大时细节可能减少。</changelogtext>
         <changelogtext>远距离回翻时，Komga 会提前补取已被清理的页面。页面磁盘缓存默认上限从 75 MB 调到 150 MB，已手动选择的容量保持不变。</changelogtext>
         <changelogtext>「最近」优先显示本机已有的书目和进度。Komga 封面按账号分开缓存，升级后部分封面可能需要联网重新载入。</changelogtext>

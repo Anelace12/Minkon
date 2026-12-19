@@ -21,8 +21,9 @@ import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.bindImageWebView
+import eu.kanade.tachiyomi.ui.reader.viewer.clearErrorActions
 import eu.kanade.tachiyomi.ui.reader.viewer.showPageListError
-import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.EnhanceBurst
 import eu.kanade.tachiyomi.util.EnhanceTimings
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
@@ -302,6 +303,7 @@ class PagerPageHolder(
     internal fun release() {
         scope.cancel()
         removeCallbacks(pendingReEnhance)
+        removeErrorLayout()
         appliedSource = null
         releaseFinishedTiles()
     }
@@ -1023,6 +1025,7 @@ class PagerPageHolder(
         if (errorLayout == null) {
             errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), this, true)
             errorLayout?.actionRetry?.viewer = viewer
+            errorLayout?.actionOpenInWebView?.viewer = viewer
             errorLayout?.actionRetry?.setOnClickListener {
                 failures.retry { current ->
                     when (val cause = current.cause) {
@@ -1040,21 +1043,8 @@ class PagerPageHolder(
             return binding
         }
 
-        val imageUrl = failure.page.imageUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
-        errorLayout?.actionOpenInWebView?.apply {
-            isVisible = imageUrl != null
-            if (imageUrl != null) {
-                this.viewer = this@PagerPageHolder.viewer
-                setOnClickListener {
-                    val sourceId = this@PagerPageHolder.viewer.activity.viewModel.manga?.source
-                    context.startActivity(WebViewActivity.newIntent(context, imageUrl, sourceId))
-                }
-            } else {
-                setOnClickListener(null)
-            }
-        }
-
-        errorLayout?.errorMessage?.text = if (error is KomgaTransportException) {
+        binding.bindImageWebView(failure.page, viewer.activity.viewModel.manga?.source)
+        binding.errorMessage.text = if (error is KomgaTransportException) {
             val resource = if (viewer.activity.viewModel.isKomgaNetworkConnected) {
                 R.string.komga_reader_failed_page
             } else {
@@ -1066,7 +1056,7 @@ class PagerPageHolder(
         }
 
         updateErrorVisibility()
-        return errorLayout!!
+        return binding
     }
 
     // The held bitmap lets navigation gestures through. Its panel owns retry until it is removed.
@@ -1078,6 +1068,7 @@ class PagerPageHolder(
      * Removes the decode error layout from the holder, if found.
      */
     private fun removeErrorLayout() {
+        errorLayout?.clearErrorActions()
         errorLayout?.root?.let(::removeView)
         errorLayout = null
     }

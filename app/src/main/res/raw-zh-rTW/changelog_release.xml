@@ -7,6 +7,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
         <changelogtext>電子紙分割寬頁後，記憶體充足時會預先準備前後兩側的半頁，並保留剛讀過的畫面供回翻。Komga 繼續閱讀時，若能核對原圖與方向，會回到上次看到的那一半。</changelogtext>
+        <changelogtext>Komga 圖片載入失敗時，分頁和條漫都能原地重試。已移除錯誤提示中的「在 WebView 中開啟」按鈕。</changelogtext>
         <changelogtext>修正連續回翻遇到圖片載入緩慢時略過後半頁的問題。大型 PNG 可依可用記憶體降低解碼解析度，大幅放大時細節可能減少。</changelogtext>
         <changelogtext>長距離往回翻時，Komga 會預先下載已從快取移除的頁面。頁面磁碟快取的預設上限從 75 MB 調整為 150 MB，手動選擇的容量維持不變。</changelogtext>
         <changelogtext>「最近」優先顯示本機已有的書目與進度。Komga 封面依帳號分開快取，升級後部分封面可能需要連線重新載入。</changelogtext>

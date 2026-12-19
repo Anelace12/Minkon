@@ -94,6 +94,7 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 - 单测在 [app/src/test](app/src/test/)，用 `--tests '*KomgaRecoveryTest'` 等过滤相关测试。查看 `app/build/reports/tests/testDebugUnitTest/`。从各模块 `build/outputs/apk/debug/output-metadata.json` 确认安装包、版本及 ABI。
 - 用 [合成书库](tools/qa_komga.py) 和独立测试账号验证。运行 `python3 tools/qa_komga.py --help` 查看双来源、分页、断网和损坏下载的复现步骤。升级、恢复和写回用独立目录与数据。按[本轮交接](docs/air3pro-optimization-plan.md)逐项标明通过、失败或未测。
 - 改动合成服务时运行 `python3 -B tools/test_qa_komga.py`。`--tagged --lists` 提供来源标签、收藏夹和阅读列表。`--control --fail-get series/2` 模拟单个详情失败。`--mark-fault books/4-3:503` 拒绝写入，`books/4-3:lost` 在写入后断开。分别核对勾选项、请求次数和另一设备的后续进度。完成后将两类故障设回 `off`。
+- 用未缓存的合成卷 `--pages 64 --scan 3-2:wide --page 3-2:8`，先设 `--control --fail-get books/3-2/pages`，再改为 `--fail-get books/3-2/pages/8`。检查页表和首图失败均只有一个重试按钮，复验分页和条漫不显示「在 WebView 中打开」。复用错误层后检查旧监听已清理。Komga 的来源 ID 不能唯一识别账号，错误页和旧 WebView 请求均不能用它查找认证头。恢复 `--control --fail-get off` 后检查实际第 8 页、页脚与进度。延迟首图时提前返回，确认旧请求结束后没有写入新进度。
 - 书单用 `--books 201 --lists` 验证跨页顺序。`--control --list-fault readlists:lost` 与 `--control --list-fault collections/1:missing` 各影响一次成功写入。确认前从另一客户端修改名称或成员，检查旧确认不能写入。丢失回执后刷新只读，带强 ETag 时核对 If-Match。系列标记先取当前目录，已有待传或冲突时跳过该系列。
 - [上游复验](docs/ui-qa/v0.7.0-upstream/README.md)覆盖拆宽图及归档读取。用 `PagerSplitTest` 检查同页码前后卷、短卷、右翻、换版与关闭拆页。先跑 `ArchiveReadRangeTest`，再用隔离 ARM64 模拟器执行 `bash tools/qa/check_archive_read.sh <emulator-序号> <ARM64调试APK>` 核对原生库。只使用自己构建并已验签的调试包。
 - 同一合成卷先用 `--pages 4 --page 7-2:3` 缓存，再保留账号和书号切为 64 页。确认第 3 页重新收到图像，可翻过第 4 页。核对本机和服务器都未提前完成，再离线重开。页表与缓存图片关联见 `ChapterCache` 和 `KomgaPageLoader`。

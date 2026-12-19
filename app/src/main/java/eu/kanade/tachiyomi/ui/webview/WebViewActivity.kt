@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.core.net.toUri
+import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.presentation.webview.WebViewScreenContent
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -20,10 +21,19 @@ import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import logcat.LogPriority
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.injectLazy
+
+/** A Komga source ID identifies no particular account. Never use the active account's
+ * headers for a page from another connection, including when restoring an old intent. */
+internal fun webViewUrl(sourceId: Long, url: String?): String? {
+    if (sourceId == KomgaSource.ID || url == null) return null
+    if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
+    return url.takeIf { it.toHttpUrlOrNull() != null }
+}
 
 class WebViewActivity : BaseActivity() {
 
@@ -50,17 +60,23 @@ class WebViewActivity : BaseActivity() {
         }
         super.onCreate(savedInstanceState)
 
+        val sourceId = intent.getLongExtra(SOURCE_KEY, 0L)
+        val url = webViewUrl(sourceId, intent.getStringExtra(URL_KEY))
+        if (url == null) {
+            finish()
+            return
+        }
+
         if (!WebViewUtil.supportsWebView(this)) {
             toast(MR.strings.information_webview_required, Toast.LENGTH_LONG)
             finish()
             return
         }
 
-        val url = intent.extras?.getString(URL_KEY) ?: return
         assistUrl = url
 
         var headers = emptyMap<String, String>()
-        (sourceManager.get(intent.extras!!.getLong(SOURCE_KEY)) as? HttpSource)?.let { source ->
+        (sourceManager.get(sourceId) as? HttpSource)?.let { source ->
             try {
                 headers = source.headers.toMultimap().mapValues { it.value.getOrNull(0) ?: "" }
             } catch (e: Exception) {

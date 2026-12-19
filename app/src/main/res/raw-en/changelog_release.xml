@@ -8,6 +8,7 @@
 <changelog bulletedList="true">
     <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
         <changelogtext>On E Ink devices with enough free memory, split pages are prepared in both directions and recently read halves stay available for quick turns back. Komga can resume on the same half when the image and reading direction still match.</changelogtext>
+        <changelogtext>Retry failed Komga pages directly in paged and continuous reading modes. The error message no longer offers “Open in WebView”.</changelogtext>
         <changelogtext>Fixed a skipped half when turning back quickly through slow images. Large PNG pages can use a lower resolution to fit available memory, which may reduce detail at high zoom.</changelogtext>
         <changelogtext>When you turn back several pages, Komga can fetch missing images ahead of time. The default disk cache for pages increases from 75 MB to 150 MB. Any size you chose stays in effect.</changelogtext>
         <changelogtext>Recent can show saved books and reading progress sooner. Komga covers are cached separately for each account. Some covers may need to be fetched again after the update.</changelogtext>
