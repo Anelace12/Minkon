@@ -15,7 +15,6 @@ import eu.kanade.tachiyomi.diagnostic.DiagLog
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.ReaderTheme
 
 /** A neighbor refresh keeps the same page objects. A replacement edition may reuse every ID. */
 internal fun ReaderChapter.ownsTurnPage(page: ReaderPage): Boolean {
@@ -318,8 +317,7 @@ internal class PageFlipController(private val viewer: PagerViewer) {
             overlay.spineOnLeft = prepared.foldFromRight
             overlay.grabFraction = grabFraction
             overlay.foldProgress = 0f
-            overlay.backTint = ReaderTheme.paperStyleOf(viewer.config.theme)?.whiteColor
-                ?: viewer.config.pageCanvasColor
+            overlay.backTint = viewer.config.overlayColor
             overlay.invalidate()
         } else {
             applyFrame(prepared, pager.scrollX, 0f)
@@ -356,8 +354,7 @@ internal class PageFlipController(private val viewer: PagerViewer) {
             overlay.spineOnLeft = delta > 0f
             overlay.grabFraction = grabFraction
             overlay.foldProgress = kotlin.math.abs(delta).coerceIn(0f, 1f)
-            overlay.canvasColor = ReaderTheme.paperStyleOf(viewer.config.theme)?.whiteColor
-                ?: viewer.config.pageCanvasColor
+            overlay.canvasColor = viewer.config.overlayColor
             overlay.invalidate()
             return
         }
@@ -368,8 +365,7 @@ internal class PageFlipController(private val viewer: PagerViewer) {
         overlay.sheetOffsetX = (current.sheetView.left - scrollX).toFloat()
         // 纸档的衬底要用纸色（不是纯白）：静态时页面之外的空白处是纸纹底，
         // 纸色是它的均值，乘上同一张纸纹后两者才对得上。
-        overlay.canvasColor = ReaderTheme.paperStyleOf(viewer.config.theme)?.whiteColor
-            ?: viewer.config.pageCanvasColor
+        overlay.canvasColor = viewer.config.overlayColor
         overlay.progress = offset
         overlay.invalidate()
     }

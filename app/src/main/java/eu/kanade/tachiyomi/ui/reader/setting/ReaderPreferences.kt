@@ -697,6 +697,9 @@ class ReaderPreferences(
         const val PARCHMENT = 4
         const val KRAFT = 5
 
+        // Same opaque gray for the reader container and bitmap-backed page margins.
+        const val GRAY_BACKGROUND = 0xFF202125.toInt()
+
         /**
          * 纸化档位参数：
          * - [whiteColor]：纸色（白场映射目标，须与纸纹 PNG 均值一致，页面与 letterbox 才能同色衔接）；

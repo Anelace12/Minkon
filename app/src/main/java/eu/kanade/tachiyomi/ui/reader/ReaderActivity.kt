@@ -2146,8 +2146,6 @@ class ReaderActivity : BaseActivity() {
             }
         }
 
-        private val grayBackgroundColor = Color.rgb(0x20, 0x21, 0x25)
-
         /**
          * Komiho: 按阅读器背景档位设置容器衬底。纸化档位（羊皮纸/牛皮纸）贴无缝平铺
          * 纸纹，与页面纸色滤镜（[setLayerPaint]）的白场同色衔接；其余维持纯色。
@@ -2160,7 +2158,11 @@ class ReaderActivity : BaseActivity() {
             }
             val solid = when (theme) {
                 ReaderTheme.WHITE -> Color.WHITE
-                ReaderTheme.GRAY -> if (Injekt.get<UiPreferences>().isMonochromeEink) Color.GRAY else grayBackgroundColor
+                ReaderTheme.GRAY -> if (Injekt.get<UiPreferences>().isMonochromeEink) {
+                    Color.GRAY
+                } else {
+                    ReaderTheme.GRAY_BACKGROUND
+                }
                 ReaderTheme.AUTOMATIC -> automaticBackgroundColor()
                 else -> Color.BLACK
             }
@@ -2266,7 +2268,7 @@ class ReaderActivity : BaseActivity() {
          */
         private fun automaticBackgroundColor(): Int {
             return if (baseContext.isNightMode()) {
-                grayBackgroundColor
+                ReaderTheme.GRAY_BACKGROUND
             } else {
                 Color.WHITE
             }

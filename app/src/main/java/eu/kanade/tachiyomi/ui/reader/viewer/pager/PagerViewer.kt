@@ -349,6 +349,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         showHeldStatus(next)
     }
 
+    private fun drawHeldPage(old: PagerPageHolder, canvas: Canvas) {
+        // The holder leaves margins transparent. A fresh RGB_565 bitmap would show black there.
+        canvas.drawColor(config.overlayColor)
+        old.draw(canvas)
+    }
+
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
     private fun freezeHardwarePage(old: PagerPageHolder, layer: FrameLayout): Boolean {
         // Drawing hardware-backed tiles into a software Bitmap can silently leave a blank page.
@@ -356,9 +362,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             val picture = Picture()
             val canvas = picture.beginRecording(old.width, old.height)
             try {
-                val paper = ReaderPreferences.ReaderTheme.paperStyleOf(config.theme)?.whiteColor
-                canvas.drawColor(paper ?: config.pageCanvasColor)
-                old.draw(canvas)
+                drawHeldPage(old, canvas)
             } finally {
                 picture.endRecording()
             }
@@ -393,7 +397,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                     }
                 }, android.os.Handler(activity.mainLooper))
             } else {
-                old.draw(Canvas(bitmap))
+                drawHeldPage(old, Canvas(bitmap))
                 layer.background = bitmap.toDrawable(activity.resources)
             }
         } catch (_: RuntimeException) {

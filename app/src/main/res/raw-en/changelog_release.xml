@@ -21,7 +21,7 @@
         <changelogtext>Fixed an issue that kept old reader screens and images in memory after closing a book.</changelogtext>
         <changelogtext>Keep the Apply and reset buttons visible in landscape. The reading mode and rotation shortcuts now show inherited settings.</changelogtext>
         <changelogtext>Reduced duplicate requests on short returns to the shelf. Reader prefetch pauses in the background and idle diagnostic logging no longer wakes on a timer.</changelogtext>
-        <changelogtext>Clear old page differences after an upload is confirmed. Keep the last page visible where possible while loading a server position or retrying consecutive failed pages.</changelogtext>
+        <changelogtext>Clear old page differences after an upload is confirmed. Keep the last page visible where possible while loading a server position or retrying consecutive failed pages. Fix page margins turning black on E Ink while waiting to retry.</changelogtext>
         <changelogtext>Separate WebDAV and SMB history and caches by account. Older shared caches need to be fetched again. Changing accounts in WebDAV, SMB or 115 saves a separate source.</changelogtext>
         <changelogtext>Keep file names visible when selecting files on short screens. Show both outcomes if a local merge succeeds but the upload fails.</changelogtext>
     </changelogversion>

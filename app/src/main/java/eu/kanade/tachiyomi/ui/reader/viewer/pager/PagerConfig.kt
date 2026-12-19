@@ -3,6 +3,7 @@
 import android.graphics.Color
 import androidx.annotation.ColorInt
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.ReaderTheme
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation
@@ -137,6 +138,11 @@ class PagerConfig(
 
     @ColorInt
     var pageCanvasColor = Color.WHITE
+
+    // During a turn or retry the overlay covers the container, including its paper texture.
+    @get:ColorInt
+    val overlayColor: Int
+        get() = ReaderTheme.paperStyleOf(theme)?.whiteColor ?: pageCanvasColor
 
     var centerMarginType = CenterMarginType.NONE
 
@@ -393,8 +399,12 @@ class PagerConfig(
 
     fun themeToColor(theme: Int) {
         pageCanvasColor = when (theme) {
-            1 -> Color.BLACK
-            2 -> if (Injekt.get<eu.kanade.domain.ui.UiPreferences>().isMonochromeEink) Color.GRAY else 0x202125
+            ReaderTheme.BLACK -> Color.BLACK
+            ReaderTheme.GRAY -> if (Injekt.get<eu.kanade.domain.ui.UiPreferences>().isMonochromeEink) {
+                Color.GRAY
+            } else {
+                ReaderTheme.GRAY_BACKGROUND
+            }
             else -> Color.WHITE
         }
     }

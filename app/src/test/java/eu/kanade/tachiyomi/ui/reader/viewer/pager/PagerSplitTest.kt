@@ -32,6 +32,33 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 
 class PagerSplitTest {
+    @Test
+    fun `page margins stay opaque in standard and monochrome reading`() = runTest {
+        val store = InMemoryPreferenceStore()
+        val ui = UiPreferences(store)
+        val inject = mockk<InjektScope> {
+            every { getInstance<UiPreferences>(UiPreferences::class.java) } returns ui
+        }
+        mockkStatic("uy.kohesive.injekt.InjektKt", "android.graphics.Color") {
+            every { Injekt } returns inject
+            every { Color.argb(any<Int>(), any<Int>(), any<Int>(), any<Int>()) } returns 0
+            withAdapter { viewer ->
+                val config = PagerConfig(viewer, backgroundScope, ReaderPreferences(store))
+                fun checkColor(theme: Int, expected: Int) {
+                    config.themeToColor(theme)
+                    assertEquals(expected, config.pageCanvasColor)
+                }
+                checkColor(ReaderPreferences.ReaderTheme.WHITE, Color.WHITE)
+                checkColor(ReaderPreferences.ReaderTheme.BLACK, Color.BLACK)
+                checkColor(ReaderPreferences.ReaderTheme.GRAY, 0xFF202125.toInt())
+                ui.einkMode.set(true)
+                checkColor(ReaderPreferences.ReaderTheme.GRAY, Color.GRAY)
+                ui.einkColorDisplay.set(true)
+                checkColor(ReaderPreferences.ReaderTheme.GRAY, 0xFF202125.toInt())
+            }
+        }
+    }
+
     private fun chapter(volume: Long, count: Int): ReaderChapter {
         val chapter = ReaderChapter(ChapterImpl().apply {
             id = volume
