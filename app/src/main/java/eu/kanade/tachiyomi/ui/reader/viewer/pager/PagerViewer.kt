@@ -113,6 +113,11 @@ internal fun ReaderPage.hasNearbySplit(): Boolean {
     return (index - 2..index + 2).any { pages.getOrNull(it)?.hasSplitPage == true }
 }
 
+// The opaque Komga opening hint lasts until the visible image or its error.
+// Recheck on selection and retry. A normal chapter change has no such cover.
+internal val PagerViewer.pageProgressCovered: Boolean
+    get() = isHoldingPage || activity.isOpeningKomgaReader
+
 /** When several turns outrun drawing, compare against the image the reader actually saw.
  * A return from two failed forward turns is still ahead of it and wants the first half.
  * A second consecutive back turn is behind it and wants the last half of a late spread. */
@@ -230,10 +235,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
     internal val isHoldingPage: Boolean get() = heldFrame != null
 
-    // The held frame already has a loading message. Off-screen E Ink pages
-    // should be ready to draw without composing a progress ring for each one.
+    // Avoid composing a progress ring for covered or off-screen E Ink pages.
     internal fun deferPageProgress(item: Any): Boolean =
-        uiPreferences.isEinkModeActive && (isHoldingPage || !isCurrentItem(item))
+        uiPreferences.isEinkModeActive && (pageProgressCovered || !isCurrentItem(item))
     private var heldStatus: ReaderNetworkPanel? = null
     private var rippleTarget: ReaderPage? = null
     private var rippleForward = true
@@ -318,6 +322,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun holdDisplayedPage(previous: ReaderPage, next: ReaderPage, fromWindow: Boolean = false) {
+        // A ready holder may still be behind the opening hint until pre-draw.
+        // It has never been shown. Freezing it here would route a failed jump
+        // to the held-frame retry panel underneath that hint.
+        if (activity.isOpeningKomgaReader) return
         val old = getPageHolder(previous) ?: return
         if (!old.displayReady || old.width <= 0 || old.height <= 0) return
         val layer = FrameLayout(activity)

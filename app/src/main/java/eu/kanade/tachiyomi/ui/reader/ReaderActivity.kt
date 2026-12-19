@@ -387,14 +387,10 @@ class ReaderActivity : BaseActivity() {
             .onEach { p -> loadingIndicator?.let { if (p != null) it.setProgress((p * 100).toInt()) } }
             .launchIn(lifecycleScope)
 
-        // Komiho: 整本缓存下载进行中，进度环下方显示「正在缓存」。文案一旦置位便持续保留至
-        // 加载指示器被移除（章节就绪），避免快速下载时 set(true)+set(false) 同帧合并导致一闪而过不可见。
         viewModel.chapterCaching
             .onEach { caching ->
-                if (caching) loadingIndicator?.setLabel(getString(R.string.loading_caching))
-                if (isOpeningKomgaReader) {
-                    openingHint?.visibility = if (caching) View.INVISIBLE else View.VISIBLE
-                    loadingIndicator?.visibility = if (caching) View.VISIBLE else View.GONE
+                if (loadingIndicator != null || (isOpeningKomgaReader && viewModel.state.value.viewer != null)) {
+                    updateLoadingIndicator(caching)
                 }
             }
             .launchIn(lifecycleScope)
@@ -958,6 +954,7 @@ class ReaderActivity : BaseActivity() {
         viewer?.destroy()
         viewModel.clearViewerReference(viewer)
         if (this::binding.isInitialized) {
+            removeLoadingIndicator()
             binding.viewerContainer.setLayerType(LAYER_TYPE_NONE, null)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 binding.viewerContainer.setRenderEffect(null)
@@ -1570,24 +1567,34 @@ class ReaderActivity : BaseActivity() {
             showReadingModeToast(viewModel.getMangaReadingMode())
         }
 
-        // Komiho: 先摘掉上一次的加载指示器再挂新的。updateViewer() 现在可能在**首次 setChapters
-        // 之前**被调用两次（喂章节前的条漫判定命中会重建 viewer，见上面 viewerChapters 的收集处），
-        // 而 setChapters 只会摘掉「当前」那一个 —— 不摘旧的话，第一个指示器会永久留在
-        // readerContainer 上（表现：转圈一直转、不消失）。
-        loadingIndicator?.let { binding.readerContainer.removeView(it) }
-        loadingIndicator = ReaderProgressIndicator(this)
-        // Komiho: 创建时把当前缓存进度（若有）也带进来，避免切换 viewer 重建后错过首帧进度。
-        viewModel.chapterCacheProgress.value?.let { loadingIndicator?.setProgress((it * 100).toInt()) }
-        // Komiho: 重建指示器时若正处于整本缓存，补上「正在缓存」文案，避免漏帧。
-        if (viewModel.chapterCaching.value) {
-            loadingIndicator?.setLabel(getString(R.string.loading_caching))
-        } else if (isOpeningKomgaReader) {
-            loadingIndicator?.visibility = View.GONE
-        }
-        binding.readerContainer.addView(loadingIndicator)
-        komgaOpeningPanel?.bringToFront()
+        updateLoadingIndicator(viewModel.chapterCaching.value)
 
         startPostponedEnterTransition()
+    }
+
+    private fun updateLoadingIndicator(caching: Boolean) {
+        if (isFinishing || isDestroyed || komgaOpeningPanel != null) return
+        if (isOpeningKomgaReader) {
+            // The opening hint outlives setChapters. Late cache updates must not hide it
+            // or attach a progress ring while the first page is decoding.
+            if (openingKomgaChapter != null) return
+            openingHint?.visibility = if (caching) View.INVISIBLE else View.VISIBLE
+            if (!caching) {
+                removeLoadingIndicator()
+                return
+            }
+        }
+        val indicator = loadingIndicator ?: ReaderProgressIndicator(this).also {
+            loadingIndicator = it
+            binding.readerContainer.addView(it)
+        }
+        viewModel.chapterCacheProgress.value?.let { indicator.setProgress((it * 100).toInt()) }
+        if (caching) indicator.setLabel(getString(R.string.loading_caching))
+    }
+
+    private fun removeLoadingIndicator() {
+        loadingIndicator?.let { binding.readerContainer.removeView(it) }
+        loadingIndicator = null
     }
 
     private fun openMangaScreen() {
@@ -1640,18 +1647,14 @@ class ReaderActivity : BaseActivity() {
      */
     @SuppressLint("RestrictedApi")
     private fun setChapters(viewerChapters: ViewerChapters) {
-        // Komiho: 摘掉后置空 —— 指示器的生命周期就到此为止，之后若再 updateViewer() 会重新挂一个。
-        loadingIndicator?.let {
-            it.setLabel(null)
-            binding.readerContainer.removeView(it)
-            loadingIndicator = null
-        }
+        removeLoadingIndicator()
         // Komiho: 章节已就绪、但首图仍在解码 / 图像增强 → 显示纯文字提示（无进度环），
         // 避免这段黑屏无反馈；缓存进行中不显示（由进度环承担）。首图绘制完成后由 onPageLoaded 收起。
         // 实际先显示的页（requestedPage，自动翻章时为 0）若已处于 Ready/Error（预加载已解码、缓存命中，
         // 或翻到下一章复用已就绪首页），则无黑屏间隙，直接收起标志、不显示提示——否则 onPageLoaded
         // 因缓存复用不会再次触发，提示会残留在下一章图上很久才消失。
         if (isOpeningKomgaReader) {
+            openingHint?.visibility = View.VISIBLE
             watchOpeningResource(viewerChapters.currChapter)
         } else if (viewModel.chapterOpening.value && !viewModel.chapterCaching.value) {
             val firstPage = viewerChapters.currChapter.pages
@@ -1841,6 +1844,7 @@ class ReaderActivity : BaseActivity() {
                 },
             )
         }
+        removeLoadingIndicator()
         onKomgaOpeningFailed()
         val text = when {
             state.busy -> getString(R.string.komga_reader_loading_page, state.page)
@@ -1855,6 +1859,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun setInitialChapterError(error: Throwable) {
+        removeLoadingIndicator()
         logcat(LogPriority.ERROR) { "Initial chapter failed error=${error.javaClass.simpleName}" }
         finish()
         toast(error.message)

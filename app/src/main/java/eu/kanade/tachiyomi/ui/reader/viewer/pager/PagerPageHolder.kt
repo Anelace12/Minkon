@@ -270,9 +270,10 @@ class PagerPageHolder(
      */
     override fun onPageSelected(forward: Boolean) {
         super.onPageSelected(forward)
-        if (progressDeferred && !viewer.isHoldingPage && !displayReady && !displayFailed) {
+        if (progressDeferred && !viewer.pageProgressCovered && !displayReady && !displayFailed) {
             showPageProgress()
-            if (page.status == Page.State.DownloadImage) progressIndicator?.setProgress(page.progress)
+            val target = page.loadTarget
+            if (target.status == Page.State.DownloadImage) progressIndicator?.setProgress(target.progress)
         }
         maybeReEnhance("settle")
     }

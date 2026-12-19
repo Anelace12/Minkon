@@ -78,6 +78,25 @@ class PagerSplitTest {
     private val ReaderChapter.last get() = pages!!.last()
 
     @Test
+    fun pageProgressIsUncoveredForRetriesUnlessAHeldFrameStillShowsStatus() {
+        val viewer = mockk<L2RPagerViewer>(relaxed = true)
+        var opening = true
+        var held = false
+        every { viewer.activity.isOpeningKomgaReader } answers { opening }
+        every { viewer.isHoldingPage } answers { held }
+        assertEquals(true, viewer.pageProgressCovered)
+        opening = false
+        assertEquals(false, viewer.pageProgressCovered)
+        opening = true
+        held = true
+        assertEquals(true, viewer.pageProgressCovered)
+        opening = false
+        assertEquals(true, viewer.pageProgressCovered)
+        held = false
+        assertEquals(false, viewer.pageProgressCovered)
+    }
+
+    @Test
     fun decodeAheadFollowsPhysicalOrderAndStopsAtChapterBoundaries() {
         val middle = prev.pages!![2]
         assertEquals(prev.last, middle.decodeAhead(true))

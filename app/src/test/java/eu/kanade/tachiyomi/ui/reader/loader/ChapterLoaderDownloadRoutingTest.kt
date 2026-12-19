@@ -128,6 +128,7 @@ class ChapterLoaderDownloadRoutingTest {
             verify(exactly = 1) { source.forUrl("book/fixture") }
             verify(exactly = 1) { komgaDownloads.getString("fixture", null) }
         }
+        verify(exactly = 0) { context.getExternalFilesDir(null) }
         verify(exactly = 0) { provider.findChapterDir(any(), any(), any(), any(), any()) }
         assertFalse(manager.isInitialized())
     }
@@ -235,6 +236,7 @@ class ChapterLoaderDownloadRoutingTest {
             val pageLoader = assertInstanceOf(KomgaPageLoader::class.java, loader(source, manager).getPageLoader(chapter))
             pageLoader.recycle()
         }
+        verify(exactly = 0) { context.getExternalFilesDir(null) }
         verify(exactly = 0) { provider.findChapterDir(any(), any(), any(), any(), any()) }
         assertFalse(manager.isInitialized())
     }

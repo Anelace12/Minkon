@@ -24,6 +24,8 @@
     python3 tools/qa_komga.py --control --list-fault readlists:lost
     python3 tools/qa_komga.py --control --list-fault collections/1:missing
     python3 tools/qa_komga.py --control --fail-get series/2
+    python3 tools/qa_komga.py --control --fail-get books/2-1/pages
+    python3 tools/qa_komga.py --control --fail-get books/2-1/pages/8
     python3 tools/qa_komga.py --control --fail-get readlists/1/books
     python3 tools/qa_komga.py --control --fail-get off
     python3 tools/qa_komga.py --control
@@ -63,6 +65,7 @@ import http.server
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import socket
 import struct
@@ -284,8 +287,11 @@ def configure(update):
     if "fail_get" in update:
         path = update["fail_get"]
         parts = path.split("/")
+        page = re.fullmatch(r"books/([^/]+)/pages(?:/([1-9][0-9]*))?", path)
+        page_path = page and page[1] in books and (page[2] is None or int(page[2]) <= page_count(page[1]))
         if path != "off" and not (
             (len(parts) == 2 and parts[0] == "series" and parts[1] in volumes) or
+            page_path or
             (args.lists and lists.valid_path(parts))
         ):
             raise ValueError("invalid GET target")
@@ -749,7 +755,7 @@ if __name__ == "__main__":
                         help="target a single write, e.g. books/4-3:503 or series/4:lost")
     parser.add_argument("--list-fault", metavar="TARGET:lost|TARGET:missing|off",
                         help="affect one applied POST or PATCH, e.g. readlists:lost or collections/1:missing")
-    parser.add_argument("--fail-get", metavar="PATH|off", help="reply 503 to one list or series GET path")
+    parser.add_argument("--fail-get", metavar="PATH|off", help="reply 503 to one list, series, page list or page image GET path")
     args = parser.parse_args()
     settings = ("edition", "page", "page_list", "delay_ms", "delay_page", "offline", "disconnect", "file_mode",
                 "mark_fault", "list_fault", "fail_get")

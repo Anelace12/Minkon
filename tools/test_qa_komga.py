@@ -345,6 +345,33 @@ class KomgaFixtureTest(unittest.TestCase):
         self.assertEqual(self.request("GET", path)["totalElements"], 0)
         self.assertEqual(self.request("GET", path.replace("A-EVEN", "B-EVEN"))["totalElements"], 2)
 
+    def test_page_list_and_image_failures_are_independent_of_progress_and_previews(self):
+        base = "/api/v1/books/2-1"
+        self.control(fail_get="books/2-1/pages")
+        self.request("GET", base + "/pages", expected=503)
+        self.assertEqual(len(self.request("GET", "/api/v1/books/2-2/pages")), 24)
+        self.assertEqual(self.request("GET", base)["id"], "2-1")
+        self.control(fail_get="books/2-1/pages/8")
+        self.assertEqual(len(self.request("GET", base + "/pages")), 24)
+        self.request("GET", base + "/pages/8?convert=png", expected=503)
+        self.assertTrue(self.request("GET", base + "/pages/8/thumbnail").startswith(b"\x89PNG"))
+        self.assertTrue(self.request("GET", base + "/pages/7").startswith(b"\x89PNG"))
+        self.request("PATCH", base + "/read-progress", {"page": 7}, 204)
+        self.assertEqual(qa.progress["2-1"]["page"], 7)
+        self.control(fail_get="off")
+        self.assertTrue(self.request("GET", base + "/pages/8").startswith(b"\x89PNG"))
+
+    def test_rejected_page_fault_keeps_the_previous_target(self):
+        qa.books["2-1"] = 3
+        self.control(fail_get="books/2-1/pages/3")
+        for path in ("books/9-1/pages", "books/2-1", "books/2-1/pages/3/thumbnail",
+                     "books/2-1/pages/0", "books/2-1/pages/4", "books/2-1/pages/03", "books/2-1/pages/-1"):
+            with self.subTest(path=path):
+                self.request("POST", "/_qa", {"fail_get": path}, 400)
+                self.request("GET", "/api/v1/books/2-1/pages/3", expected=503)
+        self.control(fail_get="off")
+        self.assertEqual(len(self.request("GET", "/api/v1/books/2-1/pages")), 3)
+
     def test_optional_lists_can_fail_detail_independently_and_keep_order(self):
         self.assertEqual(self.request("GET", "/api/v1/collections")["content"], [])
         qa.args.lists = True

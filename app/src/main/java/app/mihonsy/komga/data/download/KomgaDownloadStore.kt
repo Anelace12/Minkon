@@ -70,7 +70,8 @@ class KomgaDownloadStore(
     internal val appContext: Context,
     val partition: String,
 ) {
-    val root = File(appContext.getExternalFilesDir(null), "komga/$partition")
+    // Opening a book checks the index and stored path without needing the download directory.
+    val root by lazy { File(appContext.getExternalFilesDir(null), "komga/$partition") }
     fun coverFile(seriesId: String): File {
         // Do not interpret a legacy series identifier as a filesystem path.
         val name = seriesId.replace('/', '_').replace('\\', '_')
