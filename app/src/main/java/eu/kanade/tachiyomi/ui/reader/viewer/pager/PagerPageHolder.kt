@@ -630,6 +630,7 @@ class PagerPageHolder(
         landscapeZoom = viewer.config.landscapeZoom,
         // Komiho: 关掉后双击不再放大，点击翻页才能「抬手即启动」（见 Pager.tapImmediate）。
         doubleTapZoom = viewer.config.pagedDoubleTapZoom,
+        holdWhileLoading = page.chapter.pageLoader is KomgaPageLoader,
     )
 
     /**

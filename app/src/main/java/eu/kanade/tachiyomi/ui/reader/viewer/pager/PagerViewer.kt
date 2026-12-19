@@ -2,12 +2,14 @@ package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
-import android.os.SystemClock
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Picture
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.InputDevice
@@ -265,10 +267,61 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val old = getPageHolder(previous) ?: return
         if (!old.displayReady || old.width <= 0 || old.height <= 0) return
         val layer = FrameLayout(activity)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            !fromWindow && !uiPreferences.isEinkModeActive && pagerFrame.isHardwareAccelerated
+        ) {
+            // After a slide the window can already contain the empty target. Freeze just
+            // the previous holder, before another failed turn detaches it from the pager.
+            if (!freezeHardwarePage(old, layer)) return
+        } else if (!copyHeldPage(old, layer, fromWindow)) {
+            return
+        }
+        heldFrame = layer.apply {
+            heldStatus = ReaderNetworkPanel(activity).also {
+                layer.addView(
+                    it,
+                    FrameLayout.LayoutParams(
+                        LayoutParams.WRAP_CONTENT,
+                        LayoutParams.WRAP_CONTENT,
+                        heldStatusGravity(activity.viewModel.state.value.menuVisible),
+                    ),
+                )
+            }
+            // Only the visible recovery panel should offer actions to accessibility services.
+            originalAccessibility = pager.importantForAccessibility
+            pager.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            pagerFrame.addView(layer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        showHeldStatus(next)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
+    private fun freezeHardwarePage(old: PagerPageHolder, layer: FrameLayout): Boolean {
+        // Drawing hardware-backed tiles into a software Bitmap can silently leave a blank page.
+        return try {
+            val picture = Picture()
+            val canvas = picture.beginRecording(old.width, old.height)
+            try {
+                val paper = ReaderPreferences.ReaderTheme.paperStyleOf(config.theme)?.whiteColor
+                canvas.drawColor(paper ?: config.pageCanvasColor)
+                old.draw(canvas)
+            } finally {
+                picture.endRecording()
+            }
+            layer.background = Bitmap.createBitmap(picture).toDrawable(activity.resources)
+            true
+        } catch (_: OutOfMemoryError) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun copyHeldPage(old: PagerPageHolder, layer: FrameLayout, fromWindow: Boolean): Boolean {
         val bitmap = try {
             createBitmap(old.width, old.height, Bitmap.Config.RGB_565)
         } catch (_: OutOfMemoryError) {
-            return
+            return false
         }
         try {
             if (fromWindow) {
@@ -291,28 +344,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             }
         } catch (_: RuntimeException) {
             bitmap.recycle()
-            return
+            return false
         } catch (_: OutOfMemoryError) {
             bitmap.recycle()
-            return
+            return false
         }
-        heldFrame = layer.apply {
-            heldStatus = ReaderNetworkPanel(activity).also {
-                layer.addView(
-                    it,
-                    FrameLayout.LayoutParams(
-                        LayoutParams.WRAP_CONTENT,
-                        LayoutParams.WRAP_CONTENT,
-                        heldStatusGravity(activity.viewModel.state.value.menuVisible),
-                    ),
-                )
-            }
-            // Only the visible recovery panel should offer actions to accessibility services.
-            originalAccessibility = pager.importantForAccessibility
-            pager.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            pagerFrame.addView(layer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        }
-        showHeldStatus(next)
+        return true
     }
 
     private fun showHeldStatus(page: ReaderPage, onRetry: (() -> Unit)? = null) {
@@ -470,7 +507,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                     val record = Runnable {
                         android.util.Log.d("MinkonFrame", "$kind elapsedMs=${SystemClock.uptimeMillis() - start}")
                     }
-                    if (android.os.Build.VERSION.SDK_INT >= 29 && pagerFrame.isHardwareAccelerated) {
+                    if (Build.VERSION.SDK_INT >= 29 && pagerFrame.isHardwareAccelerated) {
                         pagerFrame.viewTreeObserver.registerFrameCommitCallback(record)
                     } else {
                         record.run()

@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -684,8 +685,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 )
                 if (processing == ReaderImageProcessing.DIRECT) {
                     val einkActive = Injekt.get<UiPreferences>().isEinkModeActive
-                    ownsTiles = einkActive
-                    setHardwareConfig(!einkActive && ImageUtil.canUseHardwareBitmap(data))
+                    val software = needsSoftwareTiles(Build.VERSION.SDK_INT, einkActive, config.holdWhileLoading)
+                    ownsTiles = software
+                    setHardwareConfig(!software && ImageUtil.canUseHardwareBitmap(data))
                     if (data is okio.Buffer) {
                         val hasBytes = runCatching { data.peek().request(1) }.getOrDefault(false)
                         if (!hasBytes) {
@@ -933,6 +935,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
          * 双击判定超时（约 300ms）才敢确认是单击，那 300ms 就是点击翻页的固定延迟。
          */
         val doubleTapZoom: Boolean = true,
+        val holdWhileLoading: Boolean = false,
     )
 
     enum class ZoomStartPosition {
@@ -986,6 +989,11 @@ internal class ReaderImageRequest {
         return true
     }
 }
+
+// Before API 28 we cannot snapshot a Picture with hardware tiles. Keep Komga
+// pagination drawable on a software canvas without changing strips or local readers.
+internal fun needsSoftwareTiles(api: Int, eink: Boolean, holdWhileLoading: Boolean): Boolean =
+    eink || (holdWhileLoading && api < Build.VERSION_CODES.P)
 
 internal enum class ReaderImageProcessing { DIRECT, FILTERS_ONLY, ENHANCE }
 

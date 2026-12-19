@@ -8,6 +8,16 @@ class ReaderImageProcessingTest {
     private val image = Buffer().write(byteArrayOf(-1, -40, -1)).write(ByteArray(13))
 
     @Test
+    fun onlyReadersThatCannotSnapshotHardwareTilesRequireSoftwareDecoding() {
+        for (api in listOf(26, 27, 28, 35)) {
+            assertEquals(api <= 27, needsSoftwareTiles(api, eink = false, holdWhileLoading = true))
+            assertEquals(false, needsSoftwareTiles(api, eink = false, holdWhileLoading = false))
+            assertEquals(true, needsSoftwareTiles(api, eink = true, holdWhileLoading = false))
+            assertEquals(true, needsSoftwareTiles(api, eink = true, holdWhileLoading = true))
+        }
+    }
+
+    @Test
     fun denoisingWorksWithoutUpscalingAndDoesNotConsumePageBytes() {
         for (filters in listOf(false, true)) {
             assertEquals(ReaderImageProcessing.ENHANCE, readerImageProcessing(image, 0, 1, false, filters))
