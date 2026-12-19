@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import eu.kanade.tachiyomi.R
 import androidx.annotation.AttrRes
 import androidx.annotation.CallSuper
+import androidx.annotation.MainThread
 import androidx.annotation.StyleRes
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.os.postDelayed
@@ -59,6 +60,7 @@ import eu.kanade.tachiyomi.util.system.EinkMotion
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.view.isVisibleOnScreen
 import eu.kanade.tachiyomi.util.waifu2x.Waifu2x
+import kotlinx.coroutines.CompletableDeferred
 import okio.BufferedSource
 import tachiyomi.core.common.util.system.ImageUtil
 import java.io.ByteArrayInputStream
@@ -595,6 +597,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
         addView(pageView, MATCH_PARENT, MATCH_PARENT)
     }
 
+    /**
+     * SSIV checks a whole bitmap for readiness when bound and when drawn. A newly
+     * created neighbour has no dimensions yet and might not draw until selected.
+     * Let the first layout supply its actual viewport before binding the bitmap.
+     * The caller owns the wait and cancels it when the holder is discarded.
+     */
+    @MainThread
+    protected suspend fun awaitSplitViewport() {
+        prepareNonAnimatedImageView()
+        requireNotNull(pageView).awaitSplitLayout()
+    }
+
     private fun SubsamplingScaleImageView.setupZoom(config: Config?) {
         // 5x zoom
         maxScale = scale * MAX_ZOOM_SCALE
@@ -990,6 +1004,22 @@ internal class ReaderImageRequest {
         token++
         pending = null
         return true
+    }
+}
+
+@MainThread
+internal suspend fun View.awaitSplitLayout() {
+    if (width > 0 && height > 0) return
+    isVisible = true
+    val measured = CompletableDeferred<Unit>()
+    val listener = View.OnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+        if (right > left && bottom > top) measured.complete(Unit)
+    }
+    addOnLayoutChangeListener(listener)
+    try {
+        measured.await()
+    } finally {
+        removeOnLayoutChangeListener(listener)
     }
 }
 

@@ -10,7 +10,7 @@
         <changelogtext>On E Ink devices with enough free memory, split pages are prepared in both directions and recently read halves stay available for quick turns back. Komga can resume on the same half when the image and reading direction still match.</changelogtext>
         <changelogtext>When you turn back several pages, Komga can fetch missing images ahead of time. The default disk cache for pages increases from 75 MB to 150 MB. Any size you chose stays in effect.</changelogtext>
         <changelogtext>Recent can show saved books and reading progress sooner. Komga covers are cached separately for each account. Some covers may need to be fetched again after the update.</changelogtext>
-        <changelogtext>Open Header &amp; footer from the reader toolbar or the View tab to move page numbers, undo a hidden item and preview the current book. Short landscape screens have a separate Preview tab.</changelogtext>
+        <changelogtext>Open Header &amp; footer from the reader toolbar or the View tab to move page numbers and preview the current book. You can still undo a move, hide or clear after rotating the screen. Short landscape screens have a separate Preview tab.</changelogtext>
         <changelogtext>Home sections can load more than 200 entries. Keep your place if loading fails, and retry tag or author lookups directly.</changelogtext>
         <changelogtext>On Android 8 through 12L, recent reading times and the last automatic backup time follow the app language.</changelogtext>
         <changelogtext>Paste a full Komga or WebDAV address. Review a backup before restoring it and retry a wrong password without picking the file again.</changelogtext>

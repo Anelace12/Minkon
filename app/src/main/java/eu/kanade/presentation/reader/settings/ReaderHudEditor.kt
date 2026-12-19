@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -343,35 +342,7 @@ internal fun ReaderHudEditor(
                                         Modifier.align(Alignment.CenterVertically).semantics { heading() },
                                         style = MaterialTheme.typography.titleSmall,
                                     )
-                                    HudMenu(stringResource(R.string.reader_hud_move_to)) { close ->
-                                        // Mirror the page, so all six targets fit even on a short landscape screen.
-                                        for (row in 0..1) {
-                                            if (row == 1) HorizontalDivider()
-                                            Row(Modifier.width(292.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                for (column in 0..2) {
-                                                    val target = HudSlot.entries[row * 3 + column]
-                                                    val enabled = layout.canMoveTo(currentItem, target)
-                                                    val label = stringResource(slots.getValue(target))
-                                                    val description = when {
-                                                        enabled -> label
-                                                        target == slot -> "$label · ${stringResource(R.string.reader_hud_selected)}"
-                                                        else -> stringResource(R.string.reader_hud_occupied, label)
-                                                    }
-                                                    TextButton(
-                                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                                                        enabled = enabled,
-                                                        onClick = {
-                                                            close()
-                                                            editVisibility(destination = target)
-                                                        },
-                                                    ) {
-                                                        Text(description, textAlign = TextAlign.Center)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    HudMoveMenu(layout, currentItem) { editVisibility(destination = it) }
                                     TextButton(onClick = { editVisibility() }) {
                                         Text(stringResource(R.string.reader_settings_hide, name))
                                     }
@@ -651,6 +622,55 @@ private fun HudChoice(
             }
         },
     )
+}
+
+@Composable
+private fun HudMoveMenu(layout: ReaderHudLayout, item: HudItem, move: (HudSlot) -> Unit) {
+    HudMenu(stringResource(R.string.reader_hud_move_to)) { close ->
+        // Match the physical positions and selection in the editor, including in RTL locales.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            for (row in 0..1) {
+                Row(
+                    Modifier.width(304.dp).padding(horizontal = 6.dp).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (column in 0..2) {
+                        val target = HudSlot.entries[row * 3 + column]
+                        val current = target == item.slot
+                        val enabled = layout.canMoveTo(item, target)
+                        val label = stringResource(slots.getValue(target))
+                        val caption = if (enabled || current) label else stringResource(R.string.reader_hud_occupied, label)
+                        val description = if (current) "$label · ${stringResource(R.string.reader_hud_selected)}" else caption
+                        ReaderOption(
+                            selected = current,
+                            enabled = enabled,
+                            fill = true,
+                            modifier = Modifier.weight(1f).semantics { contentDescription = description },
+                            onClick = {
+                                close()
+                                move(target)
+                            },
+                            label = {
+                                val colors = MaterialTheme.colorScheme
+                                Text(
+                                    caption,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                    style = MaterialTheme.typography.labelMedium,
+                                    textAlign = TextAlign.Center,
+                                    color = when {
+                                        current -> colors.surface
+                                        enabled -> colors.onSurface
+                                        else -> colors.onSurface.copy(alpha = .72f)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

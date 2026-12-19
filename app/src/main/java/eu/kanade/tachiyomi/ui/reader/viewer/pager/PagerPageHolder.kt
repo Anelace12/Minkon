@@ -480,11 +480,6 @@ class PagerPageHolder(
             if (!result.mergedSecond && preparedKey.needsSpreadRebuild(page, availableSecond)) {
                 splitDoublePages(preparedKey)
             }
-            if (result.decodedHalf != null) {
-                logSplit {
-                    "splitBind=true side=${result.decodedHalf} cached=$cachedHalf ahead=${result.decodedAhead}"
-                }
-            }
             viewer.preparedCache.put(preparedKey, result, generation, input)
 
             val displayed = withUIContext {
@@ -493,7 +488,8 @@ class PagerPageHolder(
                     removeErrorLayout()
                     return@withUIContext true
                 }
-                // Platform decoding can suspend while a new edition or image setting arrives.
+                if (result.decodedHalf != null && !viewer.isCurrentItem(item)) awaitSplitViewport()
+                // Platform decoding and layout can suspend across a new edition or image setting.
                 if (settingsChanged()) return@withUIContext false
                 val bitmap = result.decodedBitmap
                 decodedHalf = result.decodedHalf
@@ -519,6 +515,11 @@ class PagerPageHolder(
                     appliedAnimated = false
                     setImageRegion(result.source, result.splitRegion, viewerImageConfig())
                 } else if (bitmap != null && !bitmap.isRecycled) {
+                    if (result.decodedHalf != null) {
+                        logSplit {
+                            "splitBind=true side=${result.decodedHalf} cached=$cachedHalf ahead=${result.decodedAhead}"
+                        }
+                    }
                     // 增强预解码已完成：直接走 bitmap 路径（与旧增强成功路径等价）
                     setImage(
                         android.graphics.drawable.BitmapDrawable(resources, bitmap),
