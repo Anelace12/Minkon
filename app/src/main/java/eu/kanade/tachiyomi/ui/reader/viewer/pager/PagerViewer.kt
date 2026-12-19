@@ -271,14 +271,15 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    private fun beginDisplayChange(previous: ReaderItem?, next: ReaderItem, forward: Boolean) {
+    private fun beginDisplayChange(previous: ReaderItem?, next: ReaderItem, forward: Boolean, continuingTurn: Boolean) {
         if (splitResumePage !== next) clearSplitResume()
         rippleTarget = null
         pendingTiming = next as? ReaderPage
-        // The late second slot completes the original turn. Count its entire wait.
-        if (!finishingReverse) selectedAt = SystemClock.uptimeMillis()
+        // A late split or regrouped spread completes the original request. A newly
+        // ready holder must not erase the seconds already spent waiting for it.
+        if (!continuingTurn) selectedAt = SystemClock.uptimeMillis()
         val target = (next as? ReaderPage)?.let(::getPageHolder)
-        wasPrepared = !finishingReverse && target?.displayReady == true
+        wasPrepared = !continuingTurn && target?.displayReady == true
         if (target?.displayReady == true) onDisplayStateChanged(target)
         if (previous !is ReaderPage || next !is ReaderPage ||
             (!uiPreferences.isEinkModeActive && next.chapter.pageLoader !is KomgaPageLoader)
@@ -876,6 +877,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      */
     fun isCurrentItem(item: Any): Boolean = adapter.joinedItems.getOrNull(pager.currentItem) == item
 
+    internal fun waitingForRequestedSecond(second: ReaderPage?, decoded: ReaderPage?): Boolean =
+        adapter.waitingForRequestedSecond(second, decoded)
+
     /** Look up the actual slot in this layout. A saved page index can belong to another edition. */
     internal fun insertedHalf(parent: ReaderPage): InsertPage? {
         if (!config.dualPageSplitActive || config.dualPageRotateToFit) return null
@@ -928,7 +932,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
     /**
      * Called when a new page (either a [ReaderPage] or [ChapterTransition]) is marked as active
      */
-    fun onPageChange(position: Int, userTurn: Boolean = false) {
+    private fun onPageChange(position: Int, userTurn: Boolean = false, waitingPartner: ReaderPage? = null) {
+        adapter.onSelectionChanged(position)
         val pagePair = adapter.joinedItems.getOrNull(position)
         val page = pagePair?.first
         if (page != null && currentPage != page) {
@@ -941,7 +946,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             scanWindowTrimmed = false
             val allowPreload = checkAllowPreload(page as? ReaderPage)
             val forward = when {
-                finishingReverse -> false
+                finishingReverse || adapter.entersPreviousBook(currentPage, page) -> false
                 currentPage is ReaderPage && page is ReaderPage -> {
                     // if both pages have the same number, it's a split page with an InsertPage
                     if (page.number == (currentPage as ReaderPage).number) {
@@ -955,7 +960,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                     false
                 else -> true
             }
-            beginDisplayChange(currentPage, page, forward)
+            beginDisplayChange(currentPage, page, forward, continuingTurn = finishingReverse || page === waitingPartner)
             currentPage = page
             // Komiho (2026-10-25): 立刻更新「可见页」，不要等 holder 开始准备时才写
             // （见 onPrepareStart）。翻页瞬间若它仍指向旧页，`prewarm-far` 会判定「跑远了」
@@ -1393,14 +1398,15 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         pendingPrevious = null
         val position = adapter.joinedItems.indexOfFirst { it.first == page || it.second == page }
         if (position != -1) {
+            adapter.requestPage(page)
             val currentPosition = pager.currentItem
             // A distant resume jump can move the old holder out of the viewport
             // before onPageSelected. Snapshot it while still visible, only for
-            // uncached jumps or a preview missing the requested server page.
+            // uncached jumps or a preview missing the requested page.
             val previous = currentPage as? ReaderPage
             if (previous != null && previous.chapter === page.chapter && page.chapter.pageLoader is KomgaPageLoader &&
                 abs(position - currentPosition) > 1 && showsPage(previous) &&
-                getPageHolder(page)?.waitingForServerSecond != false
+                getPageHolder(page)?.waitingForRequestedSecond != false
             ) {
                 holdDisplayedPage(
                     previous,
@@ -1413,6 +1419,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             // manually call onPageChange since ViewPager listener is not triggered in this case
             if (currentPosition == position) {
                 onPageChange(position)
+                // Jumping back to the first page of the same pair can release its waiting preview.
+                if (previous === currentPage && (pendingTiming != null || isHoldingPage)) {
+                    getPageHolder(page)?.takeIf { it.displayReady }?.let(::onDisplayStateChanged)
+                }
             } else {
                 // Call this since with double shift onPageChange wont get called (it shouldn't)
                 // Instead just update the page count in ui
@@ -1693,13 +1703,17 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         pageFlip.end()
         // notifyDataSetChanged can briefly select the old numeric slot. Only
         // publish the final physical selection to progress and prefetch.
+        val before = adapter.joinedItems.getOrNull(pager.currentItem)
+        val waitingPartner = (before?.second as? ReaderPage)?.takeIf {
+            pendingTiming != null && before.first === pendingTiming && waitingForRequestedSecond(it, null)
+        }
         pager.removeOnPageChangeListener(pagerListener)
         try {
             adapter.splitDoublePages()
         } finally {
             pager.addOnPageChangeListener(pagerListener)
         }
-        onPageChange(pager.currentItem)
+        onPageChange(pager.currentItem, waitingPartner = waitingPartner)
     }
 
     fun getShiftedPage(): ReaderPage? = adapter.pageToShift

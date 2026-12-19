@@ -62,6 +62,27 @@ class RecentDashboardTest {
         assertEquals(Position(6), live.recentOpening(null, live, requestedAt = 15))
     }
 
+    @Test fun recheckingHintsSkipsOtherAccountsLegacyRowsLocalHistoryAndPendingEdits() {
+        val hint = RecentPosition(Position(3), pending = false, readAt = 10, catalogOnly = true)
+        val original = mapOf(
+            "1" to hint, "2" to hint, "3" to hint.copy(catalogOnly = false),
+            "4" to hint.copy(pending = true), "5" to hint, "6" to hint,
+        )
+        val history = listOf("a/1", "2", "b/3", "b/4", "b/5", "b/6").map { row("komga://book/$it", 10) }
+        val checked = CheckedRecentPositions(original, "b", history) { url ->
+            when (url) {
+                "komga://book/b/5" -> BookProgress(baseline = Position(), catalogOnly = true)
+                "komga://book/b/6" -> BookProgress(baseline = Position(11))
+                else -> error("Read an ineligible row")
+            }
+        }
+        val current = requireNotNull(checked.forSnapshot(original))
+        for (id in listOf("1", "2", "3", "4")) assertEquals(original[id], current[id])
+        assertEquals(hint.copy(position = Position()), current["5"])
+        assertEquals(hint.copy(position = Position(11), catalogOnly = false), current["6"])
+        assertNull(checked.forSnapshot(original.toMap()))
+    }
+
     @Test fun aManualUnreadOrCompletedMarkSuppressesStaleDiskProgressBeforeHistoryArrives() {
         val stale = row("book", 10, page = 5, total = 12)
         for (position in listOf(Position(), Position(12, completed = true))) {

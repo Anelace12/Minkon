@@ -12,6 +12,10 @@ import app.mihonsy.komga.data.KomgaException
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.model.MediaDto
 import app.mihonsy.komga.data.model.ReadProgressDto
+import app.mihonsy.komga.ui.CheckedRecentPositions
+import app.mihonsy.komga.ui.DashboardRecent
+import app.mihonsy.komga.ui.RecentPosition
+import app.mihonsy.komga.ui.recentOpening
 import eu.kanade.tachiyomi.ui.reader.unopenedDirectoryPosition
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -69,6 +73,42 @@ class KomgaProgressDeliveryTest {
         assertEquals(BookProgress(), journal.read(legacy))
         assertEquals(Position(3), journal.read(other).openingPosition)
         assertEquals(BookProgress(baseline = Position(6), catalogOnly = true), journal.read(key))
+    }
+
+    @Test
+    fun repeatedRecentRetriesFollowTheJournalEvenWhenAnotherSeriesFailed() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val prefix = "komga://book/b/"
+        val local = DashboardRecent(1, 2, "book", 2, 32, 10, chapterUrl = key)
+        val positions = mapOf("7" to RecentPosition(Position(3), pending = false, readAt = 10, catalogOnly = true))
+        journal.seedAll(mapOf(key to Position(3)))
+        fun checkPositions() = CheckedRecentPositions(positions, "b", listOf(local), journal::read)
+        journal.withCatalogueRead(prefix) { delayed ->
+            // A's hint was committed even when B failed, so a retry can report 6 -> 6.
+            for (page in listOf(6, 6, 9, 9)) {
+                journal.withCatalogueRead(prefix) { request ->
+                    val accepted = journal.recentSnapshot(key, request, page, refreshHint = true)
+                    val checked = checkPositions()
+                    val current = requireNotNull(checked.forSnapshot(positions)).getValue("7")
+                    assertEquals(Position(page), local.recentOpening(current, null, 20))
+                    assertEquals(accepted.opening, current.position)
+                    assertFalse(current.pending)
+                    assertTrue(current.catalogOnly)
+                    val newer = mapOf("7" to RecentPosition(Position(11), pending = true, readAt = 21))
+                    assertNull(checked.forSnapshot(newer))
+                }
+            }
+            assertNull(journal.recentSnapshot(key, delayed, 5, refreshHint = true).refreshedFrom)
+            assertEquals(Position(9), checkPositions().forSnapshot(positions)?.get("7")?.position)
+        }
+        journal.withCatalogueRead(prefix) { request ->
+            journal.record(key, Position(11), scheduleNow = false)
+            assertNull(journal.recentSnapshot(key, request, 6, refreshHint = true).refreshedFrom)
+            val current = requireNotNull(checkPositions().forSnapshot(positions)).getValue("7")
+            assertEquals(Position(11), current.position)
+            assertTrue(current.pending)
+            assertFalse(current.catalogOnly)
+        }
     }
 
     @Test

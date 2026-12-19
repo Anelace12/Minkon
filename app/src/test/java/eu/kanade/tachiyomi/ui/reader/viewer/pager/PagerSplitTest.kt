@@ -4,6 +4,7 @@ import android.graphics.Color
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -193,6 +194,7 @@ class PagerSplitTest {
                 every { viewer.config.dualPageSplitActive } returns false
                 every { viewer.config.doublePages } returns true
                 setChapters(ViewerChapters(book, null, null), false)
+                requestPage(pages[book.requestedPage])
                 val item = joinedItems.indexOfFirst { it.first === pages[6] && it.second === pages[7] }
                 assertNotEquals(-1, item)
                 every { viewer.pager.currentItem } returns item
@@ -206,6 +208,79 @@ class PagerSplitTest {
                 verify { viewer.pager.setCurrentItem(target, false) }
             }
         }
+    }
+
+    @Test
+    fun jumpingToAnUnrecognisedWidePartnerIgnoresTheFirstPagePreview() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
+            val book = chapter(13, 12)
+            val pages = book.pages!!
+            val chapters = ViewerChapters(book, null, null)
+            every { viewer.config.dualPageSplitActive } returns false
+            every { viewer.config.doublePages } returns true
+            setChapters(chapters, false)
+            val item = joinedItems.indexOfFirst { it.first === pages[6] && it.second === pages[7] }
+            every { viewer.pager.currentItem } returns item
+            requestPage(pages[7])
+            onSelectionChanged(item)
+            assertEquals(0, book.requestedPage)
+            assertEquals(true, waitingForRequestedSecond(pages[7], null))
+            assertEquals(false, waitingForRequestedSecond(pages[7], pages[7]))
+            assertEquals(false, waitingForRequestedSecond(pages[9], null))
+            // A directory refresh can rebuild the provisional pair before its bounds arrive.
+            setChapters(chapters, false)
+            assertEquals(true, waitingForRequestedSecond(pages[7], null))
+            pages[7].fullPage = true
+            splitDoublePages()
+            val target = joinedItems.indexOfFirst { it.first === pages[7] }
+            assertNotEquals(-1, target)
+            verify { viewer.pager.setCurrentItem(target, false) }
+            assertEquals(0, book.requestedPage)
+        }
+    }
+
+    @Test
+    fun cachedWideLayoutCanRebuildUntilEitherPhysicalPageIsReplaced() {
+        val (first, partner) = current.pages!!
+        fun key() = PagerPreparedCache.PageKey(first.renderIdentity, partner.renderIdentity, first.index)
+        val original = key()
+        assertEquals(false, original.needsSpreadRebuild(first, partner))
+        partner.fullPage = true
+        assertEquals(true, original.needsSpreadRebuild(first, partner))
+        assertEquals(false, original.needsSpreadRebuild(first, null))
+        partner.resetForReplacement()
+        first.fullPage = true
+        assertEquals(false, original.needsSpreadRebuild(first, partner))
+        val replacement = key()
+        assertEquals(true, replacement.needsSpreadRebuild(first, partner))
+        first.resetForReplacement()
+        partner.fullPage = true
+        assertEquals(false, replacement.needsSpreadRebuild(first, partner))
+    }
+
+    @Test
+    fun changingTheRequestTurningAwayOrReplacingTheImageDropsTheOldPartner() = withAdapter { viewer ->
+        val book = chapter(13, 12)
+        val pages = book.pages!!
+        book.requestedPage = 7
+        every { viewer.config.dualPageSplitActive } returns false
+        every { viewer.config.doublePages } returns true
+        setChapters(ViewerChapters(book, null, null), false)
+        val item = joinedItems.indexOfFirst { it.first === pages[6] && it.second === pages[7] }
+        every { viewer.pager.currentItem } returns item
+        requestPage(pages[7])
+        requestPage(pages[6])
+        assertEquals(false, waitingForRequestedSecond(pages[7], null))
+        requestPage(pages[7])
+        onSelectionChanged(item - 1)
+        onSelectionChanged(item)
+        assertEquals(false, waitingForRequestedSecond(pages[7], null))
+        requestPage(pages[7])
+        pages[7].resetForReplacement()
+        assertEquals(false, waitingForRequestedSecond(pages[7], null))
+        requestPage(pages[7])
+        setChapters(ViewerChapters(chapter(14, 12), book, null), false)
+        assertEquals(false, waitingForRequestedSecond(pages[7], null))
     }
 
     @Test
@@ -481,6 +556,59 @@ class PagerSplitTest {
         onPageSplit(current.first, InsertPage(current.first))
         setChapters(ViewerChapters(next, current, null), false)
         assertEquals(emptyList<InsertPage>(), halves())
+    }
+
+    @Test
+    fun returningThroughTheTransitionCanWaitForTheActualLastImageOfAShortBook() {
+        for (rtl in listOf(false, true)) for (length in listOf(1, 5)) withAdapter(rtl) { viewer ->
+            val previous = chapter(1, length)
+            setChapters(ViewerChapters(current, previous, next), true)
+            val transition = joinedItems.first { it.first is ChapterTransition.Prev }.first
+            val last = previous.last
+            assertEquals(last, unresolvedPrevious(transition, last))
+            assertEquals(null, unresolvedPrevious(transition, next.last))
+            assertEquals(null, unresolvedPrevious(transition, chapter(1, length).last))
+            assertEquals(null, unresolvedPrevious(ChapterTransition.Next(current, previous), last))
+            if (length > 1) assertEquals(null, unresolvedPrevious(transition, previous.first))
+
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === last }
+            val installed = ViewerChapters(previous, null, current)
+            setChapters(installed, false)
+            // The original page may be portrait. Rebuilding the same book cannot create a half.
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === last }
+            setChapters(installed, false)
+            assertEquals(emptyList<InsertPage>(), halves())
+            assertEquals(null, unresolvedPrevious(transition, last))
+            val half = InsertPage(last)
+            onPageSplit(last, half)
+            val physical = joinedItems.indexOfFirst { it.first === last }
+            assertEquals(half, joinedItems[physical + if (rtl) -1 else 1].first)
+            verify(exactly = 0) { viewer.moveToPage(any()) }
+        }
+    }
+
+    @Test
+    fun aLatePreviousBookInsertCannotMoveTheReaderAfterLeavingAndIsReadyOnReturn() {
+        for (rtl in listOf(false, true)) withAdapter(rtl) { viewer ->
+            val last = prev.last
+            assertEquals(last, unresolvedPrevious(current.first, last))
+            assertEquals(null, unresolvedPrevious(current.last, last))
+            assertEquals(null, unresolvedPrevious(current.first, next.last))
+            assertEquals(null, unresolvedPrevious(current.first, prev.first))
+            val previousWindow = ViewerChapters(prev, null, current)
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === last }
+            setChapters(previousWindow, false)
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === current.first }
+            setChapters(window, false)
+            val half = InsertPage(last)
+            onPageSplit(last, half)
+            assertEquals(emptyList<InsertPage>(), halves())
+            assertEquals(null, unresolvedPrevious(current.first, last))
+            verify(exactly = 0) { viewer.moveToPage(any()) }
+            every { viewer.pager.currentItem } returns joinedItems.indexOfFirst { it.first === last }
+            setChapters(previousWindow, false)
+            verify(exactly = 1) { viewer.moveToPage(half) }
+        }
     }
 
     @Test

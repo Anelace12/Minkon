@@ -1,0 +1,13 @@
+build,test,state,art,metric,n,median,p95,max
+114,pilot,COLD,verify,total_ms,21,1094,1128,1131
+114,pilot,COLD,verify,predraw,21,922,929,952
+114,pilot,COLD,verify,cpu_total_ms,21,6340,6630,6640
+114,pilot,COLD,verify,pss_kib,21,221639,223696,223882
+114,pilot,HOT,verify,total_ms,10,157.5,174,174
+114,pilot,HOT,verify,pss_kib,10,213787.5,214732,214732
+114,pilot-pixels,COLD,verify,total_ms,12,1157.5,1181,1181
+114,pilot-pixels,COLD,verify,predraw,12,966,986,986
+114,pilot-pixels,COLD,verify,row_lo,12,2318,3075,3075
+114,pilot-pixels,COLD,verify,row_hi,12,2441,3192,3192
+114,pilot-pixels,COLD,verify,cover_lo,12,3193.5,3341,3341
+114,pilot-pixels,COLD,verify,cover_hi,12,3330.5,3457,3457

@@ -1,0 +1,7 @@
+build,test,book,stage,seconds,cpu_ms,pss_kib,responses,transport_failures
+114,long,A,idle,60.09,20,543172,,
+114,long,A,background,60.09,10,291988,,
+114,long,B,idle,60.09,10,459053,,
+114,long,B,background,60.09,10,346565,,
+114,long,C,idle,60.09,10,353543,,
+114,long,C,background,60.08,0,224607,,

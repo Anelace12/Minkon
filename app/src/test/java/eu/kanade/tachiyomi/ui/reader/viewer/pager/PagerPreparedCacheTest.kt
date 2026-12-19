@@ -8,8 +8,11 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -21,8 +24,49 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.util.system.ImageUtil.Side
+import java.io.IOException
 
 class PagerPreparedCacheTest {
+    @Test
+    fun detachedInsertCannotStartAFullSpreadFallbackWhenRegionDecodeIsCancelled() = runTest {
+        var fallbackCount = 0
+        val holder = launch(start = CoroutineStart.UNDISPATCHED) {
+            PagerPagePreparer.tryDecode<Bitmap?> { awaitCancellation() }.getOrNull() ?: fallbackCount++
+        }
+        holder.cancelAndJoin()
+        assertEquals(0, fallbackCount)
+    }
+
+    @Test
+    fun cancelledRegionDecodeCannotFallBackEvenIfTheCodecReturnsAnErrorOrNull() = runTest {
+        var fallbackCount = 0
+        for (asException in listOf(false, true)) {
+            val holder = launch(start = CoroutineStart.UNDISPATCHED) {
+                PagerPagePreparer.tryDecode<Bitmap?> {
+                    cancel()
+                    if (asException) throw IOException("decoder interrupted")
+                    null
+                }.getOrNull() ?: fallbackCount++
+            }
+            holder.join()
+            assertTrue(holder.isCancelled)
+        }
+        assertEquals(0, fallbackCount)
+    }
+
+    @Test
+    fun onlyDecoderFailureOnAnActivePageCanUseTheFallback() = runTest {
+        val failure = IOException("invalid image")
+        assertSame(failure, PagerPagePreparer.tryDecode<Bitmap?> { throw failure }.exceptionOrNull())
+        assertNull(PagerPagePreparer.tryDecode<Bitmap?> { null }.getOrNull())
+        val bitmap = mockk<Bitmap>()
+        assertSame(bitmap, PagerPagePreparer.tryDecode { bitmap }.getOrNull())
+
+        val cancelled = CancellationException("cancelled image request")
+        val thrown = runCatching { PagerPagePreparer.tryDecode<Bitmap?> { throw cancelled } }
+        assertSame(cancelled, thrown.exceptionOrNull())
+    }
+
     @Test
     fun restoringOriginalSettingsResumesInterruptedReadyWithoutAnotherStatusEmission() = runTest {
         val cache = PagerPreparedCache(enhancementKey = { "original" })

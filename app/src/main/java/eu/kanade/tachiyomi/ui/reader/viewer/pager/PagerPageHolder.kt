@@ -57,6 +57,9 @@ private const val KOMIHA_PREFETCH_TAG = "Waifu2xPrefetch"
 /** 双页合并前，等第二页进入终态的最长时间（超时就按现状渲染，不卡住页面）。 */
 private const val PAIR_SETTLE_TIMEOUT_MS = 3000L
 
+internal fun PagerPreparedCache.PageKey.needsSpreadRebuild(first: ReaderPage, partner: ReaderPage?): Boolean =
+    partner != null && matches(first, partner) && (first.fullPage || partner.fullPage)
+
 /** 页面是否已进入终态（就绪或失败）—— 双页合并必须等到这一步。 */
 private fun Page.State.isSettled(): Boolean = this is Page.State.Ready || this is Page.State.Error
 
@@ -470,6 +473,11 @@ class PagerPageHolder(
             // A cached half may outlive a slot announced by read-ahead. Restore
             // it here if needed, including older results without an announcement.
             if (result.needsSplitSlot(page)) viewer.onPageSplit(page, key.first)
+            // The holder that discovered the wide page may have been discarded before its
+            // delayed rebuild. A cached layout must also separate the requested partner.
+            if (!result.mergedSecond && preparedKey.needsSpreadRebuild(page, availableSecond)) {
+                splitDoublePages(preparedKey)
+            }
             if (result.decodedHalf != null) {
                 logSplit {
                     "splitBind=true side=${result.decodedHalf} cached=$cachedHalf ahead=${result.decodedAhead}"
@@ -787,12 +795,10 @@ class PagerPageHolder(
         // dimension check below for formats without readable header bounds.
         if (ImageUtil.isAnimatedAndSupported(imageSource) || ImageUtil.isWideImage(imageSource)) {
             page.fullPage = true
-            splitDoublePages()
             return PageLayout(imageSource)
         } else if (ImageUtil.isAnimatedAndSupported(imageSource2) || ImageUtil.isWideImage(imageSource2)) {
             page.isolatedPage = true
             extraPage?.fullPage = true
-            splitDoublePages()
             return PageLayout(imageSource)
         }
 
@@ -800,7 +806,6 @@ class PagerPageHolder(
         if (imageBitmap == null) {
             imageSource2.close()
             page.fullPage = true
-            splitDoublePages()
             logcat(LogPriority.ERROR) { "Cannot combine pages" }
             return PageLayout(imageSource)
         }
@@ -809,7 +814,6 @@ class PagerPageHolder(
         if (imageBitmap.height < imageBitmap.width) {
             imageSource2.close()
             page.fullPage = true
-            splitDoublePages()
             return PageLayout(imageSource)
         }
 
@@ -818,7 +822,6 @@ class PagerPageHolder(
             imageSource2.close()
             extraPage?.fullPage = true
             page.isolatedPage = true
-            splitDoublePages()
             logcat(LogPriority.ERROR) { "Cannot combine pages" }
             return PageLayout(imageSource)
         }
@@ -828,7 +831,6 @@ class PagerPageHolder(
             imageSource2.close()
             extraPage?.fullPage = true
             page.isolatedPage = true
-            splitDoublePages()
             return PageLayout(imageSource)
         }
 
@@ -908,9 +910,10 @@ class PagerPageHolder(
         }
     }
 
-    private fun splitDoublePages() {
+    private fun splitDoublePages(key: PagerPreparedCache.PageKey) {
         scope.launch {
             delay(100)
+            if (!viewer.config.doublePages || !key.needsSpreadRebuild(page, extraPage)) return@launch
             viewer.splitDoublePages(page)
             if (extraPage?.fullPage == true || page.fullPage) {
                 extraPage = null
@@ -955,10 +958,10 @@ class PagerPageHolder(
 
     // The old preview may still be on screen after submitting a full spread.
     // Wait for its decode callback before retiring the held local page.
-    internal val waitingForServerSecond: Boolean
-        get() = extraPage != null && viewer.activity.viewModel.waitingForServerSecond(extraPage, decodedSecond)
+    internal val waitingForRequestedSecond: Boolean
+        get() = extraPage != null && viewer.waitingForRequestedSecond(extraPage, decodedSecond)
     internal val displayReady: Boolean
-        get() = displayedKey?.matches(page, extraPage) == true && !waitingForServerSecond
+        get() = displayedKey?.matches(page, extraPage) == true && !waitingForRequestedSecond
     internal var displayFailed = false
         private set
 

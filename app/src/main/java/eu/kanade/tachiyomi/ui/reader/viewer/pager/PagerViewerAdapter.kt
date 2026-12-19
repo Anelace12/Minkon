@@ -35,10 +35,34 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
     private val splitPages = IdentityHashMap<ReaderPage, InsertPage>()
     private val splitting get() = viewer.config.dualPageSplitActive && !viewer.config.dualPageRotateToFit
 
+    // A jump addresses a physical page. Its provisional spread may change partners
+    // several times while nearby bounds arrive. Never use the last drawn page as a request.
+    private var requestedImage: ReaderPage.RenderIdentity? = null
+
+    internal fun requestPage(page: ReaderPage) {
+        requestedImage = if (viewer.config.doublePages && page.chapter === currentChapter &&
+            page !is InsertPage && page.chapter.ownsTurnPage(page)
+        ) page.renderIdentity else null
+    }
+
+    internal fun onSelectionChanged(position: Int) {
+        val image = requestedImage ?: return
+        val pair = joinedItems.getOrNull(position)
+        if (!viewer.config.doublePages ||
+            (pair?.first as? ReaderPage)?.renderIdentity !== image &&
+            (pair?.second as? ReaderPage)?.renderIdentity !== image
+        ) requestedImage = null
+    }
+
+    internal fun waitingForRequestedSecond(second: ReaderPage?, decoded: ReaderPage?): Boolean =
+        second != null && second !== decoded && (second.renderIdentity === requestedImage ||
+            viewer.activity.viewModel.waitingForServerSecond(second, decoded))
+
     var nextTransition: ChapterTransition.Next? = null
         private set
 
     var currentChapter: ReaderChapter? = null
+    private var previousChapter: ReaderChapter? = null
 
     // SY -->
 
@@ -90,6 +114,11 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         // Coming back from the following book enters the last page on its second half.
         // Rebuilding the current book must not jump the reader to its end.
         val selected = joinedItems.getOrNull(viewer.pager.currentItem)?.first
+        if (currentChapter !== chapters.currChapter) {
+            requestedImage = null
+        } else if (!doubledUp && viewer.config.doublePages && selected is ReaderPage) {
+            requestPage((selected as? InsertPage)?.parent ?: selected)
+        }
         val lastHalf = chapters.currChapter.pages?.lastOrNull()?.let { last ->
             if (currentChapter != null && currentChapter === chapters.nextChapter &&
                 (selected === last || selected is ChapterTransition.Prev && selected.to === chapters.currChapter)
@@ -101,6 +130,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         }
 
         currentChapter = chapters.currChapter
+        previousChapter = chapters.prevChapter
 
         // Add next chapter transition and pages.
         nextTransition = ChapterTransition.Next(chapters.currChapter, chapters.nextChapter)
@@ -181,12 +211,27 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
         splitting && page !is InsertPage && !splitPages.containsKey(page) && page.chapter.ownsTurnPage(page) &&
             joinedItems.any { it.first === page }
 
+    /** Only the previous book's actual last page follows this book's first page or its
+     * previous-book transition. Numbering restarts at each book, even in one-page books. */
+    internal fun entersPreviousBook(from: ReaderItem?, to: ReaderItem): Boolean {
+        val previous = previousChapter ?: return false
+        if (to !== previous.pages?.lastOrNull()) return false
+        return when (from) {
+            is ChapterTransition.Prev -> from.from === currentChapter && from.to === previous
+            is ReaderPage -> from === currentChapter?.pages?.firstOrNull()
+            else -> false
+        }
+    }
+
     /** A user going back one slot wants the last half of the previous image.
      * Before its file arrives that image has just one, provisional slot. */
     internal fun unresolvedPrevious(from: ReaderItem?, to: ReaderItem): ReaderPage? {
-        if (!splitting || from !is ReaderPage || to !is ReaderPage || from is InsertPage || to is InsertPage ||
-            from.index != to.index + 1 || from.chapter !== currentChapter || to.chapter !== currentChapter ||
-            splitPages.containsKey(to) || !from.chapter.ownsTurnPage(from) || !to.chapter.ownsTurnPage(to)
+        if (!splitting || to !is ReaderPage || to is InsertPage || splitPages.containsKey(to) ||
+            !to.chapter.ownsTurnPage(to)
+        ) return null
+        if (entersPreviousBook(from, to)) return to
+        if (from !is ReaderPage || from is InsertPage || from.index != to.index + 1 ||
+            from.chapter !== currentChapter || to.chapter !== currentChapter || !from.chapter.ownsTurnPage(from)
         ) return null
         return to
     }
@@ -236,6 +281,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
     // SY -->
     private fun setJoinedItems(useSecondPage: Boolean = false) {
         val oldCurrent = joinedItems.getOrNull(viewer.pager.currentItem)
+        val keepSecond = useSecondPage || waitingForRequestedSecond(oldCurrent?.second as? ReaderPage, null)
         if (!viewer.config.doublePages) {
             // If not in double mode, set up items like before
             subItems.forEach { readerItem ->
@@ -355,7 +401,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
                 (oldCurrent.first as ReaderPage).chapter != currentChapter &&
                 (oldCurrent.second as? ChapterTransition)?.from != currentChapter ->
                 subItems.find { it is ReaderPage && it.chapter == currentChapter }
-            useSecondPage -> oldCurrent?.second ?: oldCurrent?.first
+            keepSecond -> oldCurrent?.second ?: oldCurrent?.first
             else -> oldCurrent?.first ?: return
         }
 
@@ -382,12 +428,7 @@ class PagerViewerAdapter(private val viewer: PagerViewer) : ViewPagerAdapter() {
     }
 
     fun splitDoublePages() {
-        val second = joinedItems.getOrNull(viewer.pager.currentItem)?.second as? ReaderPage
-        // A neighbour may finish before this spread or after another neighbour.
-        // Its index says nothing about which member of the visible pair was requested.
-        val keepSecond = second != null && (second.chapter.requestedPage == second.index ||
-            viewer.activity.viewModel.waitingForServerSecond(second, null))
-        setJoinedItems(useSecondPage = keepSecond)
+        setJoinedItems()
     }
     // SY <--
 }

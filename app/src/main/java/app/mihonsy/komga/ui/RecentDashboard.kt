@@ -4,6 +4,7 @@ import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
+import app.mihonsy.komga.source.KomgaSource
 import app.mihonsy.komga.data.KomgaAuthException
 import app.mihonsy.komga.data.KomgaException as ServerException
 import eu.kanade.tachiyomi.R
@@ -45,6 +46,32 @@ internal fun DashboardRecent.recentOpening(
         live.refreshedFrom == local.position
     ) return live.openingPosition ?: local.position
     return local.position
+}
+
+/** A partial response can already have advanced the journal, even if the previous
+ * shelf stays on screen. Re-read those hints on IO before merging another result.
+ * Never carry the check across a replacement of the local history snapshot. */
+internal class CheckedRecentPositions(
+    private val original: Map<String, RecentPosition>,
+    scope: String,
+    history: List<DashboardRecent>,
+    read: (String) -> BookProgress,
+) {
+    private val checked = original.toMutableMap().apply {
+        for (row in history) {
+            val id = row.chapterUrl.substringAfterLast('/')
+            val old = original[id] ?: continue
+            if (!old.catalogOnly || old.pending || id.isBlank() ||
+                row.chapterUrl != KomgaSource.BOOK_URL_PREFIX + scope + "/" + id
+            ) continue
+            val current = read(row.chapterUrl)
+            val opening = current.openingPosition ?: continue
+            this[id] = RecentPosition(opening, current.pending != null, old.readAt, current.catalogOnly)
+        }
+    }
+
+    fun forSnapshot(positions: Map<String, RecentPosition>): Map<String, RecentPosition>? =
+        checked.takeIf { original === positions }
 }
 
 // A different server page may be a newer edit on another device. Only retire the

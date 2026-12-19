@@ -31,7 +31,10 @@ import eu.kanade.tachiyomi.ui.reader.viewer.ReaderImageProcessing
 import eu.kanade.tachiyomi.ui.reader.viewer.readerImageProcessing
 import eu.kanade.tachiyomi.util.EnhanceTimings
 import eu.kanade.tachiyomi.util.image.ToneCurveLut
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import logcat.LogPriority
@@ -370,6 +373,16 @@ class PagerPreparedCache(
  */
 object PagerPagePreparer {
 
+    // A decoder can throw on cancellation, or translate it to a null/error result.
+    // Only a live request may fall back to decoding and re-encoding an entire spread.
+    internal suspend inline fun <T> tryDecode(decode: () -> T): Result<T> {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val result = runCatching(decode)
+        context.ensureActive()
+        return result.onFailure { if (it is CancellationException) throw it }
+    }
+
     /**
      * 预渲染位图能进缓存的像素上限 —— 按**当前可用堆**动态给，不写死。
      *
@@ -405,11 +418,11 @@ object PagerPagePreparer {
             viewer.config.doublePages || extraPage != null
         if (!dualPageActive) {
             page.preRenderedBitmap?.let { provider ->
-                val raw = runCatching { withIOContext { provider() } }.getOrNull()
+                val raw = tryDecode { withIOContext { provider() } }.getOrNull()
                 if (raw != null && !raw.isRecycled) {
                     // 增强 / E-Ink 直接在这张位图上做 —— 不再编码成 WebP/JPEG 再交给 Coil 解码。
                     val viewWidth = viewer.activity.resources.displayMetrics.widthPixels
-                    val processed = runCatching {
+                    val processed = tryDecode {
                         withIOContext {
                             PdfRenderPostProcess.process(
                                 raw,
@@ -453,6 +466,7 @@ object PagerPagePreparer {
             try {
                 // C：整图一次性物化进内存 Buffer（共享分段），后续所有 peek/回放零重复 IO
                 val source1 = (staged?.source as? Buffer)?.clone() ?: streamFn().use { Buffer().readFrom(it) }
+                ensureActive()
                 KomgaSplitResume.identify(splitImage, source1)
                 val source2 = extraPage?.stream?.invoke()?.use { Buffer().readFrom(it) }
                 // C：动图标志只嗅探一次，handleWideImage 等下游直接复用（旧实现会重复嗅探）
@@ -470,6 +484,7 @@ object PagerPagePreparer {
                     }
                     // Defer an unsupported insert to the holder with the original bytes.
                     // A waiter can still try the normal region path before re-encoding.
+                    ensureActive()
                     val itemSource = if (splitAhead && page is InsertPage) null else processPure(viewer, page, source1)
                     if (itemSource == null) {
                         return@withIOContext PagerPreparedPage(
@@ -508,9 +523,10 @@ object PagerPagePreparer {
                         finishLayout(viewer, itemSource, isAnimated, enhancementMode, enhancementKey, config, page.index, page.skipEnhance)
                     }
                 }
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                ensureActive()
                 logcat(LogPriority.INFO, e) { "pager preparePure failed, falling back to legacy path" }
                 null
             }
@@ -687,6 +703,7 @@ object PagerPagePreparer {
         // A joining holder waits for the shared bitmap. Publish the slot before
         // either decoder runs so the next turn can already reach the second half.
         if (!confirmSpread(page, source, jpeg, width, height, onWidePageAhead)) return null
+        currentCoroutineContext().ensureActive()
         val ahead = onWidePageAhead != null
         val start = SystemClock.uptimeMillis()
         if (filtered) {
@@ -763,7 +780,7 @@ object PagerPagePreparer {
         val width = viewer.pager.width
         val height = viewer.pager.height
         if (width <= 0 || height <= 0) return null
-        return runCatching {
+        return tryDecode {
             val context = viewer.activity
             val request = ImageRequest.Builder(context)
                 .data(source.peek())

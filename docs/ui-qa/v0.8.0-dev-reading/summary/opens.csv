@@ -1,0 +1,10 @@
+build,test,book,subset,samples,matched,feedback_median,feedback_p95,feedback_max,source_median,source_p95,source_max,frame_median,frame_p95,frame_max
+114,long,A,all,3,2,368,468,468,423,551,551,927,932,932
+114,long,A,first,1,1,468,468,468,551,551,551,932,932,932
+114,long,A,subsequent,2,1,366.5,368,368,420.5,423,423,879.5,927,927
+114,long,B,all,2,2,330,331,331,1386,2400,2400,1779,2715,2715
+114,long,B,first,1,1,331,331,331,2400,2400,2400,2715,2715,2715
+114,long,B,subsequent,1,1,329,329,329,372,372,372,843,843,843
+114,long,C,all,3,2,328,336,336,410,727,727,542,852,852
+114,long,C,first,1,1,336,336,336,727,727,727,852,852,852
+114,long,C,subsequent,2,1,327,328,328,395,410,410,537.5,542,542

@@ -1,0 +1,13 @@
+build,test,book,boundary,ordinal,samples,waits,median_ms,p95_ms,max_ms,wait_median_ms,wait_p95_ms,wait_max_ms
+114,long,A,immediate,1,102,0,33,41,99,,,
+114,long,A,immediate,2,102,0,40,69,81,,,
+114,long,A,pause,1,35,0,94,111,112,,,
+114,long,A,pause,2,35,0,38,60,69,,,
+114,long,B,immediate,1,102,0,29,36,38,,,
+114,long,B,immediate,2,102,0,40,55,67,,,
+114,long,B,pause,1,35,0,55,75,76,,,
+114,long,B,pause,2,35,0,39,61,65,,,
+114,long,C,immediate,1,104,0,28,35,41,,,
+114,long,C,immediate,2,104,0,27,39,55,,,
+114,long,C,pause,1,36,0,50,70,74,,,
+114,long,C,pause,2,36,0,26,45,52,,,

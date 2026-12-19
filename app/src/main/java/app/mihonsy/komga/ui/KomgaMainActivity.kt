@@ -9576,10 +9576,16 @@ private fun rememberRemoteRecents(
     history: List<LocalHistoryItem>,
     positions: Map<String, RecentPosition>,
 ): DashboardRows {
-    var retryTick by remember(cache, query) { mutableIntStateOf(0) }
+    var retryTick by remember(cache, query, refreshTick) { mutableIntStateOf(0) }
     var failure by remember(cache, query) { mutableStateOf<Int?>(null) }
     var cached by remember(cache, query) { mutableStateOf(cache.peek(query)) }
     var attempted by remember(cache, query) { mutableStateOf(false) }
+    var checked by remember(cache, query, refreshTick) { mutableStateOf<CheckedRecentPositions?>(null) }
+    val latestHistory by androidx.compose.runtime.rememberUpdatedState(fallback?.recents.orEmpty())
+    // Equal positions can still belong to a replacement history snapshot.
+    val latestPositions by remember {
+        mutableStateOf(positions, androidx.compose.runtime.referentialEqualityPolicy())
+    }.apply { value = positions }
     // Keep the disk read independent of local history. A local result midway
     // through resolving chapter IDs must not cancel and restart that work.
     var restored by remember(cache, query) { mutableStateOf(cached != null) }
@@ -9593,14 +9599,35 @@ private fun rememberRemoteRecents(
     LaunchedEffect(cache, query, refreshTick, restored, localReady, retryTick) {
         if (!restored || !localReady || connection.baseUrl.isBlank()) return@LaunchedEffect
         failure = null
+        suspend fun recheckHints() {
+            val original = latestPositions
+            if (original.values.none { it.catalogOnly && !it.pending }) return
+            val rows = latestHistory
+            val result = optionalStartupTask {
+                withContext(Dispatchers.IO) {
+                    val journal = ProgressJournal(Injekt.get<android.app.Application>())
+                    CheckedRecentPositions(original, query.connection, rows, journal::read)
+                }
+            }
+            if (result != null) checked = result
+        }
         try {
-            cached = loadRemoteRecents(cache, disk, connection, query, history, refreshTick)
+            val result = loadRemoteRecents(cache, disk, connection, query, history, refreshTick)
+            // Returning to a cached result after leaving the tab can skip the partial response.
+            val missedHint = result.books.any { row ->
+                row.refreshedFrom != null &&
+                    row.refreshedFrom != latestPositions[row.chapterUrl.substringAfterLast('/')]?.position
+            }
+            if (retryTick > 0 || missedHint) recheckHints()
+            cached = result
         } catch (incomplete: IncompleteRecents) {
+            recheckHints()
             if (cached?.books.isNullOrEmpty()) cached = incomplete.partial
             failure = shelfFailureMessage(incomplete.cause ?: incomplete)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (ex: Exception) {
+            if (retryTick > 0) recheckHints()
             failure = shelfFailureMessage(ex)
             dashLog("recent books unavailable: ${ex.javaClass.simpleName}")
         }
@@ -9616,8 +9643,10 @@ private fun rememberRemoteRecents(
     }
     val liveRows = remote?.takeIf { it.revision == refreshTick }?.books.orEmpty()
         .associateBy { it.chapterUrl.substringAfterLast('/') }
+    val verified = checked?.forSnapshot(positions)
+    val effective = verified ?: positions
     val reconciled = reconcileRecents(
-        remote?.books?.takeIf { it.isNotEmpty() }, rows, positions, query.limit,
+        remote?.books?.takeIf { it.isNotEmpty() }, rows, effective, query.limit,
         remote?.requestedAt?.takeIf { remote.revision != refreshTick },
         id = { it.chapterUrl.substringAfterLast('/') }, readAt = { it.readAt }, newestFirst = true,
     ) { row, page -> row.copy(page = page - 1) }
@@ -9629,7 +9658,9 @@ private fun rememberRemoteRecents(
         val original = if (localRow != null && localRow.chapterUrl != row.chapterUrl) {
             row.copy(chapterUrl = localRow.chapterUrl, chapterId = localRow.chapterId, mangaId = localRow.mangaId)
         } else row
-        val opening = (localRow ?: row).recentOpening(positions[id], live, remote?.requestedAt ?: 0L)
+        val opening = (localRow ?: row).recentOpening(
+            effective[id], live.takeIf { verified == null }, remote?.requestedAt ?: 0L,
+        )
         original.copy(bookSummary = summary, upload = live?.upload, checking = live?.checking)
             .atOpeningPosition(opening, summary?.readProgress?.page)
     }
