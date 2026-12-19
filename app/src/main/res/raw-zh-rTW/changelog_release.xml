@@ -11,6 +11,7 @@
         <changelogtext>新增 Komga 和 WebDAV 來源時可貼上完整網址。手動還原備份前可核對內容，密碼輸錯後可重新輸入。</changelogtext>
         <changelogtext>檔案搜尋可清空關鍵字或按返回鍵離開。部分目錄無法讀取時，已找到的檔案仍可開啟。</changelogtext>
         <changelogtext>電子紙閱讀大型單頁掃描圖時，記憶體充足的裝置可預先準備更多相鄰頁面。修正條漫換版、重試和單獨使用降噪的問題。</changelogtext>
+        <changelogtext>連續快速翻閱 Komga 單頁時，若圖片載入較慢，會暫時同時載入更多圖片。電子紙上尚未選取的相鄰頁面不再顯示載入進度。</changelogtext>
         <changelogtext>修正反覆開啟並退出漫畫後，舊閱讀畫面和圖片仍佔用記憶體的問題。</changelogtext>
         <changelogtext>修正橫向顯示時閱讀模式和旋轉快捷面板的按鈕消失的問題，並顯示目前繼承的設定。</changelogtext>
         <changelogtext>減少短暫切回書架時的重複請求，暫停背景閱讀預先載入，取消診斷記錄在閒置時的定時喚醒。</changelogtext>

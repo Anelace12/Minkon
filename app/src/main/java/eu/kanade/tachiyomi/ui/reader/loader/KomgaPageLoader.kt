@@ -45,6 +45,7 @@ internal class KomgaPageLoader(
     private val networkGeneration: () -> Long = { 0 },
     private val readerPaused: StateFlow<Boolean>? = null,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : PageLoader() {
     override var isLocal = false
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -56,6 +57,7 @@ internal class KomgaPageLoader(
     private var anchor = -1
     private var openingIndex = -1
     private var readAhead = KomgaReadAhead()
+    private val pace = KomgaTurnPace()
     private var prefetchPaused = false
     private var preloadOnly = false
     private val chapterKey = "${source.readerPartition}/${chapter.chapter.url}"
@@ -187,7 +189,9 @@ internal class KomgaPageLoader(
             if (isRecycled || chapter.pageLoader !== this@KomgaPageLoader || chapter.pages !== previous) {
                 return@withContext
             }
-            chapter.pageLoader = KomgaPageLoader(chapter, source, cache, networkGeneration, readerPaused, dispatcher).also {
+            chapter.pageLoader = KomgaPageLoader(
+                chapter, source, cache, networkGeneration, readerPaused, dispatcher, nowMs,
+            ).also {
                 it.fetchedPageCount = fresh.pages.size
                 it.imageKey = fresh.imageKey(chapterKey)
                 it.fileVersion = fresh.fileVersion
@@ -200,7 +204,7 @@ internal class KomgaPageLoader(
     }
 
     @Synchronized
-    fun select(index: Int, visibleExtra: Int? = null, preloading: Boolean = false) {
+    fun select(index: Int, visibleExtra: Int? = null, preloading: Boolean = false, singlePage: Boolean = false) {
         val pages = chapter.pages ?: return
         if (index !in pages.indices || isRecycled) return
         // A delayed preload must never displace a selection made by the viewer.
@@ -211,6 +215,19 @@ internal class KomgaPageLoader(
         val opening = !openingFinished && openingIndex !in jobs
         if (opening) openingIndex = index
         val selected = setOfNotNull(index, visibleExtra?.takeIf { it in pages.indices })
+        // One late image must not erase the user's pace. drainRequests still waits
+        // for the visible page to become Ready before using any extra capacity.
+        val page = pages[index]
+        if (singlePage && visibleExtra == null && !preloading && !prefetchPaused && stale == null &&
+            !page.hasSplitPage && (page.status == Page.State.Ready ||
+                (page.status == Page.State.DownloadImage && jobs[index]?.request?.retry == false))
+        ) {
+            pace.select(index, nowMs(), networkGeneration())
+        } else {
+            pace.reset()
+        }
+        // A duplicate callback should not abort the extra transfer it just started.
+        val retained = if (singlePage && selected == visible) readAhead.fifth else null
         readAhead = readAhead.move(if (opening) emptySet() else visible, selected, pages.indices)
         anchor = index
         visible = selected
@@ -222,7 +239,7 @@ internal class KomgaPageLoader(
         holdersBeforeSelection.forEach(::enqueueIfNeeded)
         holdersBeforeSelection.clear()
         for ((pageIndex, running) in jobs.toMap()) {
-            if (pageIndex !in window) cancel(running)
+            if (pageIndex !in window && pageIndex != retained) cancel(running)
         }
         drainRequests()
     }
@@ -232,6 +249,7 @@ internal class KomgaPageLoader(
         if (prefetchPaused == paused || isRecycled) return
         prefetchPaused = paused
         if (paused) {
+            pace.reset()
             // A neighbor's first image has the same priority as a visible one
             // while reading, but is entirely speculative when the screen is off.
             val keep = if (preloadOnly) emptySet() else visible
@@ -253,6 +271,7 @@ internal class KomgaPageLoader(
         if (isRecycled) return
         val running = jobs[page.index]
         if (running?.job?.isActive == true && page.status !is Page.State.Error) return
+        pace.reset()
         page.publishKomgaStatus(Page.State.Queue)
         pending[page.index] = Request(page, retry = true)
         drainRequests()
@@ -262,6 +281,7 @@ internal class KomgaPageLoader(
     fun retryPageAutomatically(page: ReaderPage): Boolean {
         if (isRecycled || page.index !in visible) return false
         val fallback = page.status as? Page.State.Error ?: return false
+        pace.reset()
         page.publishKomgaStatus(Page.State.Queue)
         pending[page.index] = Request(page, fallback, retry = true)
         drainRequests()
@@ -270,6 +290,7 @@ internal class KomgaPageLoader(
 
     @Synchronized
     fun cancelAutomaticRetries(retainVisibility: Boolean = false) {
+        pace.reset()
         if (!retainVisibility) visible = emptySet()
         cancelAutomaticRetriesExcept(emptySet())
     }
@@ -313,30 +334,66 @@ internal class KomgaPageLoader(
         pending.putIfAbsent(page.index, Request(page))
     }
 
+    // Start timing after the cache check and writer lock. Disk hits and waits
+    // for another writer must not increase the number of concurrent transfers.
+    private fun slowForwardTransfers(): Boolean {
+        if (jobs.size !in NORMAL_TRANSFERS until MAX_TRANSFERS) return false
+        val now = nowMs()
+        val generation = networkGeneration()
+        if (!pace.isFast(now, generation)) return false
+        var slow = false
+        for ((index, running) in jobs) {
+            val started = running.networkStartMs ?: return false
+            if (index !in readAhead.ahead || running.generation != generation || !running.job.isActive ||
+                running.request.retry || running.request.page.status != Page.State.DownloadImage
+            ) return false
+            if (now - started >= SLOW_TRANSFER_MS) slow = true
+        }
+        return slow
+    }
+
     private fun drainRequests() {
         if (isRecycled || (preloadOnly && prefetchPaused)) return
-        if (openingFinished && jobs.values.all { it.job.isActive }) {
-            val displaced = komgaRequestToYield(pending.keys, jobs.keys, visible)
-            if (displaced != null) {
-                val running = jobs.getValue(displaced)
-                if (running.request.previousError == null) pending[displaced] = running.request
-                cancel(running)
-                return // Completion releases the slot and drains the visible request first.
-            }
-        }
         val pages = chapter.pages ?: return
         if (chapter.pageLoader?.let { it !== this } == true) return
         val parallel = readAhead.sequential && stale == null && visible.isNotEmpty() &&
             visible.all { pages[it].status == Page.State.Ready } &&
             readAhead.ahead.none { pages[it].status is Page.State.Error }
+        val extraAhead = parallel && openingFinished && !prefetchPaused && !preloadOnly &&
+            slowForwardTransfers() && visible.none { pages[it].hasSplitPage } &&
+            readAhead.ahead.none { pages[it].hasSplitPage || pending[it]?.retry == true }
         while (true) {
+            if (openingFinished && jobs.values.all { it.job.isActive }) {
+                val displaced = komgaRequestToYield(pending.keys, jobs.keys, visible)
+                if (displaced != null) {
+                    val running = jobs.getValue(displaced)
+                    val request = running.request
+                    // A spare file only deserves a retry once the user reaches its normal window.
+                    if (request.previousError == null && (!request.extraFile || displaced != readAhead.fifth)) {
+                        pending[displaced] = request
+                    }
+                    cancel(running)
+                    return // Completion releases the slot and drains the visible request first.
+                }
+            }
             val index = nextKomgaPageRequest(
                 pending.keys, jobs.keys, visible, prefetchPaused,
                 openingIndex = openingIndex.takeUnless { openingFinished },
                 ahead = readAhead.priority,
                 parallel = parallel,
-            ) ?: return
+                extraAhead = extraAhead,
+            ) ?: break
             start(checkNotNull(pending.remove(index)))
+        }
+        // Four 300 ms turns leave little time to decode a page after a ~1 s
+        // transfer. Use spare capacity for one more file, never another holder.
+        // Do not queue it for later: a stopped or reversing reader won't need it.
+        if (extraAhead && jobs.size < MAX_TRANSFERS) {
+            val index = readAhead.fifth ?: return
+            val page = pages.getOrNull(index) ?: return
+            if (index !in jobs && index !in pending && page.status == Page.State.Queue && !page.hasSplitPage) {
+                start(Request(page, extraFile = true))
+            }
         }
     }
 
@@ -371,6 +428,7 @@ internal class KomgaPageLoader(
             } catch (e: Exception) {
                 synchronized(this@KomgaPageLoader) {
                     ensureActive()
+                    pace.reset()
                     page.publishKomgaStatus(Page.State.Error(e))
                 }
             }
@@ -421,6 +479,7 @@ internal class KomgaPageLoader(
         synchronized(this) {
             if (isRecycled) return@synchronized false
             if (page.status == Page.State.Ready) {
+                pace.reset()
                 page.publishKomgaStatus(Page.State.Queue)
                 pending[page.index] = Request(page)
                 drainRequests()
@@ -437,6 +496,10 @@ internal class KomgaPageLoader(
             val generation = networkGeneration()
             synchronized(this) {
                 context.ensureActive()
+                jobs[page.index]?.let {
+                    it.generation = generation
+                    it.networkStartMs = nowMs()
+                }
                 page.progress = 0
                 page.publishKomgaStatus(Page.State.DownloadImage)
             }
@@ -472,9 +535,56 @@ internal class KomgaPageLoader(
     }
 
     private data class StalePages(val count: Int, val version: KomgaFileVersion?, val failure: Exception)
-    private data class Request(val page: ReaderPage, val previousError: Page.State.Error? = null, val retry: Boolean = false)
-    private data class RunningRequest(val request: Request, val job: Job)
+    private data class Request(
+        val page: ReaderPage,
+        val previousError: Page.State.Error? = null,
+        val retry: Boolean = false,
+        val extraFile: Boolean = false,
+    )
+    private class RunningRequest(val request: Request, val job: Job) {
+        var networkStartMs: Long? = null
+        var generation = 0L
+    }
 }
+
+private const val NORMAL_TRANSFERS = 2
+private const val MAX_TRANSFERS = 4
+private const val SLOW_TRANSFER_MS = 450L
+private const val FAST_TURN_MS = 450L
+
+/** A pair of quick physical steps. No timer is scheduled while the user is idle. */
+internal class KomgaTurnPace {
+    private var last = -1
+    private var direction = 0
+    private var lastMs = 0L
+    private var generation = 0L
+    private var fast = false
+
+    fun reset() {
+        last = -1
+        direction = 0
+        fast = false
+    }
+
+    fun select(index: Int, now: Long, network: Long) {
+        if (network != generation) reset()
+        if (last == index) return
+        val step = if (last >= 0 && now - lastMs in 0..FAST_TURN_MS) index - last else 0
+        fast = (step == 1 || step == -1) && step == direction
+        direction = step
+        last = index
+        lastMs = now
+        generation = network
+    }
+
+    fun isFast(now: Long, network: Long) =
+        fast && generation == network && now - lastMs in 0..FAST_TURN_MS
+}
+
+// On a reversal or layout change, let a missing visible page take a free
+// slot while the expanded queue drains. Never cancel three transfers to
+// make one slot available, or consume this space for a speculative request.
+private fun visibleTransferLimit(running: Int) = if (running > NORMAL_TRANSFERS) MAX_TRANSFERS else NORMAL_TRANSFERS
 
 internal fun legacyChapterCacheKey(url: String, previous: String, scope: String, singleAccount: String?): String? {
     val id = url.substringAfterLast('/')
@@ -486,8 +596,12 @@ internal fun legacyChapterCacheKey(url: String, previous: String, scope: String,
 }
 
 internal fun komgaRequestToYield(pending: Set<Int>, running: Set<Int>, visible: Set<Int>): Int? {
-    if (running.size < 2 || visible.isEmpty() || running.any { it in visible } || visible.none { it in pending }) return null
-    return running.toList().asReversed().maxByOrNull { index -> visible.minOf { kotlin.math.abs(index - it) } }
+    if (running.size < visibleTransferLimit(running.size) || visible.none { it in pending && it !in running }) return null
+    // In the ordinary two-slot queue a spread with one visible transfer already
+    // running can wait for its other half without aborting a retained neighbor.
+    if (running.size == NORMAL_TRANSFERS && running.any { it in visible }) return null
+    return running.toList().asReversed().filterNot { it in visible }
+        .maxByOrNull { index -> visible.minOf { kotlin.math.abs(index - it) } }
 }
 
 /** Physical file order is independent of swipe direction. A split half or a
@@ -502,6 +616,7 @@ internal class KomgaReadAhead(
     // After the opening image, keep the old order for the two nearest pages
     // and the previous page. Use idle time to fill the rest of the forward window.
     val priority = if (opening) ahead.take(2) + listOfNotNull(behind) + ahead.drop(2) else ahead
+    val fifth: Int? get() = if (sequential && ahead.size == 4) ahead.last() + direction else null
 
     fun move(previous: Set<Int>, selected: Set<Int>, indices: IntRange): KomgaReadAhead {
         if (previous == selected) return this
@@ -537,17 +652,19 @@ internal fun nextKomgaPageRequest(
     openingIndex: Int? = null,
     ahead: List<Int> = emptyList(),
     parallel: Boolean = false,
+    extraAhead: Boolean = false,
 ): Int? {
-    if (running.size >= 2) return null
+    if (running.size >= MAX_TRANSFERS) return null
     // Start the opening image alone. If the reader turns away before it arrives,
     // let the new visible page use the free slot without waiting for the old one.
     if (openingIndex != null && openingIndex in visible) {
         return openingIndex.takeIf { running.isEmpty() && it in pending }
     }
     val visibleRequest = visible.firstOrNull { it in pending && it !in running }
-    if (visibleRequest != null) return visibleRequest
+    if (visibleRequest != null) return visibleRequest.takeIf { running.size < visibleTransferLimit(running.size) }
     if (openingIndex != null || prefetchPaused) return null
     val next = ahead.firstOrNull { it in pending && it !in running }
+    if (running.size >= NORMAL_TRANSFERS) return next.takeIf { parallel && extraAhead }
     // A second speculative slot is only for a page in the current direction.
     // A retained transfer can finish even if the reader just reversed course.
     if (running.any { it !in visible } && (!parallel || next == null)) return null

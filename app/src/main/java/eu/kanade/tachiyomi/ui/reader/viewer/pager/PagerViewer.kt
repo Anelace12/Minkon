@@ -205,6 +205,11 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             pager.children.filterIsInstance<PagerPageHolder>().forEach { it.updateErrorVisibility() }
         }
     internal val isHoldingPage: Boolean get() = heldFrame != null
+
+    // The held frame already has a loading message. Off-screen E Ink pages
+    // should be ready to draw without composing a progress ring for each one.
+    internal fun deferPageProgress(item: Any): Boolean =
+        uiPreferences.isEinkModeActive && (isHoldingPage || !isCurrentItem(item))
     private var heldStatus: ReaderNetworkPanel? = null
     private var rippleTarget: ReaderPage? = null
     private var rippleForward = true

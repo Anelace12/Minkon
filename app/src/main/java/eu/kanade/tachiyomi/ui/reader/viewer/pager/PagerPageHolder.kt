@@ -79,7 +79,8 @@ class PagerPageHolder(
     /**
      * Loading progress bar to indicate the current progress.
      */
-    private var progressIndicator: ReaderProgressIndicator? = null // = ReaderProgressIndicator(readerThemedContext)
+    private var progressIndicator: ReaderProgressIndicator? = null
+    private var progressDeferred = false
 
     /**
      * Error layout to show when the image fails to load.
@@ -258,6 +259,10 @@ class PagerPageHolder(
      */
     override fun onPageSelected(forward: Boolean) {
         super.onPageSelected(forward)
+        if (progressDeferred && !viewer.isHoldingPage && !displayReady && !displayFailed) {
+            showPageProgress()
+            if (page.status == Page.State.DownloadImage) progressIndicator?.setProgress(page.progress)
+        }
         maybeReEnhance("settle")
     }
 
@@ -289,11 +294,13 @@ class PagerPageHolder(
         releaseFinishedTiles()
     }
 
-    private fun initProgressIndicator() {
+    private fun showPageProgress() {
+        progressDeferred = false
         if (progressIndicator == null) {
             progressIndicator = ReaderProgressIndicator(context)
             addView(progressIndicator)
         }
+        progressIndicator?.show()
     }
 
     /**
@@ -328,12 +335,16 @@ class PagerPageHolder(
                     }
                 }
                 when (state) {
-                    Page.State.Queue -> setQueued()
-                    Page.State.LoadPage -> setLoading()
-                    Page.State.DownloadImage -> {
-                        setDownloading()
-                        physicalPage.progressFlow.collectLatest { value ->
-                            progressIndicator?.setProgress(value)
+                    Page.State.Queue, Page.State.LoadPage, Page.State.DownloadImage -> {
+                        removeErrorLayout()
+                        if (loader is KomgaPageLoader && extraPage == null && viewer.deferPageProgress(item)) {
+                            progressDeferred = true
+                            progressIndicator?.hide()
+                        } else {
+                            showPageProgress()
+                        }
+                        if (state == Page.State.DownloadImage) {
+                            physicalPage.progressFlow.collect { value -> progressIndicator?.setProgress(value) }
                         }
                     }
                     Page.State.Ready -> setImage()
@@ -341,33 +352,6 @@ class PagerPageHolder(
                 }
             }
         }
-    }
-
-    /**
-     * Called when the page is queued.
-     */
-    private fun setQueued() {
-        initProgressIndicator()
-        progressIndicator?.show()
-        removeErrorLayout()
-    }
-
-    /**
-     * Called when the page is loading.
-     */
-    private fun setLoading() {
-        initProgressIndicator()
-        progressIndicator?.show()
-        removeErrorLayout()
-    }
-
-    /**
-     * Called when the page is downloading.
-     */
-    private fun setDownloading() {
-        initProgressIndicator()
-        progressIndicator?.show()
-        removeErrorLayout()
     }
 
     /**
@@ -929,6 +913,7 @@ class PagerPageHolder(
         displayedKey = null
         decodedSecond = null
         displayFailed = true
+        progressDeferred = false
         viewer.onDisplayStateChanged(this)
         progressIndicator?.hide()
         // Komiho: 页级失败（解码 / 读取 / 拆页）原先只显示在屏幕上，导出的诊断日志里看不到。
@@ -971,6 +956,7 @@ class PagerPageHolder(
         displayedKey = key
         decodedSecond = displayedSecond
         displayFailed = false
+        progressDeferred = false
         viewer.onDisplayStateChanged(this)
         super.onImageLoaded()
         progressIndicator?.hide()

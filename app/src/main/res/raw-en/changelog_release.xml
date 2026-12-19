@@ -12,6 +12,7 @@
         <changelogtext>Paste a full Komga or WebDAV address. Review a backup before restoring it and retry a wrong password without picking the file again.</changelogtext>
         <changelogtext>Clear a file search or press Back to close it. Files already found stay available if some folders cannot be read.</changelogtext>
         <changelogtext>E Ink readers with enough memory can prepare more nearby pages for large scans. Fixed webtoon retries, revised pages and standalone denoising.</changelogtext>
+        <changelogtext>When Komga is slow and you turn single pages quickly, Minkon can fetch more pages at once. On E Ink, it skips loading indicators for offscreen neighbors.</changelogtext>
         <changelogtext>Fixed an issue that kept old reader screens and images in memory after closing a book.</changelogtext>
         <changelogtext>Keep the Apply and reset buttons visible in landscape. The reading mode and rotation shortcuts now show inherited settings.</changelogtext>
         <changelogtext>Reduced duplicate requests on short returns to the shelf. Reader prefetch pauses in the background and idle diagnostic logging no longer wakes on a timer.</changelogtext>

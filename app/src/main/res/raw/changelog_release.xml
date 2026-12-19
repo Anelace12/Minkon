@@ -6,6 +6,7 @@
         <changelogtext>添加 Komga 和 WebDAV 来源时可粘贴完整网址。手动恢复备份前可核对内容，密码输错后可重新输入。</changelogtext>
         <changelogtext>文件搜索可清空关键词或按返回键退出。部分目录无法读取时，已找到的文件仍可打开。</changelogtext>
         <changelogtext>墨水屏阅读大幅单页扫描件时，内存充足的设备可提前准备更多邻页。修复条漫换版、重试和单独使用降噪的问题。</changelogtext>
+        <changelogtext>连续快翻 Komga 单页时，遇到取图慢的情况会临时并行加载更多图片。墨水屏上的未选中邻页无需显示加载进度。</changelogtext>
         <changelogtext>修复反复打开并退出漫画后，旧阅读页面和图片仍占用内存的问题。</changelogtext>
         <changelogtext>修复横屏时阅读模式和旋转快捷面板的按钮不可见的问题，并显示当前继承的设置。</changelogtext>
         <changelogtext>减少短暂切回书架时的重复请求，暂停后台阅读预取，取消诊断日志在空闲时的定时唤醒。</changelogtext>

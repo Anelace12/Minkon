@@ -12,6 +12,82 @@ import java.io.FileNotFoundException
 class KomgaPageRequestTest {
 
     @Test
+    fun rapidStepsExpireEvenWhenTheViewerReselectsTheSamePage() {
+        val pace = KomgaTurnPace()
+        pace.select(10, 0, 7)
+        pace.select(11, 300, 7)
+        assertEquals(false, pace.isFast(300, 7))
+        pace.select(12, 600, 7)
+        assertEquals(true, pace.isFast(600, 7))
+        assertEquals(false, pace.isFast(600, 8))
+        pace.select(12, 1000, 7)
+        assertEquals(true, pace.isFast(1050, 7))
+        assertEquals(false, pace.isFast(1051, 7))
+        pace.select(13, 1200, 7)
+        assertEquals(false, pace.isFast(1200, 7))
+    }
+
+    @Test
+    fun newDirectionJumpPauseAndNetworkChangeNeedTwoFreshSteps() {
+        val pace = KomgaTurnPace()
+        fun check(index: Int, time: Long, fast: Boolean, network: Long = 1) {
+            pace.select(index, time, network)
+            assertEquals(fast, pace.isFast(time, network), "at page $index")
+        }
+        check(10, 0, false)
+        check(11, 300, false)
+        check(12, 600, true)
+        check(11, 900, false)
+        check(10, 1200, true)
+        check(8, 1500, false)
+        check(7, 1800, false)
+        check(6, 2100, true)
+        pace.reset()
+        check(5, 2200, false)
+        check(4, 2400, false)
+        check(3, 2700, true)
+        check(2, 3000, false, network = 2)
+        check(1, 3300, false, network = 2)
+        check(0, 3600, true, network = 2)
+    }
+
+    @Test
+    fun extraTransfersOnlyServeTheCurrentForwardWindow() {
+        fun next(
+            running: Set<Int>,
+            paused: Boolean = false,
+            opening: Int? = null,
+            parallel: Boolean = true,
+            extra: Boolean = true,
+            pending: Set<Int> = linkedSetOf(15, 13, 14),
+        ) = nextKomgaPageRequest(
+            pending, running, setOf(10), paused, opening, listOf(11, 12, 13, 14), parallel, extra,
+        )
+        val two = setOf(11, 12)
+        assertNull(next(two, paused = true))
+        assertNull(next(two, opening = 10))
+        assertNull(next(two, parallel = false))
+        assertNull(next(two, extra = false))
+        assertNull(next(two, pending = setOf(9, 15)))
+        assertEquals(13, next(two))
+        assertEquals(14, next(two + 13))
+        assertNull(next(two + 13 + 14, pending = setOf(10)))
+    }
+
+    @Test
+    fun fullQueueYieldsOnlyTheFarthestNeighborForAMissingVisiblePage() {
+        val visible = setOf(11, 12)
+        val pending = setOf(12, 13)
+        val running = setOf(11, 10, 9, 8)
+        assertEquals(8, komgaRequestToYield(pending, running, visible))
+        val remaining = running - 8
+        assertNull(komgaRequestToYield(pending, remaining, visible))
+        assertEquals(12, nextKomgaPageRequest(pending, remaining, visible, prefetchPaused = true))
+        assertNull(nextKomgaPageRequest(setOf(13), remaining, visible, prefetchPaused = false))
+        assertNull(komgaRequestToYield(setOf(13), running, visible))
+    }
+
+    @Test
     fun openingAndAdjacentTurnsHaveFourAheadButJumpsStayBounded() {
         val indices = 0..30
         val opening = KomgaReadAhead().move(emptySet(), setOf(10), indices)
@@ -23,6 +99,21 @@ class KomgaPageRequestTest {
         val jump = turn.move(setOf(11), setOf(24), indices)
         assertEquals(listOf(25, 26), jump.ahead)
         assertEquals(false, jump.sequential)
+    }
+
+    @Test
+    fun slowTransferCandidateFollowsPhysicalOrderAndNeverChangesTheOrdinaryWindow() {
+        val indices = 0..20
+        val opening = KomgaReadAhead().move(emptySet(), setOf(8), indices)
+        assertNull(opening.fifth)
+        val forward = opening.move(setOf(8), setOf(9), indices)
+        assertEquals(14, forward.fifth)
+        assertEquals(listOf(10, 11, 12, 13), forward.ahead)
+        val reverse = forward.move(setOf(9), setOf(8), indices)
+        assertEquals(3, reverse.fifth)
+        assertEquals(listOf(8, 7, 6, 5, 4, 9), reverse.window(setOf(8), false).toList())
+        assertNull(reverse.move(setOf(8), setOf(15), indices).fifth)
+        assertNull(reverse.move(setOf(3), setOf(2), indices).fifth)
     }
 
     @Test

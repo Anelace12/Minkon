@@ -335,7 +335,9 @@ class ReaderViewModel @JvmOverloads constructor(
         renderedProgress.select(page, extra)?.let { commitRendered(page, it) }
         if (pageLoader == null) return
         val other = extra?.takeIf { it !is InsertPage && it.chapter === page.chapter }
-        pageLoader.select(page.index, other?.index)
+        val singlePage = (state.value.viewer as? PagerViewer)?.config?.doublePages == false &&
+            extra == null && page !is InsertPage && !page.hasSplitPage
+        pageLoader.select(page.index, other?.index, singlePage = singlePage)
         val targets = listOfNotNull(page.physicalPage, other)
         val iterator = visibleKomgaPages.iterator()
         while (iterator.hasNext()) {

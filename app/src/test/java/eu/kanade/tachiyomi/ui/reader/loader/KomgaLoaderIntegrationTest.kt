@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
@@ -498,15 +499,180 @@ class KomgaLoaderIntegrationTest {
 
     private fun imageSource(
         requests: MutableList<Int>,
-        blockUntilCancelled: (Int) -> Boolean = { false },
+        beforeResponse: suspend (Int) -> Unit = {},
     ) = testSource().also { source ->
         coEvery { source.transferReaderImage(any(), any(), any()) } coAnswers {
             val index = firstArg<Page>().index
             requests.add(index)
-            if (blockUntilCancelled(index)) awaitCancellation()
+            beforeResponse(index)
             val response = Response.Builder().request(Request.Builder().url("https://fixture.invalid/").build())
                 .protocol(Protocol.HTTP_1_1).code(200).message("OK").body("new-$index".toResponseBody()).build()
             response.use { thirdArg<(Response, () -> Unit) -> Unit>()(it) {} }
+        }
+    }
+
+    @Test
+    fun slowImagesStayReadyBeforeSixteenRapidSinglePageTurns() =
+        checkTurns(1..16, expectedPeak = 4)
+
+    @Test
+    fun oneLateImageDoesNotDelayTheFollowingRapidTurns() =
+        checkTurns(1..16, expectedPeak = 4, lateIndex = 5)
+
+    @Test
+    fun fasterImagesKeepTwoTransfersDuringRapidTurns() =
+        checkTurns(1..16, expectedPeak = 2, latencyMs = 500)
+
+    @Test
+    fun slowerTurnsKeepTwoTransfersEvenWithSlowImages() =
+        checkTurns(1..16, expectedPeak = 2, intervalMs = 650)
+
+    @Test
+    fun rapidTurnsRequireSinglePageOptInToExceedTwoTransfers() =
+        checkTurns(1..4, expectedPeak = 2, singlePage = false)
+
+    @Test
+    fun manualRetryInTheForwardWindowWaitsForAnOrdinarySlot() =
+        checkTurns(1..3, expectedPeak = 2, retryIndex = 7)
+
+    @Test
+    fun repeatedSelectionDoesNotRestartTheFifthImage() =
+        checkTurns(1..3, expectedPeak = 4, reselect = true)
+
+    @Test
+    fun reloadingAnEvictedVisibleFileDoesNotRequeueTheDisplacedFifthImage() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val chapter = cachedBook(16)
+        val pages = List(16) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val requests = mutableListOf<Int>()
+        val source = imageSource(requests) { if (it > 4) delay(950) }
+        val cache = testImageCache()
+        val loader = KomgaPageLoader(chapter, source, cache, dispatcher = io, nowMs = { testScheduler.currentTime })
+        chapter.pageLoader = loader
+        try {
+            for (index in 0..3) {
+                loader.select(index, singlePage = true)
+                testScheduler.runCurrent()
+                if (index < 3) testScheduler.advanceTimeBy(300)
+            }
+            assertEquals((0..8).toList(), requests)
+            assertTrue(cache.getImageFile("test/komga://book/test/7/3").delete())
+            assertThrows(CancellationException::class.java) { pages[3].stream!!.invoke() }
+            testScheduler.advanceUntilIdle()
+            assertEquals((0..8).toList() + 3, requests)
+            assertEquals(Page.State.Ready, pages[3].status)
+            assertEquals(Page.State.Queue, pages[8].status)
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun repeatedJumpsKeepTheShorterWindowAndPrioritizeTheSelectedPage() =
+        checkTurns(2..6 step 2, expectedPeak = 2)
+
+    @Test
+    fun pausingDuringSlowTransfersCancelsBothAndPreventsFurtherPrefetch() =
+        checkTurns(1..2, expectedPeak = 2, pauseOn = 2)
+
+    @Test
+    fun pausingWithFourTransfersKeepsOnlyTheNewlySelectedImage() =
+        checkTurns(1..4, expectedPeak = 4, pauseOn = 5)
+
+    private fun checkTurns(
+        turns: IntProgression,
+        expectedPeak: Int,
+        latencyMs: Long = 950,
+        intervalMs: Long = 300,
+        singlePage: Boolean = true,
+        pauseOn: Int? = null,
+        lateIndex: Int? = null,
+        retryIndex: Int? = null,
+        reselect: Boolean = false,
+    ) = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val chapter = cachedBook(32)
+        val pages = List(32) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val requests = mutableListOf<Int>()
+        var active = 0
+        var peak = 0
+        val source = imageSource(requests) { index ->
+            // The opening window is warm before the network slows down.
+            if (index > 4) {
+                active++
+                peak = maxOf(peak, active)
+                try {
+                    delay(if (index == lateIndex) 1300 else latencyMs)
+                } finally {
+                    active--
+                }
+            }
+        }
+        val loader = KomgaPageLoader(
+            chapter, source, testImageCache(), dispatcher = io, nowMs = { testScheduler.currentTime },
+        )
+        chapter.pageLoader = loader
+        try {
+            fun select(index: Int) {
+                if (singlePage) loader.select(index, singlePage = true) else loader.select(index)
+                testScheduler.runCurrent()
+            }
+            select(0)
+            assertEquals((0..4).toList(), requests)
+            if (retryIndex != null) pages[retryIndex].publishKomgaStatus(Page.State.Error(IOException("offline")))
+            for (index in turns) {
+                testScheduler.advanceTimeBy(intervalMs)
+                testScheduler.runCurrent()
+                if (turns.step == 1) {
+                    val expected = if (index == lateIndex) Page.State.DownloadImage else Page.State.Ready
+                    assertEquals(
+                        expected, pages[index].status, "Before selecting $index at ${testScheduler.currentTime} ms",
+                    )
+                }
+                select(index)
+                if (reselect) select(index)
+            }
+            val last = turns.last + when {
+                turns.step != 1 -> 2
+                expectedPeak == 4 && pauseOn == null -> 5
+                else -> 4
+            }
+            if (retryIndex != null) {
+                loader.retryPage(pages[retryIndex])
+                testScheduler.runCurrent()
+                assertEquals(Page.State.Queue, pages[retryIndex].status)
+                assertEquals((0 until retryIndex).toList(), requests)
+            }
+            if (pauseOn != null) {
+                // Select an in-flight image without advancing the clock, then stop the reader.
+                if (pauseOn != turns.last) select(pauseOn)
+                assertEquals(expectedPeak, active)
+                loader.setPrefetchPaused(true)
+                testScheduler.runCurrent()
+                assertEquals(if (pauseOn > 4) 1 else 0, active)
+                for (index in 5..last) {
+                    if (index != pauseOn) assertEquals(Page.State.Queue, pages[index].status)
+                }
+            }
+            testScheduler.advanceUntilIdle()
+            assertEquals(expectedPeak, peak)
+            assertEquals((0..last).toList(), requests.sorted())
+            if (pauseOn == null) {
+                assertTrue(pages.take(last + 1).all { it.status == Page.State.Ready })
+                assertEquals("new-$last", pages[last].stream!!.invoke().bufferedReader().use { it.readText() })
+            } else {
+                assertEquals(Page.State.Ready, pages[pauseOn].status)
+            }
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
         }
     }
 
@@ -519,7 +685,9 @@ class KomgaLoaderIntegrationTest {
         val pages = List(20) { ReaderPage(it).also { page -> page.chapter = chapter } }
         chapter.state = ReaderChapter.State.Loaded(pages)
         val requests = mutableListOf<Int>()
-        val source = imageSource(requests) { index -> index == 19 && requests.count { it == 19 } == 1 }
+        val source = imageSource(requests) { index ->
+            if (index == 19 && requests.count { it == 19 } == 1) awaitCancellation()
+        }
         val loader = KomgaPageLoader(chapter, source, testImageCache(), readerPaused = paused, dispatcher = io)
         chapter.pageLoader = loader
         try {
@@ -597,7 +765,9 @@ class KomgaLoaderIntegrationTest {
         val pages = List(12) { ReaderPage(it).also { page -> page.chapter = chapter } }
         chapter.state = ReaderChapter.State.Loaded(pages)
         val requests = mutableListOf<Int>()
-        val source = imageSource(requests) { index -> index == 3 && requests.count { it == 3 } == 1 }
+        val source = imageSource(requests) { index ->
+            if (index == 3 && requests.count { it == 3 } == 1) awaitCancellation()
+        }
         val loader = KomgaPageLoader(chapter, source, testImageCache(), readerPaused = paused, dispatcher = io)
         chapter.pageLoader = loader
         try {
@@ -700,7 +870,7 @@ class KomgaLoaderIntegrationTest {
         chapter.state = ReaderChapter.State.Loaded(pages)
         val requests = mutableListOf<Int>()
         val source = imageSource(requests) { index ->
-            requests.size == 1 || index == 3 && requests.count { it == 3 } == 1
+            if (requests.size == 1 || index == 3 && requests.count { it == 3 } == 1) awaitCancellation()
         }
         val paused = MutableStateFlow(true)
         val loader = KomgaPageLoader(chapter, source, cache, readerPaused = paused, dispatcher = io)
