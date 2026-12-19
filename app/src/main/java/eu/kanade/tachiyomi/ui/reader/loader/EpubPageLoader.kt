@@ -57,13 +57,13 @@ internal class EpubPageLoader(
                     val openedAt = SystemClock.elapsedRealtime()
                     val opened = epub.getInputStream(path)
                     if (opened == null) {
-                        DiagLog.w(TAG, "图片条目缺失(第 $i 页): $path")
+                        DiagLog.w(TAG, "图片条目缺失(第 $i 页)")
                         throw IOException("EPUB 图片条目缺失: $path (page=$i)")
                     }
                     if (i < PAGE_OPEN_LOG_LIMIT) {
                         DiagLog.d(
                             TAG,
-                            "打开第 $i 页图片: $path 耗时=${SystemClock.elapsedRealtime() - openedAt}ms",
+                            "打开第 $i 页图片 耗时=${SystemClock.elapsedRealtime() - openedAt}ms",
                         )
                     }
                     opened

@@ -31,7 +31,6 @@ import uy.kohesive.injekt.api.get
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 // SY --> Komiho Phase4: WebDAV 历史/书签封面 —— 打开章节时「顺便」生成首图封面。
@@ -47,7 +46,7 @@ import kotlin.concurrent.thread
 // 一次性收敛。**打开章节「顺便生成」不受开关限制**：无论开关状态，打开 WebDAV 章节都会
 // 照常生成封面，历史/书签/聚合卡因此始终有封面（见 [coverCachedOnly]）。
 // 生成失败（不支持压缩/加密无密码/网络）只影响本次，
-// 下次自动重试。缓存键 = 完整文件 URL 的 sha256，无自动 LRU（每张
+// 下次自动重试。缓存键 = 连接、用户名和规范 URL 的摘要，无自动 LRU（每张
 // 40-70KB，可存上千张；如需回收可清 komiho_webdav_covers 目录，不影响其他缓存）。
 object WebDavCoverCache {
 
@@ -79,10 +78,10 @@ object WebDavCoverCache {
     private const val MAX_PX = 450
     private const val JPEG_QUALITY = 80
 
-    /** 正在生成的章节 URL（同窗口去重：连开同一章/快速翻卷只触发一次）。 */
+    /** 正在生成的缓存键（同窗口去重：连开同一章/快速翻卷只触发一次）。 */
     private val inFlight = mutableSetOf<String>()
 
-    /** 失败退避表：章节 URL → 上次失败时刻（elapsedRealtime）。 */
+    /** 失败退避表：缓存键 → 上次失败时刻（elapsedRealtime）。 */
     private val failAt = HashMap<String, Long>()
 
     // 全局限流原语：在飞的封面任务计数 + 最小间隔时刻。并发档位每次进入时现读，
@@ -112,22 +111,33 @@ object WebDavCoverCache {
     /** 是否 WebDAV 章节（双格式 webdav://connId/URL 与 webdav:URL）。 */
     fun isWebDavChapter(chapterUrl: String): Boolean = chapterUrl.startsWith("webdav:")
 
-    /** 封面缓存文件（不管存在与否）；URL 解析失败返回 null。 */
-    private fun coverFile(context: Context, chapterUrl: String): File? {
-        val fullUrl = runCatching { WebDavConnectionStore.extractFullUrl(chapterUrl) }.getOrNull()
-        if (fullUrl.isNullOrBlank()) return null
-        val dir = File(context.filesDir, DIR).apply { mkdirs() }
-        // v2 前缀：封面口径修正（存储序→自然序）后旧缓存内容可能是错误页面，直接作废重生成。
-        return File(dir, "v2-" + sha256(fullUrl) + ".jpg")
+    private class Cover(val conn: WebDavConnection, val file: File)
+
+    /** 旧版 v2 文件仅按 URL 区分，无法确定归属，留给用户按原设置清理。 */
+    internal fun coverName(conn: WebDavConnection, fullUrl: String): String? {
+        if (conn.id.isBlank() || !WebDavPaths.contains(conn.baseUrl, fullUrl)) return null
+        val url = WebDavRandomAccessSource.normalizeUrl(fullUrl)
+        return "v3-" + WebDavRandomAccessSource.cacheIdentity(conn.id, conn.user.ifBlank { null }, url) + ".jpg"
+    }
+
+    private fun cover(
+        context: Context,
+        chapterUrl: String,
+        conn: WebDavConnection?,
+    ): Cover? {
+        if (!isWebDavChapter(chapterUrl)) return null
+        val owner = conn?.takeIf { chapterUrl.startsWith("${WebDavConnectionStore.CONN_URL_PREFIX}${it.id}/") }
+            ?: WebDavConnectionStore.match(chapterUrl) ?: return null
+        if (conn != null && conn != owner) return null
+        val name = coverName(owner, WebDavConnectionStore.extractFullUrl(chapterUrl)) ?: return null
+        return Cover(owner, File(File(context.filesDir, DIR), name))
     }
 
     /** 只读缓存、不触发生成。**与档位无关**：档位 0（关闭）只表示不再拉取新封面，
      *  已落盘的封面仍应显示（历史/书签/聚合卡）；未缓存则返回 null。
      *  供「一次映射全量条目」的路径使用——那些路径若触发生成会把整份历史灌进限流队列。 */
-    fun coverCachedOnly(context: Context, chapterUrl: String): File? {
-        if (!isWebDavChapter(chapterUrl)) return null
-        return coverFile(context, chapterUrl)?.takeIf { it.isFile && it.length() > 0 }
-    }
+    fun coverCachedOnly(context: Context, chapterUrl: String, conn: WebDavConnection? = null): File? =
+        cover(context, chapterUrl, conn)?.file?.takeIf { it.isFile && it.length() > 0 }
 
     /** 展示用封面（**WebDAV 浏览器列表**）：
      *  [enabled] = 「显示封面」开关当前值（false → 恒 null，不显示也不发请求）；
@@ -135,11 +145,16 @@ object WebDavCoverCache {
      *  生成完成后 [coverTick] 自增驱动重组上屏）。列表补拉与打开章节共用同一条限流队列，
      *  突发几十行也只是按并发档位排队 + 400ms 间隔慢慢补，不会形成请求风暴。
      *  注：历史/书签/聚合卡走 [coverCachedOnly]，**不受开关影响**。 */
-    fun coverForDisplay(context: Context, chapterUrl: String, enabled: Boolean): File? {
-        if (!isWebDavChapter(chapterUrl) || !enabled) return null
-        val file = coverFile(context, chapterUrl)?.takeIf { it.isFile && it.length() > 0 }
-        if (file != null) return file
-        generateAsync(context, chapterUrl, startDelayMs = 0L, epoch = activeEpoch)
+    fun coverForDisplay(
+        context: Context,
+        chapterUrl: String,
+        enabled: Boolean,
+        conn: WebDavConnection? = null,
+    ): File? {
+        if (!enabled) return null
+        val cover = cover(context, chapterUrl, conn) ?: return null
+        if (cover.file.isFile && cover.file.length() > 0) return cover.file
+        enqueue(context, chapterUrl, cover, startDelayMs = 0L, epoch = activeEpoch)
         return null
     }
 
@@ -156,19 +171,24 @@ object WebDavCoverCache {
         chapterUrl: String,
         startDelayMs: Long = 3000L,
         epoch: Long? = null,
+        conn: WebDavConnection? = null,
     ) {
-        if (!isWebDavChapter(chapterUrl)) return
-        val concurrency = coverConcurrency()
-        val effectiveConcurrency = concurrency.coerceAtLeast(1)
-        val target = coverFile(context, chapterUrl) ?: return
-        if (target.isFile && target.length() > 0) return
+        val cover = cover(context, chapterUrl, conn) ?: return
+        if (cover.file.isFile && cover.file.length() > 0) return
+        enqueue(context, chapterUrl, cover, startDelayMs, epoch)
+    }
+
+    private fun enqueue(context: Context, chapterUrl: String, cover: Cover, startDelayMs: Long, epoch: Long?) {
+        val effectiveConcurrency = coverConcurrency()
+        val target = cover.file
+        val key = target.name
         // 失败退避：10 分钟内失败过的章节不再发请求。
         synchronized(failAt) {
-            val f = failAt[chapterUrl]
+            val f = failAt[key]
             if (f != null && android.os.SystemClock.elapsedRealtime() - f < FAIL_RETRY_MS) return
         }
         synchronized(inFlight) {
-            if (!inFlight.add(chapterUrl)) return
+            if (!inFlight.add(key)) return
         }
         // SY: 散图目录章节（URL 尾斜杠）没有归档句柄，走「拉目录首图」分支；
         // 归档章节仍走原来的「拆包取首图」。
@@ -194,23 +214,23 @@ object WebDavCoverCache {
                     if (wait > 0) Thread.sleep(wait)
                     lastStart = android.os.SystemClock.elapsedRealtime()
                 }
-                if (isDirectory) {
-                    // 散图每页独立 GET，不存在整本缓存竞态，无需延迟。
-                    runCatching { generateFromDirectory(app, chapterUrl, target) }
-                        .onFailure {
-                            recordFailure(chapterUrl)
-                            logcat(LogPriority.INFO) { "[WebDavCover] 目录封面生成失败：${it.message}" }
-                        }
-                    return@thread
-                }
-                runCatching { generate(app, chapterUrl, target) }
-                    .onFailure {
-                        recordFailure(chapterUrl)
-                        logcat(LogPriority.INFO) { "[WebDavCover] 封面生成失败：${it.message}" }
+                // 列表入队后可能改过账号或删除了连接。不能把另一份凭据的结果写回旧文件。
+                runCatching {
+                    val conn = cover.conn
+                    if (WebDavConnectionStore.match(chapterUrl) != conn) return@thread
+                    target.parentFile?.mkdirs()
+                    if (isDirectory) {
+                        generateFromDirectory(app, conn, chapterUrl, target)
+                    } else {
+                        generate(app, conn, chapterUrl, target)
                     }
+                }.onFailure {
+                    recordFailure(key)
+                    logcat(LogPriority.INFO) { "[WebDavCover] 封面生成失败：${it.javaClass.simpleName}" }
+                }
             } finally {
                 // 生成结束才放出去：期间列表重组再触发会被 inFlight 去重挡住，不会重复拉。
-                synchronized(inFlight) { inFlight.remove(chapterUrl) }
+                synchronized(inFlight) { inFlight.remove(key) }
                 synchronized(slotLock) {
                     activeSlots--
                     slotLock.notifyAll()
@@ -219,31 +239,21 @@ object WebDavCoverCache {
         }
     }
 
-    private fun recordFailure(chapterUrl: String) {
-        synchronized(failAt) { failAt[chapterUrl] = android.os.SystemClock.elapsedRealtime() }
+    private fun recordFailure(key: String) {
+        synchronized(failAt) { failAt[key] = android.os.SystemClock.elapsedRealtime() }
     }
 
-    private fun generate(context: Context, chapterUrl: String, target: File) {
-        val credentials = WebDavConnectionStore.credentialsFor(chapterUrl)
+    private fun generate(context: Context, conn: WebDavConnection, chapterUrl: String, target: File) {
         val fullUrl = WebDavConnectionStore.extractFullUrl(chapterUrl)
-        val insecureTls = WebDavConnectionStore.insecureTlsFor(chapterUrl)
         val pdf = fullUrl.endsWith(".pdf", ignoreCase = true)
         if (pdf || fullUrl.substringBefore('?').substringAfterLast('.', "").lowercase() in Format.MOBI_EXTENSIONS) {
-            val bmp = readDocumentCover(context, fullUrl, credentials, insecureTls, pdf) ?: return
+            val bmp = readDocumentCover(context, conn, fullUrl, pdf) ?: return
             writeCover(bmp, target)
             return
         }
         // 独立连接（不复用阅读器的 ArchivePageLoader 句柄，避免生命周期竞争）；
         // 与阅读器同一 fallback 目录，服务器不支持 Range 整本缓存时通常可命中已有文件。
-        val source = WebDavRandomAccessSource(
-            url = WebDavConnectionStore.extractFullUrl(chapterUrl),
-            username = credentials?.first?.ifBlank { null },
-            password = credentials?.second?.ifBlank { null },
-            // 连接级「忽略 HTTPS 证书校验」。
-            insecureTls = insecureTls,
-            fallbackCacheDir = File(context.cacheDir, "webdav_fallback"),
-            cacheMaxBytes = CacheLimits.maxBytes(context),
-        )
+        val source = conn.archiveSource(context, fullUrl)
         val delegate: ArchiveHandle = try {
             RemoteZipReader(source)
         } catch (e: Exception) {
@@ -261,9 +271,7 @@ object WebDavCoverCache {
                 root = File(context.cacheDir, "remote_pages"),
                 maxBytes = CacheLimits.maxBytes(context),
             ),
-            metaKey = {
-                source.remoteFingerprint?.let { fp -> "${source.normalizedUrl}|$fp" }
-            },
+            metaKey = { source.pageCacheKey },
         )
         // SY <--
         handle.use { h ->
@@ -289,20 +297,11 @@ object WebDavCoverCache {
 
     private fun readDocumentCover(
         context: Context,
+        conn: WebDavConnection,
         fullUrl: String,
-        credentials: Pair<String, String>?,
-        insecureTls: Boolean,
         pdf: Boolean,
     ): Bitmap? = CoverWork.decode(context.cacheDir, pdf) { work ->
-        WebDavRandomAccessSource(
-            url = fullUrl,
-            username = credentials?.first?.ifBlank { null },
-            password = credentials?.second?.ifBlank { null },
-            insecureTls = insecureTls,
-            // A non-Range server also creates a complete fallback copy for this request.
-            fallbackCacheDir = work.directory,
-            cacheMaxBytes = CacheLimits.maxBytes(context),
-        ).use { source -> work.copyFrom(source) }
+        conn.archiveSource(context, fullUrl, directory = work.directory).use { source -> work.copyFrom(source) }
         if (pdf) return@decode PdfRenderFallback.renderPageBitmap(work.source.absolutePath, 0, MAX_PX)
         val book = MobiExtractor.extractImages(work.source, work.pages)
         val img = book.coverFile ?: book.imageFiles.firstOrNull() ?: return@decode null
@@ -318,10 +317,7 @@ object WebDavCoverCache {
      * 与 LocalCoverFetcher 目录分支、SMB 目录封面同口径；直接调 [generate] 拆包，
      * zip/PDF/MOBI 全覆盖。否则「WebDAV 文件夹只有书时永远没有封面」（issue #7 病灶）。
      */
-    private fun generateFromDirectory(context: Context, chapterUrl: String, target: File) {
-        val connId = chapterUrl.removePrefix(WebDavConnectionStore.CONN_URL_PREFIX).substringBefore('/')
-        val conn = WebDavConnectionStore.all().firstOrNull { it.id == connId }
-            ?: throw IllegalStateException("WebDAV 连接不存在（可能已删除）: $chapterUrl")
+    private fun generateFromDirectory(context: Context, conn: WebDavConnection, chapterUrl: String, target: File) {
         val dirUrl = WebDavConnectionStore.extractFullUrl(chapterUrl)
             .let { if (it.endsWith('/')) it else "$it/" }
         val entries = runBlocking { WebDavPropfind.list(conn, dirUrl) }
@@ -341,7 +337,7 @@ object WebDavCoverCache {
             .sortedWith { a, b -> a.name.compareToCaseInsensitiveNaturalOrder(b.name) }
             .firstOrNull() ?: return
         val archiveChapterUrl = WebDavConnectionStore.toChapterUrl(conn.id, firstArchive.url)
-        generate(context, archiveChapterUrl, target)
+        generate(context, conn, archiveChapterUrl, target)
     }
 
     /** 单图 GET（Basic 认证；复用阅读器同一条 OkHttpClient，防风控口径与页面读取一致）。 */
@@ -387,11 +383,6 @@ object WebDavCoverCache {
     /** 采样解码统一走 [decodeCoverBitmap]（AVIF/JXL 交给 ImageDecoder；失败写一条诊断日志）。 */
     private fun decodeSampled(open: () -> ByteArrayInputStream, maxPx: Int): Bitmap? =
         decodeCoverBitmap("webdav cover", maxPx, open)
-
-    private fun sha256(s: String): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
 
     /**
      * Komiho (2026-10-13, issue #7): 一次性收敛——旧「WebDAV显示封面」档位（0=关 / 1-6=并发）

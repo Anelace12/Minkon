@@ -1,5 +1,6 @@
 package app.mihonsy.komga.data.cloud115
 
+import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -102,7 +103,7 @@ object Cloud115Auth {
     private fun isFresh(conn: Cloud115Connection): Boolean = conn.isAccessUsable()
 
     private fun refreshBlocking(conn: Cloud115Connection): String {
-        val refreshToken = Cloud115ConnectionStore.refreshTokenFor(conn.id)
+        val refreshToken = WebDavCredentialCrypto.decryptStored(conn.refreshTokenEnc).takeIf { it.isNotBlank() }
             ?: throw AuthException("115 授权信息缺失，请重新获取刷新令牌", needsReauth = true)
 
         val form = "refresh_token=" + URLEncoder.encode(refreshToken, "UTF-8")
@@ -149,10 +150,9 @@ object Cloud115Auth {
             // 双写：logcat + 应用内 DiagLog（用户导出的是 DiagLog 缓冲，只有 logcat 等于没日志）。
             eu.kanade.tachiyomi.diagnostic.DiagLog.w(
                 "Cloud115Auth",
-                "刷新令牌失败 conn=${conn.id} code=$code msg=$message " +
-                    "state=${obj.strOrNull("state")} raw=${text.take(200)}",
+                "刷新令牌失败 code=${code.toIntOrNull()}",
             )
-            logcat(LogPriority.WARN) { "[Cloud115] 刷新令牌失败 code=$code msg=$message" }
+            logcat(LogPriority.WARN) { "[Cloud115] 刷新令牌失败 code=${code.toIntOrNull()}" }
             throw AuthException(
                 when {
                     // 频控与服务端令牌状态无关，不要去重新授权（重取一份也一样会被限）。
@@ -173,12 +173,13 @@ object Cloud115Auth {
             )
         }
 
-        Cloud115ConnectionStore.updateTokens(
-            id = conn.id,
+        val applied = Cloud115ConnectionStore.updateTokens(
+            expected = conn,
             accessToken = access,
             newRefreshToken = newRefresh,
             expiresAt = System.currentTimeMillis() + expiresIn * 1000,
         )
+        if (!applied) throw AuthException("115 授权已更新，请重试", needsReauth = false)
         return access
     }
 }

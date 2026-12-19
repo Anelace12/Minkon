@@ -59,10 +59,14 @@ internal fun Position.komgaFinish(serverPageCount: Int, previous: BookProgress):
 internal class RenderedPageProgress(
     private val onSpreadChanged: (ReaderPage, Int) -> Unit = { _, _ -> },
 ) {
-    private val rendered = WeakHashMap<ReaderPage, Int>()
+    // An edition can change without replacing the page slots. Only a draw of
+    // the currently installed image(s) can confirm a visible position.
+    private class Draw(val first: Any, val second: Any?, val end: Int)
+    private val rendered = WeakHashMap<ReaderPage, Draw>()
     private var selected: ReaderPage? = null
     private var selectedSecond: ReaderPage? = null
     private var lastPage: ReaderPage? = null
+    private var lastImage: Any? = null
     private var lastPosition: Position? = null
     private var lastEnd = -1
     private var lastSplitImage: Any? = null
@@ -83,8 +87,22 @@ internal class RenderedPageProgress(
         return selected?.takeIf { displays(it, target) }
     }
 
-    fun cancelServer() {
+    // The holder can have a three-second preview before the pager reports
+    // selection. Only an explicit jump to its missing half must wait.
+    fun waitingForServerSecond(second: ReaderPage?, decoded: ReaderPage?): Boolean =
+        second != null && second !== decoded && jump?.first === second
+
+    fun cancelServer(): ReaderPage? {
+        val target = jump?.first ?: return null
         jump = null
+        // Webtoon scrolling selects the restored page on the next layout. A
+        // decode in the meantime must not turn the abandoned jump into a read.
+        if (selected?.physicalPage === target || selectedSecond === target) {
+            selected = null
+            selectedSecond = null
+            lastPage = null
+        }
+        return target
     }
 
     fun confirmServer(page: ReaderPage): BookProgress? {
@@ -97,15 +115,22 @@ internal class RenderedPageProgress(
     private fun displays(page: ReaderPage, target: ReaderPage): Boolean =
         visiblePosition(page) != null && (page.physicalPage === target || displayedSecond(page) === target)
 
+    private fun renderedEnd(page: ReaderPage): Int? {
+        val draw = rendered[page] ?: return null
+        if (draw.first !== page.renderIdentity) return null
+        if (draw.second != null && draw.second !== selectedSecond?.renderIdentity) return null
+        return draw.end
+    }
+
     fun displayedSecond(page: ReaderPage): ReaderPage? =
-        selectedSecond?.takeIf { page === selected && rendered[page] == it.index && it.chapter === page.chapter }
+        selectedSecond?.takeIf { page === selected && renderedEnd(page) == it.index && it.chapter === page.chapter }
 
     // A slow second page may still be loading when the first page draws. Keep its
     // existing resume anchor, but never use this candidate for the HUD or completion.
     fun anchorSecondNumber(page: ReaderPage): Int? {
         displayedSecond(page)?.let { return it.number }
         val second = selectedSecond ?: return null
-        if (selected !== page || rendered[page] != page.index || second is InsertPage ||
+        if (selected !== page || renderedEnd(page) != page.index || second is InsertPage ||
             second.chapter !== page.chapter || second.index != page.index + 1 ||
             page.chapter.pages?.getOrNull(second.index) !== second ||
             page.fullPage || page.isolatedPage || second.fullPage
@@ -136,14 +161,14 @@ internal class RenderedPageProgress(
 
     fun render(page: ReaderPage, second: ReaderPage?): Position? {
         // Keep values free of ReaderPage references so a recycled chapter can be collected.
-        rendered[page] = second?.takeIf { it.chapter === page.chapter && it.index == page.index + 1 }?.index
-            ?: page.index
+        val partner = second?.takeIf { it.chapter === page.chapter && it.index == page.index + 1 }
+        rendered[page] = Draw(page.renderIdentity, partner?.renderIdentity, partner?.index ?: page.index)
         return progress(page)
     }
 
     fun visiblePosition(page: ReaderPage): Position? {
         if (page !== selected) return null
-        val end = rendered[page] ?: return null
+        val end = renderedEnd(page) ?: return null
         val pages = page.chapter.pages ?: return null
         if (pages.getOrNull(page.index) !== page.physicalPage) return null
         if (end != page.index && pages.getOrNull(end) !== selectedSecond) return null
@@ -159,7 +184,7 @@ internal class RenderedPageProgress(
         if (target != null) {
             // The temporary first half of a spread must not replace the previous local page.
             if (!displays(page, target)) return null
-        } else if (lastPage === page && lastPosition == position) {
+        } else if (lastPage === page && lastImage === page.renderIdentity && lastPosition == position) {
             // A late second image changes the counter but must not enqueue another write.
             if (end != lastEnd) {
                 lastEnd = end
@@ -169,6 +194,7 @@ internal class RenderedPageProgress(
         }
         lastEnd = end
         lastPage = page
+        lastImage = page.renderIdentity
         lastPosition = position
         return position
     }

@@ -28,8 +28,8 @@ class SmbRandomAccessSource(
     private val relPath: String,
 ) : RandomAccessSource {
 
-    /** 规范化定位串（页缓存按它分书目录，与 webdav 的 URL 同角色）。 */
-    val normalizedUrl: String = "${conn.location()}\\$relPath".replace('/', '\\')
+    internal val cacheKey = conn.cacheKey(relPath)
+    internal val pageCacheKey: String? get() = remoteFingerprint?.let { "smb:$cacheKey|$it" }
 
     /**
      * 远程文件指纹（`size:lastWriteEpoch`）。页缓存以此判断文件是否被替换；
@@ -55,7 +55,7 @@ class SmbRandomAccessSource(
 
     override fun read(offset: Long, length: Int): ByteArray {
         ensureOpen()
-        val f = file ?: throw IOException("SMB 文件未打开: $normalizedUrl")
+        val f = file ?: throw IOException("SMB 文件未打开")
         synchronized(lock) {
             if (closed) throw IOException("SMB source closed")
             if (offset < 0) throw IOException("非法 offset: $offset")
@@ -78,7 +78,7 @@ class SmbRandomAccessSource(
                 val reopened = runCatching { ensureOpen() }.isSuccess
                 val f2 = if (reopened) file else null
                 try {
-                    f2?.read(buf, offset) ?: throw IOException("SMB 文件重开失败: $normalizedUrl")
+                    f2?.read(buf, offset) ?: throw IOException("SMB 文件重开失败")
                 } catch (e2: Exception) {
                     // 重开仍失败：精准作废出错源所在的共享（非整连接），保留同连接其它正在读的源。
                     SmbSessionManager.invalidateShare(conn, relPath)
@@ -116,7 +116,7 @@ class SmbRandomAccessSource(
             } catch (e: Exception) {
                 // 拿不到文件大小绝不能静默置 0：size=0 会让 RemoteZipReader 读 EOCD「未找到」、
                 // libarchive 回落同样空，最终表现成误导性的「没有图片」。快速失败报真实原因。
-                logcat(LogPriority.WARN) { "[Smb] 文件信息查询失败: ${e.message}" }
+                logcat(LogPriority.WARN) { "[Smb] 文件信息查询失败: ${e.javaClass.simpleName}" }
                 throw IOException("SMB 文件信息查询失败（大小未知）: ${e.message}", e)
             }
             total = info.standardInformation.endOfFile

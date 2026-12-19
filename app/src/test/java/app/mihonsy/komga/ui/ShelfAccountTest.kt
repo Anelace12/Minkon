@@ -27,6 +27,19 @@ class ShelfAccountTest {
     }
 
     @Test
+    fun restoredAccountWithTheSameIdCannotUseThePreviousAddressOrFilter() {
+        val restored = east.copy(baseUrl = "https://restored.example", apiKey = "other-user")
+        val after = listOf(west, restored)
+        val previousScope = east.readerScope()
+        val selection = restoredSourceId(east.shelfId, after, restored.id)
+        val owner = after.single { it.shelfId == selection }
+        assertEquals(restored, owner)
+        assertNull(shelfAccount(previousScope, after))
+        assertNull(ShelfFilter(previousScope, "tag", "old").forSource(owner.readerScope()))
+        assertEquals(west.shelfId, restoredSourceId(selection, after, west.id))
+    }
+
+    @Test
     fun missingIdsMustNotChooseBetweenDifferentAccounts() {
         assertEquals("local", restoredSourceId("komga:gone", accounts, "gone"))
         assertEquals("local", restoredSourceId("komga:e", emptyList(), "e"))

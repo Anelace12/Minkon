@@ -2,6 +2,7 @@ package app.mihonsy.komga.data.sync
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.work.ListenableWorker.Result as WorkResult
 import app.mihonsy.komga.data.seriesMarkTargets
 import app.mihonsy.komga.data.KOMGA_READER_SORT
 import app.mihonsy.komga.data.model.PageableDto
@@ -47,6 +48,205 @@ class KomgaProgressDeliveryTest {
     private fun directoryClient(): KomgaApiClient = mockk {
         every { bookUrl(any()) } answers { "komga://book/b/" + firstArg<String>() }
         every { seriesUrl(any()) } answers { "komga://series/b/" + firstArg<String>() }
+    }
+
+    @Test
+    fun recentRequestSeesOnlyItsOwnOverlappingDeliveryIncludingAConfirmedLostResponse() = runTest {
+        val prefix = "komga://book/b/"
+        val old = Position(6)
+        val local = Position(8)
+        for (confirmedByGet in listOf(false, true)) {
+            val context = journalContext()
+            val shelf = ProgressJournal(context)
+            val worker = ProgressJournal(context)
+            worker.seed(key, old)
+            worker.record(key, local, scheduleNow = false)
+            shelf.withCatalogueRead(prefix) { request ->
+                assertEquals(local, shelf.recentSnapshot(key, request, 6).upload)
+                assertNull(shelf.recentSnapshot(key, request, 28).upload)
+                assertEquals(local, shelf.recentSnapshot(key, request, 28).checking)
+                assertTrue(worker.beginSend(key, worker.read(key)))
+                if (confirmedByGet) {
+                    worker.review(key, worker.read(key), local)
+                } else {
+                    worker.sent(key, local)
+                }
+                assertNull(worker.read(key).pending)
+                val (opening, delivery, checking) = shelf.recentSnapshot(key, request, 6)
+                assertEquals(local, opening)
+                assertEquals(local, delivery)
+                assertNull(checking)
+                assertNull(shelf.recentSnapshot(key, request, 28).upload)
+                assertNull(shelf.recentSnapshot("komga://book/a/7", request, 6).upload)
+                assertNull(shelf.recentSnapshot("komga://book/b/8", request, 6).upload)
+                shelf.withCatalogueRead(prefix) { fresh ->
+                    assertNull(shelf.recentSnapshot(key, fresh, 6).upload)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aTurnDuringPatchKeepsBothAcknowledgementsForTheOverlappingRecentRead() = runTest {
+        val prefix = "komga://book/b/"
+        for (confirmedByGet in listOf(false, true)) {
+            val book = ProgressJournal(journalContext())
+            book.seed(key, Position(6))
+            book.record(key, Position(8), scheduleNow = false)
+            book.withCatalogueRead(prefix) { first ->
+                assertTrue(book.beginSend(key, book.read(key)))
+                book.record(key, Position(9), scheduleNow = false)
+                if (confirmedByGet) {
+                    book.review(key, book.read(key), Position(8))
+                } else {
+                    book.sent(key, Position(8))
+                }
+                assertEquals(BookProgress(Position(8), Position(9)), book.read(key))
+                assertEquals(Position(9), book.recentSnapshot(key, first, 6).upload)
+                book.withCatalogueRead(prefix) { second ->
+                    assertTrue(book.beginSend(key, book.read(key)))
+                    book.sent(key, Position(9))
+                    assertEquals(Position(9), book.recentSnapshot(key, first, 6).upload)
+                    assertEquals(Position(9), book.recentSnapshot(key, first, 8).upload)
+                    assertNull(book.recentSnapshot(key, second, 6).upload)
+                    assertEquals(Position(9), book.recentSnapshot(key, second, 8).upload)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun overlappingRecentRequestsRememberOnlyTheirOwnConfirmedPages() = runTest {
+        val prefix = "komga://book/b/"
+        val book = ProgressJournal(journalContext())
+        book.seed(key, Position(6))
+        fun send(page: Int) {
+            book.record(key, Position(page), scheduleNow = false)
+            assertTrue(book.beginSend(key, book.read(key)))
+            book.sent(key, Position(page))
+        }
+        book.withCatalogueRead(prefix) { first ->
+            send(8)
+            book.withCatalogueRead(prefix) { second ->
+                send(9)
+                assertEquals(Position(9), book.recentSnapshot(key, first, 6).upload)
+                assertEquals(Position(9), book.recentSnapshot(key, first, 8).upload)
+                assertNull(book.recentSnapshot(key, second, 6).upload)
+                assertEquals(Position(9), book.recentSnapshot(key, second, 8).upload)
+                assertNull(book.recentSnapshot(key, first, 28).upload)
+                assertTrue(book.mark(mapOf(key to Position(11))) {})
+                // A menu mark is only a catalogue hint, not a confirmed reader
+                // baseline. It cannot authorize hiding a server difference.
+                send(13)
+                assertNull(book.recentSnapshot(key, first, 6).upload)
+                assertNull(book.recentSnapshot(key, second, 11).upload)
+                send(14)
+                assertEquals(Position(14), book.recentSnapshot(key, second, 13).upload)
+            }
+        }
+    }
+
+    @Test
+    fun failedPatchDoesNotCancelAnAppendedUploadOfANewerRenderedPage() = runTest {
+        for (delivered in listOf(true, false)) {
+            val journal = ProgressJournal(journalContext())
+            val client = directoryClient()
+            journal.seed(key, Position(6))
+            journal.record(key, Position(8), scheduleNow = false)
+            val updated = sixthPage.copy(readProgress = ReadProgressDto(page = 8))
+            coEvery { client.getBook("7", true) } returnsMany listOf(sixthPage, if (delivered) updated else sixthPage)
+            coEvery { client.updateReadProgress("7", 8, false) } coAnswers {
+                journal.record(key, Position(9), scheduleNow = false)
+                if (delivered) throw IOException("lost last response")
+                throw KomgaException("rejected", 400)
+            }
+            coEvery { client.updateReadProgress("7", 9, false) } returns Unit
+            assertEquals(WorkResult.success(), syncQueuedProgress(key, journal, client, 4))
+            assertEquals(Position(9), journal.read(key).pending)
+            assertEquals(Position(8), journal.read(key).sending)
+            assertEquals(WorkResult.success(), syncQueuedProgress(key, journal, client, 0))
+            assertEquals(BookProgress(Position(9)), journal.read(key))
+            coVerify(exactly = 2) { client.getBook("7", true) }
+            coVerify(exactly = 1) { client.updateReadProgress("7", 9, false) }
+        }
+    }
+
+    @Test
+    fun aConflictEndsTheLostPatchSoAnotherDeviceCanReturnToThatPage() = runTest {
+        val entries = mutableMapOf<String, String>()
+        val journal = ProgressJournal(journalContext(entries))
+        journal.seed(key, Position(6))
+        journal.record(key, Position(8), scheduleNow = false)
+        assertTrue(journal.beginSend(key, journal.read(key)))
+        journal.record(key, Position(9), scheduleNow = false)
+        val client = directoryClient()
+        coEvery { client.getBook("7", true) } returns sixthPage.copy(readProgress = ReadProgressDto(page = 28))
+        assertTrue(syncKomgaProgress(key, journal, client))
+        val shown = BookProgress(Position(6), Position(9), Position(28))
+        assertEquals(shown, journal.read(key))
+        assertFalse(entries.containsKey("sending/$key"))
+        // Also exercise both formats left behind by earlier builds.
+        for (inline in listOf(false, true)) {
+            if (inline) {
+                entries[key] = Json.encodeToString(shown.copy(sending = Position(8)))
+            } else {
+                entries[key] = Json.encodeToString(shown)
+                entries["sending/$key"] = Json.encodeToString(BookProgress(Position(8)))
+            }
+            val restored = ProgressJournal(journalContext(entries))
+            assertEquals(shown, restored.read(key))
+            assertFalse(entries.containsKey("sending/$key"))
+            for (page in listOf(29, 8)) {
+                val before = restored.read(key)
+                val expected = shown.copy(conflict = Position(page))
+                assertEquals(expected, restored.review(key, before, Position(page)))
+                assertFalse(restored.resolve(key, before, useLocal = false))
+                assertTrue(syncKomgaProgress(key, restored, client))
+                assertEquals(expected, restored.read(key))
+            }
+        }
+        coVerify(exactly = 1) { client.getBook("7", true) }
+        coVerify(exactly = 0) { client.updateReadProgress(any(), any(), any()) }
+    }
+
+    @Test
+    fun aTurnDuringBackoffDoesNotSpendTheAppendedWorkersRetryBudget() = runTest {
+        val context = journalContext()
+        val client = directoryClient()
+        val journal = ProgressJournal(context)
+        journal.seed(key, Position(6))
+        journal.record(key, Position(8), scheduleNow = false)
+        coEvery { client.getBook("7", true) } returns sixthPage
+        coEvery { client.updateReadProgress("7", 8, false) } throws IOException("offline")
+        assertEquals(WorkResult.retry(), syncQueuedProgress(key, journal, client, 3) { error("not exhausted") })
+        journal.record(key, Position(9), scheduleNow = false)
+        // After a restart the old worker's final attempt reads page 9, not 8.
+        val restored = ProgressJournal(context)
+        coEvery { client.updateReadProgress("7", 9, false) } throws KomgaException("unavailable", 503)
+        assertEquals(WorkResult.success(), syncQueuedProgress(key, restored, client, 4) { true })
+        assertEquals(Position(9), restored.read(key).pending)
+        assertEquals(Position(9), restored.read(key).sending)
+        // The new GET confirms delivery even though the last response was lost.
+        coEvery { client.getBook("7", true) } returns sixthPage.copy(readProgress = ReadProgressDto(page = 9))
+        assertEquals(WorkResult.success(), syncQueuedProgress(key, restored, client, 0))
+        assertEquals(BookProgress(Position(9)), restored.read(key))
+        coVerify(exactly = 3) { client.getBook("7", true) }
+        coVerify(exactly = 1) { client.updateReadProgress("7", 9, false) }
+    }
+
+    @Test
+    fun sameEditKeepsBoundedWorkerRetriesAndRemainsPendingAfterFailure() = runTest {
+        val journal = ProgressJournal(journalContext())
+        val client = directoryClient()
+        journal.seed(key, Position(6))
+        journal.record(key, Position(8), scheduleNow = false)
+        coEvery { client.getBook("7", true) } throws IOException("offline")
+        assertEquals(WorkResult.retry(), syncQueuedProgress(key, journal, client, 0))
+        assertEquals(WorkResult.failure(), syncQueuedProgress(key, journal, client, 4))
+        coEvery { client.getBook("7", true) } throws KomgaException("rejected", 400)
+        assertEquals(WorkResult.failure(), syncQueuedProgress(key, journal, client, 4) { error("permanent failure") })
+        assertEquals(Position(8), journal.read(key).pending)
+        coVerify(exactly = 0) { client.updateReadProgress(any(), any(), any()) }
     }
 
     @Test

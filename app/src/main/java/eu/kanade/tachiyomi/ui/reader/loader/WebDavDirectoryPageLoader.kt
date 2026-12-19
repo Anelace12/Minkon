@@ -69,7 +69,7 @@ internal class WebDavDirectoryPageLoader(
             }
         check(bytes.isNotEmpty()) { "图片下载为空：$url" }
         if (bytes.size >= LARGE_PAGE_THRESHOLD) {
-            DiagLog.d("WebDavPageRead", "page=${bytes.size}B compact-read url=$url")
+            DiagLog.d("WebDavPageRead", "page=${bytes.size}B compact-read")
         }
         return bytes
     }

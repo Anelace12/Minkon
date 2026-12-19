@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
@@ -23,8 +24,9 @@ import eu.kanade.tachiyomi.R
 
 @Composable
 internal fun seriesSummary(series: SeriesDto): String = when {
-    series.booksInProgressCount > 0 -> stringResource(
-        R.string.shelf_read_counts, series.booksCount, series.booksReadCount, series.booksInProgressCount, series.booksUnreadCount,
+    series.booksInProgressCount > 0 -> pluralStringResource(
+        R.plurals.shelf_read_counts, series.booksCount,
+        series.booksCount, series.booksReadCount, series.booksInProgressCount, series.booksUnreadCount,
     )
     else -> stringResource(R.string.series_books_summary, series.booksCount, series.booksReadCount, series.booksUnreadCount)
 }

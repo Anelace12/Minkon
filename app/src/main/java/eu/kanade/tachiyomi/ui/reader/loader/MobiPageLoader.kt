@@ -14,6 +14,7 @@ import java.io.FileOutputStream
 import kotlin.math.min
 import app.mihonsy.komga.data.withAppLanguage
 import mihon.core.common.archive.RandomAccessSource
+import mihon.core.common.archive.WebDavRandomAccessSource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.i18n.MR
@@ -58,7 +59,7 @@ internal class MobiPageLoader private constructor(
 
     override suspend fun getPages(): List<ReaderPage> = withIOContext {
         path = resolvePath()
-        Log.d(TAG, "MOBI open: path=$path")
+        Log.d(TAG, "MOBI open")
 
         val book = try {
             MobiExtractor.extractImages(File(path), extractDir())
@@ -69,7 +70,7 @@ internal class MobiPageLoader private constructor(
         if (book.imageFiles.isEmpty()) {
             throw Exception(context.withAppLanguage().stringResource(MR.strings.mobi_no_images_error))
         }
-        Log.d(TAG, "MOBI extracted, images=${book.imageFiles.size}, title=${book.title}")
+        Log.d(TAG, "MOBI extracted, images=${book.imageFiles.size}")
 
         book.imageFiles.mapIndexed { index, file ->
             ReaderPage(index).apply {
@@ -101,7 +102,7 @@ internal class MobiPageLoader private constructor(
         // 远程：整本下载到 cache 后当本地文件处理。
         val source = remotePdfSource(remoteUrl!!, context)
         try {
-            val cacheFile = remoteCacheFile(remoteUrl!!)
+            val cacheFile = remoteCacheFile(remoteUrl!!, source)
             if (!cacheFile.exists() || cacheFile.length() != source.size) {
                 downloadTo(source, cacheFile)
             }
@@ -112,7 +113,12 @@ internal class MobiPageLoader private constructor(
     }
 
     private fun extractDir(): File {
-        val dir = File(File(context.cacheDir, "remote_mobi"), "pages_${path.hashCode().toLong().and(0xffffffffL).toString(16)}")
+        val key = if (remoteUrl?.startsWith("webdav:") == true || remoteUrl?.startsWith("smb://") == true) {
+            File(path).name
+        } else {
+            path.hashCode().toLong().and(0xffffffffL).toString(16)
+        }
+        val dir = File(File(context.cacheDir, "remote_mobi"), "pages_$key")
         dir.mkdirs()
         return dir
     }
@@ -124,9 +130,13 @@ internal class MobiPageLoader private constructor(
         return File(dir, name)
     }
 
-    private fun remoteCacheFile(url: String): File {
+    private fun remoteCacheFile(url: String, source: RandomAccessSource): File {
         val dir = File(context.cacheDir, "remote_mobi")
         dir.mkdirs()
+        if (source is WebDavRandomAccessSource) return File(dir, "mobi_webdav_${source.cacheKey}")
+        if (source is app.mihonsy.komga.data.smb.SmbRandomAccessSource) {
+            return File(dir, "mobi_smb_${source.cacheKey}")
+        }
         val name = "mobi_${url.hashCode().toLong().and(0xffffffffL).toString(16)}"
         return File(dir, name)
     }

@@ -33,7 +33,6 @@ import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -50,9 +49,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaException as ServerException
 import app.mihonsy.komga.data.KomgaListChangedException
@@ -164,6 +160,12 @@ internal class ListIndexState(val kind: ListKind) {
         revision++
     }
 
+    fun resume(invalidated: Boolean) {
+        if (failedTarget != null) return
+        val missingDetails = entries?.any { !it.filtered && it.members == null } == true
+        if (invalidated || failure != null || missingDetails) refresh()
+    }
+
     suspend fun load(client: KomgaApiClient) {
         if (entries != null || failure != null) return
         val request = revision
@@ -219,19 +221,9 @@ internal fun ListsTab(
 
     // A detail screen may have changed either list. Invalidate both caches on return
     // but only fetch the visible one, and never discard an unacknowledged result.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, client) {
-        var paused = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) paused = true
-            if (event == Lifecycle.Event.ON_RESUME && paused) {
-                paused = false
-                pendingDelete = null
-                indexes.values.forEach { if (it.failedTarget == null) it.refresh() }
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+    val resumePolicy = rememberShelfResumePolicy(client, force = { pendingDelete != null }) { reload ->
+        pendingDelete = null
+        indexes.values.forEach { it.resume(reload) }
     }
     LaunchedEffect(index, index?.revision) { index?.load(client) }
 
@@ -251,7 +243,10 @@ internal fun ListsTab(
             }
         }
         if (index == null) {
-            DownloadsTab(client = client, onBookClick = onBookClick)
+            DownloadsTab(client = client, onBookClick = {
+                resumePolicy.childOpened()
+                onBookClick(it)
+            })
         } else key(index) {
             val kind = index.kind
             val entries = index.entries
@@ -271,7 +266,10 @@ internal fun ListsTab(
                         items(entries, key = { it.id }) { entry ->
                             ListEntryRow(
                                 client, entry, enabled = !index.deleting,
-                                open = if (kind == ListKind.Collections) onCollectionClick else onReadlistClick,
+                                open = { id, name ->
+                                    resumePolicy.childOpened()
+                                    if (kind == ListKind.Collections) onCollectionClick(id, name) else onReadlistClick(id, name)
+                                },
                                 confirmDelete = { pendingDelete = entry },
                                 reload = index::refresh,
                             )

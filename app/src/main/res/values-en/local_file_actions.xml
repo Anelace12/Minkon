@@ -1,0 +1,41 @@
+<resources>
+    <string name="local_file_actions">Actions for selected files</string>
+    <string name="local_exit_selection">Exit selection mode</string>
+    <plurals name="local_delete_confirm">
+        <item quantity="one">Delete %1$d item?</item>
+        <item quantity="other">Delete %1$d items?</item>
+    </plurals>
+    <string name="local_delete_impact">This cannot be undone. Matching reading history will also be cleared.</string>
+    <string name="local_delete_folders">Everything in the selected folders will be deleted.</string>
+    <plurals name="local_deleted">
+        <item quantity="one">Deleted %1$d item</item>
+        <item quantity="other">Deleted %1$d items</item>
+    </plurals>
+    <plurals name="local_delete_failed">
+        <item quantity="one">Could not delete %1$d item</item>
+        <item quantity="other">Could not delete %1$d items</item>
+    </plurals>
+    <plurals name="local_history_cleared">
+        <item quantity="one">Cleared %1$d history entry</item>
+        <item quantity="other">Cleared %1$d history entries</item>
+    </plurals>
+    <string name="local_rename">Rename</string>
+    <string name="local_new_name">New name</string>
+    <string name="local_new_file_name">New name with extension</string>
+    <string name="local_renamed">Renamed to “%1$s”</string>
+    <string name="local_rename_failed">Could not rename. Check for a duplicate name or missing write access.</string>
+    <string name="local_move">Move</string>
+    <string name="local_move_to">Move to…</string>
+    <string name="local_move_parent">Parent folder</string>
+    <string name="local_move_invalid">A folder cannot be moved into itself or one of its subfolders.</string>
+    <string name="local_move_here">Move here</string>
+    <plurals name="local_moved">
+        <item quantity="one">Moved %1$d item</item>
+        <item quantity="other">Moved %1$d items</item>
+    </plurals>
+    <plurals name="local_move_failed">
+        <item quantity="one">Could not move %1$d item. Check the name and write access.</item>
+        <item quantity="other">Could not move %1$d items. Check names and write access.</item>
+    </plurals>
+    <string name="local_file_unavailable">File unavailable</string>
+</resources>

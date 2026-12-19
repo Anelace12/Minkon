@@ -1,6 +1,7 @@
 package app.mihonsy.komga.data.cloud115
 
 import android.content.Context
+import eu.kanade.tachiyomi.R
 import android.graphics.Bitmap
 import app.mihonsy.komga.data.remote.CacheLimits
 import app.mihonsy.komga.data.remote.CachingArchiveHandle
@@ -115,7 +116,7 @@ object Cloud115CoverCache {
                 runCatching { generate(app, chapterUrl, target) }
                     .onFailure {
                         synchronized(failAt) { failAt[chapterUrl] = android.os.SystemClock.elapsedRealtime() }
-                        logcat(LogPriority.INFO) { "[Cloud115Cover] 封面生成失败：${it.message}" }
+                        logcat(LogPriority.INFO) { "[Cloud115Cover] 封面生成失败：${it.javaClass.simpleName}" }
                     }
             } finally {
                 synchronized(inFlight) { inFlight.remove(chapterUrl) }
@@ -129,9 +130,9 @@ object Cloud115CoverCache {
 
     private fun generate(context: Context, chapterUrl: String, target: File) {
         val ref = Cloud115ConnectionStore.parseChapterUrl(chapterUrl)
-            ?: throw IllegalStateException("115 章节 URL 非法: $chapterUrl")
+            ?: throw IllegalStateException(context.getString(R.string.source_file_invalid))
         val conn = Cloud115ConnectionStore.match(chapterUrl)
-            ?: throw IllegalStateException("115 连接不存在（可能已删除）: $chapterUrl")
+            ?: throw IllegalStateException(context.getString(R.string.source_cloud115_missing))
         // 独立 source（不复用阅读器句柄，避免生命周期竞争）；与阅读器共用 fallback 目录，
         // rar/7z 整本缓存通常可直接命中已有文件。
         Cloud115RandomAccessSource(

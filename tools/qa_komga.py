@@ -3,6 +3,7 @@
 
     python3 tools/qa_komga.py --port 25600
     python3 tools/qa_komga.py --pages 64 --scan 1-1:wide --scan 2-1:single --scan 2-2:mixed
+    python3 tools/qa_komga.py --pages 64 --scan 1-1:single --scan 1-2:single:4096
     adb -s SERIAL reverse tcp:25600 tcp:25600
     # In Minkon Debug use HTTP, host 127.0.0.1, port 25600, optional path /komga.
     python3 tools/qa_komga.py --control --page 1-1:8 --delay-ms 500
@@ -65,6 +66,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import urllib.parse
 import zipfile
 import zlib
@@ -74,9 +76,13 @@ DIGITS = ("75557", "26227", "71747", "71717", "55711", "74717",
           "74757", "71111", "75757", "75717", "00700")
 LOG_LOCK = threading.Lock()
 LIST_FIELDS = {"collections": "seriesIds", "readlists": "bookIds"}
-SCAN_SCALE = 13
 scans = {}
 scan_files = {}
+
+
+class Scan(NamedTuple):
+    layout: str
+    scale: int = 13
 
 
 def chart(book, page, scale, edition, scan=False):
@@ -136,31 +142,35 @@ def png(book, page, thumb, edition=0):
 def scan_layouts(specs):
     layouts = {}
     for spec in specs:
-        book, _, layout = spec.partition(":")
+        book, _, options = spec.partition(":")
+        layout, sep, height = options.partition(":")
         if book not in books or book in layouts or layout not in ("single", "wide", "mixed"):
             raise ValueError("expected one --scan SERIES-VOLUME:single|wide|mixed per selected book")
-        layouts[book] = layout
+        if sep and height not in ("3328", "4096", "4608"):
+            raise ValueError("expected scan height 3328, 4096 or 4608")
+        layouts[book] = Scan(layout, int(height) // 256) if sep else Scan(layout)
     return layouts
 
 
 def page_info(book, page):
-    layout = scans.get(book)
-    if not layout:
+    scan = scans.get(book)
+    if not scan:
         return dict(number=page, fileName=f"{page:03}.png", mediaType="image/png", width=768, height=1024)
-    wide = layout == "wide" or (layout == "mixed" and page % 2 == 0)
+    wide = scan.layout == "wide" or (scan.layout == "mixed" and page % 2 == 0)
     return dict(number=page, fileName=f"{page:03}.jpg", mediaType="image/jpeg",
-                width=(384 if wide else 192) * SCAN_SCALE, height=256 * SCAN_SCALE)
+                width=(384 if wide else 192) * scan.scale, height=256 * scan.scale)
 
 
 def scan_jpeg(book, page, edition):
     info = page_info(book, page)
-    rows = chart(book, page, SCAN_SCALE, edition, scan=True)
+    scale = scans[book].scale
+    rows = chart(book, page, scale, edition, scan=True)
     if info["width"] > info["height"]:
         for row in rows:
             row.extend(bytes(row))
-        left = (192 + 10) * SCAN_SCALE
-        for row in rows[65 * SCAN_SCALE:75 * SCAN_SCALE]:
-            row[left:left + 10 * SCAN_SCALE] = bytes(10 * SCAN_SCALE)
+        left = (192 + 10) * scale
+        for row in rows[65 * scale:75 * scale]:
+            row[left:left + 10 * scale] = bytes(10 * scale)
     header = f"P5\n{info['width']} {info['height']}\n255\n".encode()
     cmd = (["cjpeg", "-quality", "85"] if shutil.which("cjpeg") else
            ["magick", "pgm:-", "-quality", "85", "jpg:-"])
@@ -306,7 +316,10 @@ def book_data(book):
     # Synthetic identity changes only with content, never with read progress.
     identity = f"{book}/{args.pages}/{edition}".encode()
     if book in scans:
-        identity += f"/scan-v1/{scans[book]}".encode()
+        scan = scans[book]
+        identity += f"/scan-v1/{scan.layout}".encode()
+        if scan.scale != 13:  # Keep the original charts' identities stable.
+            identity += f"/{scan.scale}".encode()
     extra = {"fileHash": hashlib.sha256(identity).hexdigest()} if edition or book in scans else {}
     return dict(**extra, id=book, name=name + ".cbz", number=int(volume), libraryId="1",
                 seriesId=series, seriesTitle=title(series), readProgress=progress.get(book),
@@ -646,8 +659,8 @@ if __name__ == "__main__":
     parser.add_argument("--series", type=int, default=2)
     parser.add_argument("--books", type=int, default=3, help="volumes per series")
     parser.add_argument("--pages", type=int, default=24)
-    parser.add_argument("--scan", action="append", default=[], metavar="SERIES-VOLUME:LAYOUT",
-                        help="prebuild 2496x3328 single, 4992x3328 wide or mixed JPEGs (repeatable)")
+    parser.add_argument("--scan", action="append", default=[], metavar="SERIES-VOLUME:LAYOUT[:HEIGHT]",
+                        help="prebuild single, wide or mixed JPEGs at height 3328 (default), 4096 or 4608 (repeatable)")
     parser.add_argument("--control", action="store_true", help="change running fixture and report current state")
     parser.add_argument("--page", metavar="SERIES-VOLUME:PAGE")
     parser.add_argument("--edition", metavar="SERIES-VOLUME:1..9|off",

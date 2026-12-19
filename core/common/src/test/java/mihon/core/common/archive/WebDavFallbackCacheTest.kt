@@ -4,8 +4,11 @@ import okhttp3.MediaType
 import okhttp3.ResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -23,7 +26,41 @@ class WebDavFallbackCacheTest {
     }
 
     private fun source(progress: (Float) -> Unit = {}) =
-        WebDavRandomAccessSource("https://cache.invalid/book.cbz", onProgress = progress)
+        WebDavRandomAccessSource("https://cache.invalid/book.cbz", connectionId = "owner", onProgress = progress)
+
+    @Test
+    fun sameUrlUsesIndependentFilesPerConnectionAndUsernameWithoutClaimingOldCopies() {
+        val url = "https://cache.invalid/folder/series.rar"
+        val legacy = directory.resolve("webdav_" + "%08x".format(url.hashCode()) + ".rar")
+        legacy.writeText("unowned")
+        fun file(id: String, user: String?, password: String? = null) =
+            WebDavRandomAccessSource(url, id, user, password).use { it.fallbackFile(directory) }
+
+        val first = file("owner-one", "reader", "secret")
+        assertFalse(first.exists())
+        assertTrue(first.name.matches(Regex("webdav_v2_[0-9a-f]{64}\\.bin")))
+        first.writeText("first")
+        val second = file("owner-two", "reader", "secret")
+        assertFalse(second.exists())
+        second.writeText("second")
+        assertEquals("first", file("owner-one", "reader", "rotated").readText())
+        assertEquals("second", file("owner-two", "reader").readText())
+        assertFalse(file("owner-one", "another").exists())
+        assertNotEquals(file("owner-one", null), file("owner-two", null))
+        assertEquals("unowned", legacy.readText())
+    }
+
+    @Test
+    fun readerKeysAreStableAfterUrlNormalizationAndSeparateFormerHashCodeCollisions() {
+        val first = "https://cache.invalid/Aa.cbz"
+        val second = "https://cache.invalid/BB.cbz"
+        assertEquals(first.hashCode(), second.hashCode())
+        fun key(url: String) = WebDavRandomAccessSource(url, "owner", "reader").use { it.cacheKey }
+        assertNotEquals(key(first), key(second))
+        assertEquals(key(first), key("https://CACHE.invalid:443/Aa.cbz"))
+        assertEquals(key(first), WebDavRandomAccessSource.cacheIdentity("owner", "reader", first))
+        assertThrows(IllegalArgumentException::class.java) { WebDavRandomAccessSource(first, " ") }
+    }
 
     @Test
     fun truncatedAndEmptyBodiesPreserveTheOldCopyAndAllowRetryWithAStaleHeadLength() {

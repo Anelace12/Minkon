@@ -16,6 +16,44 @@ class RenderedPageProgressTest {
     private val pages = chapterPages()
 
     @Test
+    fun recoveredEditionInTheSamePageSlotNeedsItsOwnDraw() {
+        val page = pages[2]
+        progress.select(page, null)
+        assertEquals(Position(3), progress.render(page, null))
+        page.resetForReplacement()
+        assertNull(progress.visiblePosition(page))
+        assertNull(progress.select(page, null))
+        assertEquals(Position(3), progress.render(page, null))
+
+        // The same check is needed for a neighbor that finished before selection.
+        val next = pages[3]
+        assertNull(progress.render(next, null))
+        next.resetForReplacement()
+        assertNull(progress.select(next, null))
+        assertEquals(Position(4, true), progress.render(next, null))
+    }
+
+    @Test
+    fun aReplacedHalfCannotConfirmAServerJumpOrFinishTheOldSpread() {
+        val first = pages[2]
+        val last = pages[3]
+        progress.render(first, last)
+        last.resetForReplacement()
+        assertNull(progress.select(first, last))
+        assertNull(progress.displayedSecond(first))
+        val expected = BookProgress(baseline = Position(4))
+        assertNull(progress.requestServer(last, expected))
+        assertNull(progress.confirmServer(first))
+        assertNull(progress.render(first, null))
+        assertNull(progress.confirmServer(first))
+        assertEquals(Position(4, true), progress.render(first, last))
+        assertEquals(expected, progress.confirmServer(first))
+        first.resetForReplacement()
+        assertNull(progress.visiblePosition(first))
+        assertNull(progress.displayedSecond(first))
+    }
+
+    @Test
     fun switchingHalvesOnlyWritesOnceButReturningFromAnotherPageWritesAgain() {
         val half = InsertPage(pages[2])
         for (page in listOf(pages[2], half, pages[3])) progress.render(page, null)
@@ -131,6 +169,90 @@ class RenderedPageProgressTest {
         progress.render(pages[0], pages[1])
         assertEquals(choice, progress.confirmServer(pages[0]))
         assertNull(progress.confirmServer(pages[0]))
+    }
+
+    @Test
+    fun onlyTheRequestedSecondPageBlocksAPreparedPreviewAndItsRetry() {
+        val (first, second, local) = pages
+        val choice = BookProgress(Position(1), Position(3), Position(2))
+        progress.select(local, null)
+        progress.render(local, null)
+        progress.render(first, null)
+        assertEquals(false, progress.waitingForServerSecond(second, null))
+        progress.requestServer(second, choice)
+        // A prepared holder can be inspected before the selection callback arrives.
+        assertEquals(true, progress.waitingForServerSecond(second, null))
+        assertEquals(false, progress.waitingForServerSecond(chapterPages()[1], null))
+        assertNull(progress.select(first, second))
+        assertNull(progress.confirmServer(first))
+
+        progress.invalidate(first) // Transport error on the second image.
+        assertEquals(true, progress.waitingForServerSecond(second, null))
+        assertNull(progress.render(first, null))
+        assertNull(progress.confirmServer(first))
+        assertEquals(true, progress.waitingForServerSecond(second, null))
+        assertEquals(false, progress.waitingForServerSecond(second, second))
+        assertEquals(Position(1), progress.render(first, second))
+        assertEquals(choice, progress.confirmServer(first))
+        assertEquals(false, progress.waitingForServerSecond(second, null))
+    }
+
+    @Test
+    fun reopeningWhileWebtoonScrollIsPendingIgnoresTheAbandonedImageUntilReselection() {
+        val local = pages[0]
+        val remote = pages[2]
+        val choice = BookProgress(Position(1), Position(1), Position(3))
+        progress.select(local, null)
+        assertEquals(Position(1), progress.render(local, null))
+        assertNull(progress.requestServer(remote, choice))
+        assertNull(progress.select(remote, null))
+        assertEquals(remote, progress.cancelServer())
+        // RecyclerView has not dispatched the scroll back to the local page yet.
+        assertNull(progress.render(remote, null))
+        assertNull(progress.visiblePosition(remote))
+        assertNull(progress.confirmServer(remote))
+        assertEquals(Position(1), progress.select(local, null))
+        assertNull(progress.render(remote, null))
+        assertEquals(Position(3), progress.select(remote, null))
+        assertNull(progress.confirmServer(remote))
+    }
+
+    @Test
+    fun reopeningOrLeavingTheChoiceAllowsOtherPreviewsAndIgnoresTheLateSpread() {
+        val (first, second, local, other) = pages
+        val choice = BookProgress(Position(1), Position(3), Position(2))
+        progress.select(local, null)
+        progress.render(local, null)
+        progress.requestServer(second, choice)
+        progress.select(first, second)
+        assertNull(progress.render(first, null))
+        assertEquals(second, progress.cancelServer())
+        assertNull(progress.cancelServer())
+        progress.select(local, null)
+        assertEquals(false, progress.waitingForServerSecond(second, null))
+        assertNull(progress.render(first, second))
+        assertNull(progress.confirmServer(first))
+        assertEquals(Position(3), progress.visiblePosition(local))
+
+        progress.invalidate(first)
+        progress.requestServer(second, choice)
+        progress.select(first, second)
+        progress.select(other, null) // A fast turn abandons the remote jump.
+        assertEquals(false, progress.waitingForServerSecond(second, null))
+        assertNull(progress.render(first, second))
+        assertNull(progress.confirmServer(first))
+        assertNull(progress.cancelServer())
+    }
+
+    @Test
+    fun aServerJumpToTheFirstPageCanStillUseTheOrdinaryPreview() {
+        val (first, second) = pages
+        val choice = BookProgress(Position(2), Position(3), Position(1))
+        progress.requestServer(first, choice)
+        progress.select(first, second)
+        assertEquals(false, progress.waitingForServerSecond(second, null))
+        assertEquals(Position(1), progress.render(first, null))
+        assertEquals(choice, progress.confirmServer(first))
     }
 
     @Test

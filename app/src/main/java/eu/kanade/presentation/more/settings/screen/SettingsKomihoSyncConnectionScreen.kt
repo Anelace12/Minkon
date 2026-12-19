@@ -10,6 +10,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,7 +100,8 @@ object SettingsKomihoSyncConnectionScreen : SearchableSettings {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val prefs = remember { Injekt.get<PreferenceStore>() }
-        val davs = remember { WebDavConnectionStore.all() }
+        val revision by SettingsKomihoBackupScreen.restoreRevision.collectAsState()
+        val davs = remember(revision) { WebDavConnectionStore.all() }
 
         var saved by remember { mutableStateOf(prefs.loadForm()) }
         var form by remember { mutableStateOf(saved) }
@@ -275,7 +277,7 @@ object SettingsKomihoSyncConnectionScreen : SearchableSettings {
                     MR.strings.komiho_sync_state_connected,
                     hostOf(saved.url),
                 ),
-                subtitle = KomihoSync.statusSummary(context, prefs),
+                subtitle = SettingsKomihoBackupScreen.currentSyncSummary(prefs),
             )
         }
 

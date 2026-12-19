@@ -1,6 +1,10 @@
 package app.mihonsy.komga.data.cloud115
 
 import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,7 +28,7 @@ import tachiyomi.core.common.util.system.logcat
  *
  * 为什么是同步：直链解析要被 `core/common` 的 [Cloud115RandomAccessSource] 在
  * `read()` 里同步调用（`RandomAccessSource` 是阻塞式接口）；UI 侧统一用
- * `withContext(Dispatchers.IO)` 包一层即可，不必在数据层再引一套协程。
+ * `withContext(Dispatchers.IO)` 包一层。目录与搜索在分页之间挂起，支持取消与后台暂停。
  *
  * 端点（与 OpenList 的 `115-sdk-go` 一致）：
  *  - `GET  proapi/open/ufile/files`  —— 列目录（单页上限 1150）
@@ -53,7 +57,7 @@ object Cloud115Api {
     /** 直链内存缓存时长：一次阅读会话内够用，且不落库（直链约 3 天过期）。 */
     private const val URL_CACHE_TTL_MS = 5 * 60 * 1000L
 
-    /** 单页条数：115 单页上限 1150（OpenList 默认 200），翻页由 [listBlocking] 负责。 */
+    /** 单页条数：115 单页上限 1150（OpenList 默认 200），翻页由 [listDirectory] 负责。 */
     private const val PAGE_SIZE = 1150
 
     /** 防御上限：单目录最多扫这么多条（正常漫画目录远小于此，防服务端 offset 异常时死循环）。 */
@@ -88,41 +92,24 @@ object Cloud115Api {
      *     此时必须**丢弃本页并停止** —— 否则既重复追加又可能无限翻页。
      * 参数 `cur=1` + `count_folders=1` 也是它的取值：前者表示只看当前目录内，后者让 count 准确。
      */
-    fun listBlocking(connId: String, cid: String): Cloud115Page = withToken(connId) { token ->
-        val all = mutableListOf<Cloud115Entry>()
-        var offset = 0
-        var total = 0
-        while (true) {
-            val page = fetchPage(token, cid, offset)
-            if (page.servedOffset != offset) {
-                logcat(LogPriority.WARN) {
-                    "[Cloud115] 翻页异常 cid=$cid 请求 offset=$offset 返回 ${page.servedOffset}，丢弃本页并停止"
-                }
-                break
-            }
-            all += page.entries
-            total = page.total
-            val got = page.entries.size
-            if (got == 0 || got < PAGE_SIZE || (total > 0 && offset + got >= total)) break
-            offset += got
-            if (offset >= MAX_SCAN_ENTRIES) {
-                logcat(LogPriority.WARN) { "[Cloud115] 目录条目超过 $MAX_SCAN_ENTRIES，停止翻页 cid=$cid" }
-                break
-            }
-        }
-        Cloud115Page(entries = all, total = if (total > 0) total else all.size, offset = 0, limit = all.size)
+    suspend fun listDirectory(
+        connId: String,
+        cid: String,
+        awaitVisible: suspend () -> Unit = {},
+    ): Cloud115Page = collectPages(PAGE_SIZE, MAX_SCAN_ENTRIES, 0L, awaitVisible) { offset, limit ->
+        withToken(connId) { token -> fetchPage(token, cid, offset, limit) }
     }
 
-    private class PageResult(
+    internal class PageResult(
         val entries: List<Cloud115Entry>,
         val total: Int,
         val servedOffset: Int,
     )
 
-    private fun fetchPage(token: String, cid: String, offset: Int): PageResult {
+    private fun fetchPage(token: String, cid: String, offset: Int, limit: Int = PAGE_SIZE): PageResult {
         val url = FILES_URL.toHttpUrl().newBuilder()
             .addQueryParameter("cid", Cloud115ConnectionStore.normalizeCid(cid))
-            .addQueryParameter("limit", PAGE_SIZE.toString())
+            .addQueryParameter("limit", limit.toString())
             .addQueryParameter("offset", offset.toString())
             .addQueryParameter("show_dir", "1")
             .addQueryParameter("cur", "1")
@@ -138,11 +125,15 @@ object Cloud115Api {
             .build()
         val root = asObject(execute(request, "列目录"), "列目录")
         ensureOk(root, "列目录")
-        val entries = flattenEntries(root["data"])
+        return parsePage(root, offset)
+    }
+
+    internal fun parsePage(root: JsonObject, offset: Int): PageResult {
+        // 没有 count 时仍需根据是否满页决定要不要继续。
         return PageResult(
-            entries = entries,
-            total = root.str("count")?.toIntOrNull() ?: entries.size,
-            servedOffset = root.str("offset")?.toIntOrNull() ?: offset,
+            entries = flattenEntries(root["data"]),
+            total = root.str("count")?.toIntOrNull() ?: 0,
+            servedOffset = if ("offset" in root) root.str("offset")?.toIntOrNull() ?: -1 else offset,
         )
     }
 
@@ -185,25 +176,66 @@ object Cloud115Api {
      *    由 [Cloud115Entry.fromJson] 的两套字段名兼容；
      *  - `offset + limit` 不能超过 10000。
      */
-    fun searchBlocking(connId: String, keyword: String, cid: String = "0"): List<Cloud115Entry> {
+    suspend fun search(
+        connId: String,
+        keyword: String,
+        cid: String = "0",
+        awaitVisible: suspend () -> Unit,
+    ): Cloud115Page {
         val kw = keyword.trim()
-        if (kw.isBlank()) return emptyList()
-        return withToken(connId) { token ->
-            val all = mutableListOf<Cloud115Entry>()
-            var offset = 0
-            while (true) {
-                val (entries, total) = fetchSearchPage(token, kw, cid, offset)
-                all += entries
-                val next = offset + entries.size
-                // 终止条件优先看「本页是否满页」：count 缺失时 total 只有本页条数，
-                // 直接拿 `next >= total` 判断会导致永远只取到第一页。
-                if (entries.isEmpty() || entries.size < SEARCH_PAGE_SIZE) break
-                if (total > 0 && next >= total) break
-                if (next >= SEARCH_MAX) break
-                offset = next
-                sleepQuietly(SEARCH_INTERVAL_MS)
+        if (kw.isBlank()) return Cloud115Page(emptyList(), Cloud115Page.Status.Complete)
+        return collectPages(SEARCH_PAGE_SIZE, SEARCH_MAX, SEARCH_INTERVAL_MS, awaitVisible) { offset, limit ->
+            withToken(connId) { token -> fetchSearchPage(token, kw, cid, offset, limit) }
+        }
+    }
+
+    /** 首次失败仍走原错误页。后续失败保留已加载的内容，取消则不再返回结果或翻页。 */
+    internal suspend fun collectPages(
+        pageSize: Int,
+        maxEntries: Int,
+        intervalMs: Long,
+        awaitVisible: suspend () -> Unit,
+        fetch: (offset: Int, limit: Int) -> PageResult,
+    ): Cloud115Page {
+        val seen = linkedMapOf<String, Cloud115Entry>()
+        fun result(status: Cloud115Page.Status) = Cloud115Page(seen.values.toList(), status)
+
+        var offset = 0
+        var total = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            awaitVisible()
+            currentCoroutineContext().ensureActive()
+            val limit = minOf(pageSize, maxEntries - offset)
+            val page = try {
+                fetch(offset, limit)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (seen.isEmpty()) throw failure
+                return result(Cloud115Page.Status.Incomplete)
             }
-            all
+            currentCoroutineContext().ensureActive()
+            val count = page.entries.size
+            if (page.servedOffset != offset || count > limit) return result(Cloud115Page.Status.Incomplete)
+
+            val previous = seen.size
+            for (entry in page.entries) {
+                val key = entry.browseKey
+                val existing = seen[key]
+                if (existing == null || existing.missingTarget && !entry.missingTarget) seen[key] = entry
+            }
+            // 请求按原始行数推进。重复页、提前结束或缺少条目时不把结果当作完整目录。
+            offset += count
+            total = maxOf(total, page.total)
+            if (count > 0 && seen.size == previous) return result(Cloud115Page.Status.Incomplete)
+            if (count < limit || total > 0 && offset >= total) {
+                val complete = seen.size == offset && (total == 0 || offset == total)
+                return result(if (complete) Cloud115Page.Status.Complete else Cloud115Page.Status.Incomplete)
+            }
+            if (offset >= maxEntries) return result(Cloud115Page.Status.LimitReached)
+            if (intervalMs > 0) delay(intervalMs)
         }
     }
 
@@ -212,11 +244,12 @@ object Cloud115Api {
         keyword: String,
         cid: String,
         offset: Int,
-    ): Pair<List<Cloud115Entry>, Int> {
+        limit: Int,
+    ): PageResult {
         val url = SEARCH_URL.toHttpUrl().newBuilder()
             .addQueryParameter("search_value", keyword)
             .addQueryParameter("cid", Cloud115ConnectionStore.normalizeCid(cid))
-            .addQueryParameter("limit", SEARCH_PAGE_SIZE.toString())
+            .addQueryParameter("limit", limit.toString())
             .addQueryParameter("offset", offset.toString())
             .build()
         val request = Request.Builder()
@@ -227,17 +260,7 @@ object Cloud115Api {
             .build()
         val root = asObject(execute(request, "搜索"), "搜索")
         ensureOk(root, "搜索")
-        // 同样校验 offset 回显：服务端若忽略 offset 就会一直返回第一页，
-        // 不校验的话上层会重复累加同一页直到 1 万条上限（白打几十次请求）。
-        val served = root.str("offset")?.toIntOrNull() ?: offset
-        if (served != offset) {
-            logcat(LogPriority.WARN) {
-                "[Cloud115] 搜索翻页异常 请求 offset=$offset 返回 $served，丢弃本页并停止"
-            }
-            return emptyList<Cloud115Entry>() to 0
-        }
-        val entries = flattenEntries(root["data"])
-        return entries to (root.str("count")?.toIntOrNull() ?: entries.size)
+        return parsePage(root, offset)
     }
 
     // ------------------------------------------------------------ 取直链
@@ -323,22 +346,8 @@ object Cloud115Api {
 
     // ------------------------------------------------------------ 测试连接
 
-    /**
-     * 「测试连接」用：只取根目录第一页，能列出即授权有效（不翻页，避免大根目录拖慢保存）。
-     * 失败抛异常（含可读原因）。
-     */
-    fun testConnection(connId: String): Int = withToken(connId) { token ->
-        val cid = Cloud115ConnectionStore.get(connId)?.rootCid ?: "0"
-        fetchPage(token, cid, 0).entries.size
-    }
-
-    /**
-     * 取 115 账号 id（`/open/user/info`）。
-     *
-     * 这个 id 是**账号级**的：章节 URL、跨设备同步合并都以它为键 ——
-     * 多设备各自授权（不同 token）时，只有它能认出「同一个 115」。
-     */
-    fun userInfoBlocking(connId: String): Cloud115User = withToken(connId) { token ->
+    /** Verify a new authorization before writing anything. Never spend a refresh token during setup. */
+    internal fun verifyAccount(token: String, rootCid: String): String {
         val request = Request.Builder()
             .url(USER_INFO_URL.toHttpUrl())
             .header("Authorization", "Bearer $token")
@@ -352,10 +361,8 @@ object Cloud115Api {
         if (userId.isNullOrBlank()) {
             throw IOException("115 账号信息里没有 user_id（无法作为跨设备标识）")
         }
-        Cloud115User(
-            userId = userId,
-            userName = data.str("user_name") ?: data.str("user_nickname").orEmpty(),
-        )
+        fetchPage(token, rootCid, 0, limit = 1)
+        return userId.trim()
     }
 
     // ------------------------------------------------------------ 内部
@@ -374,7 +381,7 @@ object Cloud115Api {
         return try {
             block(token)
         } catch (e: TokenExpired) {
-            logcat(LogPriority.DEBUG) { "[Cloud115] access_token 失效，刷新后重试 conn=$connId" }
+            logcat(LogPriority.DEBUG) { "[Cloud115] access_token 失效，刷新后重试" }
             try {
                 block(Cloud115Auth.accessTokenBlocking(connId, force = true))
             } catch (e2: TokenExpired) {
@@ -416,16 +423,6 @@ object Cloud115Api {
 
     private fun JsonObject.str(key: String): String? =
         runCatching { this[key]?.jsonPrimitive?.contentOrNull }.getOrNull()
-
-    /** 静默等待（被中断时保留中断标记，不吞异常）。 */
-    private fun sleepQuietly(ms: Long) {
-        if (ms <= 0L) return
-        try {
-            Thread.sleep(ms)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-    }
 
     /** 节流：两次取链至少隔 [FETCH_INTERVAL_MS]（跨线程全局串行）。 */
     private fun throttle() {

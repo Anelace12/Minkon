@@ -6,6 +6,16 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
+        <changelogtext>Home sections can load more than 200 entries. Keep your place if loading fails, and retry tag or author lookups directly.</changelogtext>
+        <changelogtext>Paste a full Komga or WebDAV address. Review a backup before restoring it and retry a wrong password without picking the file again.</changelogtext>
+        <changelogtext>Clear a file search or press Back to close it. Files already found stay available if some folders cannot be read.</changelogtext>
+        <changelogtext>E Ink readers with enough memory can prepare more nearby pages for large scans. Fixed webtoon retries, revised pages and standalone denoising.</changelogtext>
+        <changelogtext>Reduced duplicate requests on short returns to the shelf. Reader prefetch pauses in the background and idle diagnostic logging no longer wakes on a timer.</changelogtext>
+        <changelogtext>Clear old page differences after an upload is confirmed. Keep the previous page visible where possible while loading a server position.</changelogtext>
+        <changelogtext>Separate WebDAV and SMB history and caches by account. Older shared caches need to be fetched again. Changing accounts in WebDAV, SMB or 115 saves a separate source.</changelogtext>
+        <changelogtext>Keep file names visible when selecting files on short screens. Show both outcomes if a local merge succeeds but the upload fails.</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.7.2" changeDate="December 13,2026">
         <changelogtext>In E Ink mode, Minkon can decode the displayed half of a wide PNG or JPEG at full resolution when memory allows.</changelogtext>
         <changelogtext>When you open a Komga book, Minkon now fetches up to four pages ahead, up from two, and prioritizes nearby pages.</changelogtext>

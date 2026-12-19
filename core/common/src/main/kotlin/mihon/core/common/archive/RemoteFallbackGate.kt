@@ -86,7 +86,7 @@ object RemoteFallbackGate {
         if (lastDecline != null) {
             if (now - lastDecline < DECLINE_MEMORY_MS) {
                 logcat(LogPriority.DEBUG) {
-                    "[RemoteCache] 刚被拒绝，跳过询问 name=$fileName"
+                    "[RemoteCache] 刚被拒绝，跳过询问"
                 }
                 return false
             }
@@ -96,7 +96,7 @@ object RemoteFallbackGate {
         val handler = confirmHandler
         if (handler == null) {
             logcat(LogPriority.WARN) {
-                "[RemoteCache] 无界面可确认，拒绝缓存大文件 name=$fileName size=$sizeBytes"
+                "[RemoteCache] 无界面可确认，拒绝缓存大文件 size=$sizeBytes"
             }
             return false
         }
@@ -121,7 +121,7 @@ object RemoteFallbackGate {
             dialogShowing = false
         }
         logcat(LogPriority.DEBUG) {
-            "[RemoteCache] 大文件缓存确认 name=$fileName size=$sizeBytes " +
+            "[RemoteCache] 大文件缓存确认 size=$sizeBytes " +
                 "threshold=$threshold result=$result timeout=${!done}"
         }
         if (result) {

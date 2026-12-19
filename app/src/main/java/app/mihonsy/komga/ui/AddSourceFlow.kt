@@ -97,6 +97,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource as composeStringResource
@@ -134,11 +135,11 @@ import app.mihonsy.komga.data.smb.SmbConnectionStore
 // SY <--
 import app.mihonsy.komga.data.webdav.WebDavConnection
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
-import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
 import app.mihonsy.komga.data.webdav.WebDavPropfind
-import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -315,7 +316,6 @@ internal fun sourceIcon(kind: SourceKind): ImageVector = when (kind) {
 internal fun AddSourceFlow(
     prefs: KomgaPreferences,
     manageTick: Int,
-    localDir: UniFile?,
     onPickLocalFolder: () -> Unit,
     onManageAccess: () -> Unit,
     onDismiss: () -> Unit,
@@ -431,7 +431,6 @@ internal fun AddSourceFlow(
 
                 AddSourceScreen.Local -> LocalFormPage(
                     manageTick = manageTick,
-                    localDir = localDir,
                     onPickLocalFolder = onPickLocalFolder,
                     onManageAccess = onManageAccess,
                     onDone = {
@@ -976,6 +975,122 @@ private fun ReorderableCollectionItemScope.SourceManageRow(
     }
 }
 
+/** Keep draft invalidation and rotation handling identical for both HTTP sources. */
+internal class HttpSourceFields(draft: SourceDraft, initial: ParsedUrl) {
+    var useHttps by draft.flag("useHttps", initial.scheme == "https")
+    var host by draft.field("host", initial.host)
+        private set
+    var port by draft.field("port", initial.port)
+    var path by draft.field("path", initial.path)
+    private var rejected by draft.flag("addressRejected", false)
+    private val scheme get() = if (useHttps) "https" else "http"
+    val hostError get() = rejected || (host.isNotBlank() && !validSourceHost(host))
+    val valid get() = !rejected && validSourceHost(host) && validSourcePort(port) && validSourcePath(path)
+
+    fun editHost(value: String) {
+        val address = pastedSourceUrl(value)
+        if (address != null) {
+            // An absolute URL replaces the entire endpoint, including any old non-default port.
+            useHttps = address.scheme == "https"
+            host = address.host
+            port = address.port
+            path = address.path
+            rejected = false
+        } else {
+            // Never display or retain a pasted user/password or query token in an ordinary text field.
+            rejected = value.any { it in "@?#" }
+            host = if (rejected) "" else value
+        }
+    }
+
+    fun komgaUrl() = komgaBaseUrl(scheme, host, port, path)
+
+    fun webDavUrl(): String {
+        require(valid)
+        val portPart = if (port.isBlank()) "" else ":${port.trim()}"
+        val pathPart = path.trim().let { if (it.isEmpty() || it.startsWith('/')) it else "/$it" }
+        return "$scheme://${sourceUrlHost(host)}$portPart$pathPart"
+    }
+}
+
+@Composable
+private fun SourceServerFields(server: HttpSourceFields, example: String) {
+    FieldLabel(composeStringResource(R.string.addsrc_server))
+    val protocol: @Composable (Modifier) -> Unit = { modifier ->
+        SingleChoiceSegmentedButtonRow(modifier) {
+            listOf("HTTP", "HTTPS").forEachIndexed { index, label ->
+                SegmentedButton(
+                    selected = server.useHttps == (index == 1),
+                    onClick = { server.useHttps = index == 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                    icon = {},
+                ) { Text(label, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+    val host: @Composable (Modifier) -> Unit = { modifier ->
+        // A keyboard emits the host one character at a time. Keep the URL visible until
+        // the field loses focus so that the user can finish typing its port and path.
+        var typingUrl by remember { mutableStateOf<String?>(null) }
+        OutlinedTextField(
+            value = typingUrl ?: server.host,
+            onValueChange = { value ->
+                val previous = typingUrl ?: server.host
+                server.editHost(value)
+                typingUrl = value.takeIf {
+                    previous.contains("://") && value.contains("://") && server.host.isNotEmpty()
+                }
+            },
+            label = { Text(composeStringResource(R.string.source_host_or_url)) },
+            placeholder = { Text(example) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            isError = server.hostError,
+            modifier = modifier.onFocusChanged { if (!it.isFocused) typingUrl = null },
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        if (maxWidth < 392.dp * scale) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                protocol(Modifier.fillMaxWidth())
+                host(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                protocol(Modifier.width(168.dp * scale))
+                host(Modifier.weight(1f))
+            }
+        }
+    }
+    if (server.hostError) {
+        Text(
+            composeStringResource(R.string.source_host_error),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+    SourcePortField(server.port, if (server.useHttps) "443" else "80") { server.port = it }
+}
+
+@Composable
+private fun SourcePathField(server: HttpSourceFields, label: String?, hint: String) {
+    val invalid = !validSourcePath(server.path)
+    OutlinedTextField(
+        value = server.path,
+        onValueChange = { server.path = it },
+        label = if (label != null) { { Text(label) } } else null,
+        placeholder = { Text(hint) },
+        singleLine = true,
+        isError = invalid,
+        supportingText = if (invalid) {
+            { Text(composeStringResource(R.string.source_path_error)) }
+        } else null,
+        modifier = Modifier.fillMaxWidth().padding(top = if (label != null) 10.dp else 0.dp),
+    )
+}
+
 // ------------------------------------------------------------ WebDAV 表单页
 
 @Composable
@@ -992,25 +1107,15 @@ private fun WebDavFormPage(
 
     val draft = rememberSourceDraft()
     var name by draft.field("name", existing?.name.orEmpty())
-    var useHttps by draft.flag("useHttps", parsed.scheme == "https")
-    var host by draft.field("host", parsed.host)
-    var port by draft.field("port", parsed.port)
-    var path by draft.field("path", parsed.path)
+    val server = remember(draft, parsed) { HttpSourceFields(draft, parsed) }
     var user by draft.field("user", existing?.user.orEmpty())
     var pass by draft.field("pass", "")
     var showPass by remember(LocalConfiguration.current.orientation) { mutableStateOf(false) }
     // 忽略 HTTPS 证书校验（自签名/缺中间证书的服务器）；用户显式开启，风险自付。
     var insecureTls by draft.flag("insecureTls", existing?.insecureTls ?: false)
     val testing = draft.testing
-
-    fun buildBaseUrl(): String {
-        val scheme = if (useHttps) "https" else "http"
-        val portPart = if (port.isBlank()) "" else ":${port.trim()}"
-        val pathPart = if (path.isBlank()) "" else if (path.startsWith("/")) path.trim() else "/${path.trim()}"
-        // SY: 同 parseHttpUrl——剥 host 末尾的 DNS 根标记「.」，保证测试连接 / 保存出去的
-        // baseUrl 一定不带尾点（带尾点会被 OkHttp 拒收 →「非法 WebDAV URL」）。
-        return "$scheme://${host.trim().removeSuffix(".")}$portPart$pathPart"
-    }
+    val separate = existing != null && server.valid && !existing.canEditInPlace(server.webDavUrl(), user)
+    val missingMessage = composeStringResource(R.string.source_webdav_missing)
 
     Column(
         modifier = Modifier
@@ -1027,48 +1132,10 @@ private fun WebDavFormPage(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        FieldLabel(composeStringResource(R.string.addsrc_server))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SingleChoiceSegmentedButtonRow(Modifier.width(132.dp)) {
-                SegmentedButton(
-                    selected = !useHttps,
-                    onClick = {
-                        useHttps = false
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    icon = {},
-                ) { Text("HTTP", style = MaterialTheme.typography.bodySmall) }
-                SegmentedButton(
-                    selected = useHttps,
-                    onClick = {
-                        useHttps = true
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    icon = {},
-                ) { Text("HTTPS", style = MaterialTheme.typography.bodySmall) }
-            }
-            Spacer(Modifier.width(8.dp))
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                placeholder = { Text("dav.example.com") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        SourcePortField(port, if (useHttps) "443" else "80") {
-            port = it
-        }
+        SourceServerFields(server, "dav.example.com")
 
         FieldLabel(composeStringResource(R.string.addsrc_path))
-        OutlinedTextField(
-            value = path,
-            onValueChange = { path = it },
-            placeholder = { Text(composeStringResource(R.string.addsrc_path_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        SourcePathField(server, label = null, hint = composeStringResource(R.string.addsrc_path_hint))
 
         FieldLabel(composeStringResource(R.string.addsrc_account))
         OutlinedTextField(
@@ -1085,7 +1152,7 @@ private fun WebDavFormPage(
             onValueChange = { pass = it },
             label = {
                 Text(
-                    if (existing == null) {
+                    if (existing == null || separate) {
                         composeStringResource(R.string.addsrc_password_new)
                     } else {
                         composeStringResource(R.string.addsrc_password_edit)
@@ -1128,19 +1195,28 @@ private fun WebDavFormPage(
             Switch(checked = insecureTls, onCheckedChange = { insecureTls = it })
         }
 
+        if (separate) {
+            Text(
+                composeStringResource(R.string.addsrc_changed_account),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
         Spacer(Modifier.height(16.dp))
         // 测试结果文案在组合期取好（stringResource 是 @Composable，不能在 onClick lambda 里调）。
         val okMsg = composeStringResource(R.string.addsrc_test_ok)
         val failMsg = composeStringResource(R.string.addsrc_test_failed)
         OutlinedButton(
             onClick = {
+                if (!server.valid) return@OutlinedButton
                 val temp = WebDavConnection(
-                    id = connId.orEmpty(),
+                    id = connId.takeUnless { separate }.orEmpty(),
                     name = name,
-                    baseUrl = buildBaseUrl(),
-                    user = user,
-                    // 编辑留空 = 沿用旧密码：直接带旧密文，decryptStored 兼容明文/密文两种形态。
-                    passEnc = pass.ifBlank { existing?.passEnc.orEmpty() },
+                    baseUrl = server.webDavUrl(),
+                    user = user.trim(),
+                    // Never send the prior account's password to a new origin or login.
+                    passEnc = pass.ifBlank { if (separate) "" else existing?.passEnc.orEmpty() },
                     insecureTls = insecureTls,
                 )
                 val attempt = draft.beginTest()
@@ -1154,7 +1230,7 @@ private fun WebDavFormPage(
                     draft.finishTest(attempt, result)
                 }
             },
-            enabled = host.isNotBlank() && validSourcePort(port) && !testing,
+            enabled = server.valid && !testing,
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (testing && !EinkMotion.isAnimationOff) {
@@ -1185,17 +1261,25 @@ private fun WebDavFormPage(
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {
-                    val baseUrl = buildBaseUrl()
-                    val id = if (connId == null) {
+                    if (!server.valid) return@Button
+                    val baseUrl = server.webDavUrl()
+                    val id = if (connId == null || separate) {
                         WebDavConnectionStore.add(name, baseUrl, user, pass, insecureTls).id
                     } else {
-                        WebDavConnectionStore.update(connId, name, baseUrl, user, pass, insecureTls)
+                        if (existing == null ||
+                            !WebDavConnectionStore.update(existing, name, baseUrl, user, pass, insecureTls)
+                        ) {
+                            draft.invalidateTest(missingMessage)
+                            return@Button
+                        }
                         connId
                     }
                     onSaved(SOURCE_ID_WEBDAV_PREFIX + id)
                 },
-                enabled = host.isNotBlank() && validSourcePort(port),
-            ) { Text(composeStringResource(R.string.action_save)) }
+                enabled = server.valid,
+            ) {
+                Text(composeStringResource(if (separate) R.string.addsrc_save_separate else R.string.action_save))
+            }
         }
     }
 }
@@ -1238,6 +1322,11 @@ private fun SmbFormPage(
         if (norm.isEmpty()) return "" to ""
         return norm.substringBefore('/') to norm.substringAfter('/', "")
     }
+
+    val (share, path) = splitFullPath()
+    val number = port.trim().toIntOrNull() ?: SmbConnection.DEFAULT_PORT
+    val form = SmbConnectionStore.temp(name, host, number, share, path, domain, user, pass)
+    val separate = existing != null && !existing.canEditInPlace(form)
 
     Column(
         modifier = Modifier
@@ -1355,6 +1444,13 @@ private fun SmbFormPage(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (separate) {
+            Text(
+                composeStringResource(R.string.addsrc_changed_account),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -1362,7 +1458,7 @@ private fun SmbFormPage(
             onValueChange = { pass = it },
             label = {
                 Text(
-                    if (existing == null) {
+                    if (existing == null || separate) {
                         composeStringResource(R.string.addsrc_password_new)
                     } else {
                         composeStringResource(R.string.addsrc_password_edit)
@@ -1399,27 +1495,10 @@ private fun SmbFormPage(
         val resetMsg = composeStringResource(R.string.smb_conn_reset)
         OutlinedButton(
             onClick = {
-                val (share, path) = splitFullPath()
-                val temp = SmbConnectionStore.temp(
-                    name = name,
-                    host = host,
-                    port = port.trim().toIntOrNull() ?: SmbConnection.DEFAULT_PORT,
-                    share = share,
-                    path = path,
-                    domain = domain,
-                    user = user,
-                    // 编辑留空 = 沿用旧密码：直接带旧密文（decryptStored 兼容明文/密文两种形态）。
-                    pass = pass.ifBlank { existing?.passEnc.orEmpty() },
-                )
                 val attempt = draft.beginTest()
                 scope.launch {
                     val result = try {
-                        // SY: 未填共享 = 枚举全部共享（srvsvc RPC）；填了 = 列该共享/起始目录。
-                        if (temp.share.isBlank()) {
-                            SmbBrowse.listShares(temp, WebDavCredentialCrypto.decryptStored(temp.passEnc))
-                        } else {
-                            SmbBrowse.list(temp, WebDavCredentialCrypto.decryptStored(temp.passEnc), temp.path)
-                        }
+                        SmbBrowse.testConnection(form, existing)
                         okMsg
                     } catch (e: Throwable) {
                         if (smbIsConnectionReset(e)) resetMsg else (e.message ?: failMsg)
@@ -1459,17 +1538,15 @@ private fun SmbFormPage(
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {
-                    val (share, path) = splitFullPath()
-                    val number = port.trim().toIntOrNull() ?: SmbConnection.DEFAULT_PORT
                     val id = if (connId == null) {
-                        SmbConnectionStore.add(name, host, number, share, path, domain, user, pass).id
+                        SmbConnectionStore.add(form.name, form.host, number, share, path, form.domain, form.user, form.passEnc).id
                     } else {
-                        SmbConnectionStore.update(connId, name, host, number, share, path, domain, user, pass)
+                        existing?.let { SmbConnectionStore.update(it, form) }
                     }
                     if (id == null) draft.invalidateTest(missingSource) else onSaved(SOURCE_ID_SMB_PREFIX + id)
                 },
                 enabled = host.isNotBlank() && validSourcePort(port),
-            ) { Text(composeStringResource(R.string.action_save)) }
+            ) { Text(composeStringResource(if (separate) R.string.addsrc_save_separate else R.string.action_save)) }
         }
     }
 }
@@ -1490,10 +1567,7 @@ private fun KomgaFormPage(
 
     val draft = rememberSourceDraft()
     var name by draft.field("name", existing?.name.orEmpty())
-    var useHttps by draft.flag("useHttps", parsed.scheme == "https")
-    var host by draft.field("host", parsed.host)
-    var port by draft.field("port", parsed.port)
-    var path by draft.field("path", parsed.path)
+    val server = remember(draft, parsed) { HttpSourceFields(draft, parsed) }
     // 认证方式二选一：切换只切换显示哪组输入框，两组已输入的凭据均保留。
     var authType by draft.authType(existing?.authType ?: prefs.authType)
     var username by draft.field("username", existing?.username.orEmpty())
@@ -1504,8 +1578,7 @@ private fun KomgaFormPage(
     val testing = draft.testing
 
     fun buildConn(): KomgaConnection {
-        val scheme = if (useHttps) "https" else "http"
-        val baseUrl = komgaBaseUrl(scheme, host, port, path)
+        val baseUrl = server.komgaUrl()
         return KomgaConnection(
             id = connId ?: java.util.UUID.randomUUID().toString(),
             name = komgaDisplayName(name, baseUrl),
@@ -1532,48 +1605,9 @@ private fun KomgaFormPage(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        FieldLabel(composeStringResource(R.string.addsrc_server))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SingleChoiceSegmentedButtonRow(Modifier.width(132.dp)) {
-                SegmentedButton(
-                    selected = !useHttps,
-                    onClick = {
-                        useHttps = false
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    icon = {},
-                ) { Text("HTTP", style = MaterialTheme.typography.bodySmall) }
-                SegmentedButton(
-                    selected = useHttps,
-                    onClick = {
-                        useHttps = true
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    icon = {},
-                ) { Text("HTTPS", style = MaterialTheme.typography.bodySmall) }
-            }
-            Spacer(Modifier.width(8.dp))
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                placeholder = { Text("komga.example.com") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        SourceServerFields(server, "komga.example.com")
 
-        SourcePortField(port, if (useHttps) "443" else "80") {
-            port = it
-        }
-
-        OutlinedTextField(
-            value = path,
-            onValueChange = { path = it },
-            label = { Text(composeStringResource(R.string.komga_base_path)) },
-            placeholder = { Text("/komga") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        )
+        SourcePathField(server, label = composeStringResource(R.string.komga_base_path), hint = "/komga")
 
         FieldLabel(composeStringResource(R.string.addsrc_auth_type))
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -1650,6 +1684,7 @@ private fun KomgaFormPage(
         val failMsg = composeStringResource(R.string.addsrc_test_failed)
         OutlinedButton(
             onClick = {
+                if (!server.valid) return@OutlinedButton
                 val conn = buildConn()
                 val attempt = draft.beginTest()
                 scope.launch {
@@ -1660,7 +1695,7 @@ private fun KomgaFormPage(
                     ))
                 }
             },
-            enabled = host.isNotBlank() && validSourcePort(port) && !testing,
+            enabled = server.valid && !testing,
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (testing && !EinkMotion.isAnimationOff) {
@@ -1691,6 +1726,7 @@ private fun KomgaFormPage(
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {
+                    if (!server.valid) return@Button
                     val conn = buildConn()
                     val wasActive = existing?.selectionId == prefs.activeConnectionId
                     prefs.saveConnection(conn)
@@ -1704,7 +1740,7 @@ private fun KomgaFormPage(
                         onSavedInactive(conn.shelfId)
                     }
                 },
-                enabled = host.isNotBlank() && validSourcePort(port),
+                enabled = server.valid,
             ) { Text(composeStringResource(R.string.action_save)) }
         }
     }
@@ -1715,11 +1751,12 @@ private fun KomgaFormPage(
 @Composable
 private fun LocalFormPage(
     manageTick: Int,
-    localDir: UniFile?,
     onPickLocalFolder: () -> Unit,
     onManageAccess: () -> Unit,
     onDone: () -> Unit,
 ) {
+    val root = rememberLocalRoot(manageTick)
+    val localDir = root?.directory
     // 已授予 MANAGE_EXTERNAL_STORAGE：浏览根恒为内部存储、localSourceRoot 被忽略（与主界面一致）。
     val manageGranted = remember(manageTick) {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
@@ -1746,7 +1783,9 @@ private fun LocalFormPage(
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                text = localDir?.filePath ?: composeStringResource(R.string.addsrc_root_none),
+                text = localDir?.filePath ?: composeStringResource(
+                    if (root == null) R.string.local_resolving_folder else R.string.addsrc_root_none,
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fillMaxWidth()
                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
@@ -1801,23 +1840,7 @@ private fun restartMainFlow(context: android.content.Context) {
 
 // ------------------------------------------------------------ 115 表单页
 
-/**
- * Komiho: 115 连接表单。
- *
- * **两个令牌都要**（与 Simple 115 的 OpenAPI 接入完全一致，那边已把坑踩透）：
- *  - `access_token`：api.oplist.org 页面上与 refresh_token 一起给出，**可留空**，有效期约 2 小时；
- *  - `refresh_token`：**必填**，一次性 —— 每刷新一次，旧的那份立即作废。
- *
- * 核心规则：**填了 access_token 就绝不刷新**。只有 access_token 缺失或过期时才拿
- * refresh_token 去换新；否则每次保存/启动都刷一次，会撞 115 的「刷新令牌过于频繁」
- * （40140117），还白扔掉一个有效的 refresh_token。
- *
- * 保存策略：
- *  - 两个都填 → 落库后**直接用 access_token** 列一次根目录验证（不触发刷新）；
- *  - 只填 refresh_token → 落库但**不发任何请求**，首次浏览时才换 access_token；
- *  - 验证失败**不回滚删除**：万一刷新已经发生过，删掉连接会把刚换到的新令牌一起丢掉，
- *    而用户手里那份旧的已经作废，等于彻底无解。
- */
+/** Keep the current grant until both account and directory are verified with the new access token. */
 @Composable
 private fun Cloud115FormPage(
     connId: String?,
@@ -1832,95 +1855,60 @@ private fun Cloud115FormPage(
     val draft = rememberSourceDraft()
     var name by draft.field("name", existing?.name.orEmpty())
     var rootCid by draft.field("rootCid", existing?.rootCid ?: "0")
-    // 两个都**不回显**（密码框留空 = 不修改）：既避免把运行期已换新的令牌又写回旧值，
-    // 也避免在界面上暴露令牌明文。
     var accessToken by draft.field("accessToken", "")
     var token by draft.field("token", "")
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var messageIsError by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<Int?>(null) }
 
-    val openTokenPage: () -> Unit = {
+    fun openTokenPage() {
         val intent = android.content.Intent(
             android.content.Intent.ACTION_VIEW,
             android.net.Uri.parse("https://api.oplist.org"),
         )
-        runCatching { context.startActivity(intent) }
-            .onFailure {
-                message = "无法打开浏览器，请手动访问 https://api.oplist.org"
-                messageIsError = true
-            }
+        runCatching { context.startActivity(intent) }.onFailure { error = R.string.cloud115_browser_error }
     }
 
     fun save() {
         if (busy) return
-        val at = accessToken.trim()
-        val rt = token.trim()
-        // 「填了新的 refresh_token」= 重新授权，这时 access_token 必然也是新的 → 必须一起填。
-        // 只填 refresh_token 会导致首次使用时拿它去换 access_token，而它是一次性的，
-        // 换的那一下就把手里这份消耗掉了，后续一旦失败就彻底无解。
-        val needBoth = existing == null || rt.isNotBlank()
-        if (needBoth && (at.isBlank() || rt.isBlank())) {
-            message = "请把 access_token 和 refresh_token 一起填上（两个都在 api.oplist.org 页面上）"
-            messageIsError = true
+        if (connId != null && existing == null) {
+            error = R.string.source_cloud115_missing
             return
         }
+        val at = accessToken.trim()
+        val rt = token.trim()
+        if (!Cloud115ConnectionStore.validAuthorization(existing != null, at, rt)) {
+            error = R.string.cloud115_both_required
+            return
+        }
+        val folder = rootCid
+        val label = name
         busy = true
-        message = null
+        error = null
         scope.launch {
-            var savedId: String? = null
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    // access_token 约 2 小时有效期，留 10 分钟余量（与 Simple 115 同口径）。
-                    val expiresAt = if (at.isNotBlank()) {
-                        System.currentTimeMillis() + 110 * 60_000L
-                    } else {
-                        0L
-                    }
-                    val id = if (existing == null) {
-                        Cloud115ConnectionStore.add(name, rootCid, rt, at, expiresAt).id
-                    } else {
-                        Cloud115ConnectionStore.update(existing.id, name, rootCid, rt, at, expiresAt)
-                        existing.id
-                    }
-                    savedId = id
-                    // 取账号 id 作为跨设备标识（章节 URL 主键）。
-                    // 新增、或这次换了 refresh_token（可能是另一个账号）时都要重新取。
-                    val knownUserId = Cloud115ConnectionStore.get(id)?.userId.orEmpty()
-                    if (knownUserId.isBlank() || rt.isNotBlank()) {
-                        val user = Cloud115Api.userInfoBlocking(id)
-                        Cloud115ConnectionStore.update(
-                            id = id,
-                            name = name,
-                            rootCid = rootCid,
-                            refreshToken = "",
-                            userId = user.userId,
-                        )
-                    }
-                    // 只在「手上有新鲜 access_token」时验证 —— 这样保存永远不会消耗 refresh_token。
-                    val usable = Cloud115ConnectionStore.get(id)?.isAccessUsable() == true
-                    if (usable) Cloud115Api.testConnection(id)
-                    usable
+            try {
+                val owner = if (at.isBlank()) null else withContext(Dispatchers.IO) {
+                    Cloud115Api.verifyAccount(at, folder)
                 }
-            }
-            busy = false
-            outcome.onSuccess { verified ->
-                if (!verified) {
+                val id = withContext(Dispatchers.IO) {
+                    ensureActive()
+                    Cloud115ConnectionStore.saveForm(existing, label, folder, at, rt, owner)
+                }
+                if (owner != null) Cloud115Api.invalidateCache(id)
+                if (existing != null && id != existing.id) {
                     android.widget.Toast.makeText(
                         context,
-                        "已保存；首次浏览时会自动换取访问令牌",
+                        R.string.cloud115_separate,
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                 }
-                onSaved(SOURCE_ID_CLOUD115_PREFIX + requireNotNull(savedId))
-            }.onFailure { e ->
-                // 连接已落库且**不删**（可能已刷新过令牌）；提示后就回列表，用户可点编辑重填。
-                android.widget.Toast.makeText(
-                    context,
-                    "已保存，但验证失败：" + (e.message ?: "未知错误"),
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-                savedId?.let { onSaved(SOURCE_ID_CLOUD115_PREFIX + it) }
+                onSaved(SOURCE_ID_CLOUD115_PREFIX + id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Neither raw API replies nor tokens belong in errors shown on the form.
+                error = R.string.cloud115_save_failed
+            } finally {
+                busy = false
             }
         }
     }
@@ -1932,38 +1920,40 @@ private fun Cloud115FormPage(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = "115 网盘（开放平台 OpenAPI）",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(composeStringResource(R.string.onboarding_cloud115), style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("来源名称") },
+            label = { Text(composeStringResource(R.string.addsrc_name)) },
+            enabled = !busy,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = rootCid,
-            onValueChange = { input -> rootCid = input.filter { it.isDigit() } },
-            label = { Text("根目录 ID（0 = 根目录）") },
+            onValueChange = { input ->
+                rootCid = input.filter { it.isDigit() }
+                error = null
+            },
+            label = { Text(composeStringResource(R.string.cloud115_root)) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            enabled = !busy,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            composeStringResource(if (existing == null) R.string.cloud115_pair else R.string.cloud115_edit),
+            style = MaterialTheme.typography.bodySmall,
         )
         OutlinedTextField(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             value = accessToken,
-            onValueChange = { accessToken = it },
-            label = {
-                Text(
-                    if (existing == null) {
-                        "access_token（必填，约 2 小时过期）"
-                    } else {
-                        "access_token（不修改则留空；换了 refresh_token 时必须一起填）"
-                    },
-                )
+            onValueChange = {
+                accessToken = it
+                error = null
             },
+            label = { Text("access_token") },
+            enabled = !busy,
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
@@ -1971,42 +1961,29 @@ private fun Cloud115FormPage(
         OutlinedTextField(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             value = token,
-            onValueChange = { token = it },
-            label = {
-                Text(
-                    if (existing == null) {
-                        "refresh_token（必填，一次性）"
-                    } else {
-                        "refresh_token（留空 = 不修改）"
-                    },
-                )
+            onValueChange = {
+                token = it
+                error = null
             },
+            label = { Text("refresh_token") },
+            enabled = !busy,
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedButton(onClick = openTokenPage, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text("获取令牌（打开 api.oplist.org）")
+        OutlinedButton(onClick = ::openTokenPage, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Text(composeStringResource(R.string.cloud115_get_grant))
         }
         Text(
-            text = "在 api.oplist.org 选择 115 并勾选「使用 OpenList 提供的参数」，扫码后页面会同时给出 " +
-                "Access Token 和 Refresh Token —— 填写授权时请把两个一起填上。填了 access_token 就不会去刷新，" +
-                "也就不会提前消耗 refresh_token。之后 access_token 过期（约 2 小时），程序会自动用 " +
-                "refresh_token 换新并保存，不需要你再来填。\n" +
-                "注意：refresh_token 是一次性的，同一份不要同时给 OpenList 和本程序用 —— " +
-                "谁先刷新，另一边的就作废了。",
+            text = composeStringResource(R.string.cloud115_help),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        message?.let {
+        error?.let {
             Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (messageIsError) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
+                text = composeStringResource(it),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
             )
         }
         Row(
@@ -2024,7 +2001,7 @@ private fun Cloud115FormPage(
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     }
                 } else {
-                    Text("保存")
+                    Text(composeStringResource(R.string.action_save))
                 }
             }
         }

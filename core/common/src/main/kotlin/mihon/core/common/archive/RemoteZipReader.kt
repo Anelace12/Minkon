@@ -93,14 +93,14 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
         }
         if (hasEncrypted) {
             wrongPassword = if (passwordBytes == null) {
-                logcat(LogPriority.INFO) { "[RemoteZip] 加密包无已存密码 → 弹框 entry=${parsed.third?.name}" }
+                logcat(LogPriority.INFO) { "[RemoteZip] 加密包无已存密码 → 弹框" }
                 null // 无密码 → 阅读器弹密码输入框
             } else {
                 // hasEncrypted=true 必有加密条目（parseCentralDirectory 保证），null 仅是穷尽性防御
                 val probe = parsed.third ?: throw RemoteZipUnsupportedException("内部错误：加密标记为真但无加密条目")
                 val ok = validatePassword(probe)
                 logcat(LogPriority.INFO) {
-                    "[RemoteZip] 密码校验=${if (ok) "通过" else "失败"} entry=${probe.name} " +
+                    "[RemoteZip] 密码校验=${if (ok) "通过" else "失败"} " +
                         "method=${probe.method} bit3=${probe.useTimeCheckByte} " +
                         "compSize=${probe.compSize} uncompSize=${probe.uncompSize}"
                 }
@@ -431,9 +431,8 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
             // 密码错（构造期校验漏网的 1/256）：抛密码异常而非普通 IO 错，语义正确，
             // 渲染层识别后直接弹密码框（submitArchivePassword 兜底当前章整章重载）
             logcat(LogPriority.WARN) {
-                "[RemoteZip] 读页期 ZipCrypto 校验不符 name=${e.name} method=${e.method} " +
-                    "bit3=${e.useTimeCheckByte} checkByte=${e.checkByte} " +
-                    "plain=${raw[11].toInt() and 0xFF} compSize=${e.compSize}"
+                "[RemoteZip] 读页期 ZipCrypto 校验不符 method=${e.method} " +
+                    "bit3=${e.useTimeCheckByte} compSize=${e.compSize}"
             }
             throw ArchivePasswordException(wrongPassword = true)
         }
@@ -460,9 +459,7 @@ class RemoteZipReader(private val source: RandomAccessSource) : ArchiveHandle {
             (derived[2 * keyLen + 1].toInt() and 0xFF) != (storedVer.second and 0xFF)
         ) {
             logcat(LogPriority.WARN) {
-                "[RemoteZip] 读页期 AES passVer 不符 name=${e.name} strength=${e.aesStrength} " +
-                    "stored=(${storedVer.first and 0xFF},${storedVer.second and 0xFF}) " +
-                    "derived=(${derived[2 * keyLen].toInt() and 0xFF},${derived[2 * keyLen + 1].toInt() and 0xFF})"
+                "[RemoteZip] 读页期 AES passVer 不符 strength=${e.aesStrength}"
             }
             throw ArchivePasswordException(wrongPassword = true)
         }

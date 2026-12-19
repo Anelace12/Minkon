@@ -20,7 +20,7 @@ class EntryTabSnapshotsTest {
     fun homeRestoresOnlyVisibleSectionsForTheRequestedAccountAndLimit(@TempDir folder: File) = runTest {
         val disk = TabSnapshotDisk(folder)
         val cache = TabDataCache<HomeQuery, HomeSectionContent>(this, 8)
-        val saved = HomeShelfSnapshot(42, listOf(BookDto("b", "Book")), emptyList())
+        val saved = HomeShelfSnapshot(System.currentTimeMillis(), listOf(BookDto("b", "Book")), emptyList())
         disk.write("alice", "home-v1-ContinueReading-5", HomeShelfSnapshot.serializer(), saved)
         disk.write("alice", "home-v1-OnDeck-5", HomeShelfSnapshot.serializer(), saved)
         val query = HomeQuery("alice", HomeSection.ContinueReading, 5)
@@ -40,6 +40,23 @@ class EntryTabSnapshotsTest {
         cache.load(query, 1) { refreshed }
         restoreHomeSections(cache, disk, "alice", visible, 5, 0)
         assertEquals(refreshed, cache.current(query, 1))
+    }
+
+    @Test
+    fun oldHomeKeepsItsBooksWhileVisibleRefreshRetries(@TempDir folder: File) = runTest {
+        val disk = TabSnapshotDisk(folder)
+        val cache = TabDataCache<HomeQuery, HomeSectionContent>(this, 8)
+        val saved = HomeShelfSnapshot(42, listOf(BookDto("b", "Book")), emptyList())
+        val query = HomeQuery("alice", HomeSection.ContinueReading, 5)
+        disk.write("alice", "home-v1-ContinueReading-5", HomeShelfSnapshot.serializer(), saved)
+        restoreHomeSections(cache, disk, "alice", listOf(query.section), 5, 0)
+        assertEquals(saved.staleContent(), cache.peek(query))
+        assertEquals(null, cache.current(query, 0))
+        assertTrue(runCatching { cache.load(query, 0) { error("offline") } }.isFailure)
+        assertEquals(saved.staleContent(), cache.peek(query))
+        val updated = HomeSectionContent(revision = 0, requestedAt = System.currentTimeMillis())
+        assertEquals(updated, cache.load(query, 0) { updated })
+        assertEquals(updated, cache.load(query, 0) { error("duplicate request") })
     }
 
     @Test fun legacyRecentSnapshotRetainsBooksWithoutClaimingTimestampAccuracy() {

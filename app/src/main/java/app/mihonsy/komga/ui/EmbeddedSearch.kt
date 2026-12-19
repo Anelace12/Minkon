@@ -4,7 +4,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -22,11 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +37,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -61,12 +56,13 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.EinkMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import tachiyomi.presentation.core.components.CombinedCircularProgressIndicator
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 // ---------- Search tab ----------
+
+private fun AuthorDto.filterLabel() = if (role.isNullOrBlank()) name else "$name ($role)"
 
 private val SearchAuthorsSaver = androidx.compose.runtime.saveable.listSaver<List<AuthorDto>, String>(
     save = { authors -> authors.flatMap { listOf(it.name, it.role.orEmpty()) } },
@@ -92,7 +88,6 @@ internal fun EmbeddedSearch(
     onFocusRequested: () -> Unit,
     onSeriesClick: (String) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val searchFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -110,11 +105,6 @@ internal fun EmbeddedSearch(
     var query by rememberSaveable { mutableStateOf("") }
     var selTags by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var selAuthors by rememberSaveable(stateSaver = SearchAuthorsSaver) { mutableStateOf<List<AuthorDto>>(emptyList()) }
-    var allTags by remember { mutableStateOf<List<String>>(emptyList()) }
-    var allAuthors by remember { mutableStateOf<List<AuthorDto>>(emptyList()) }
-    var tagsOpen by remember { mutableStateOf(false) }
-    var authorsOpen by remember { mutableStateOf(false) }
-
     val hasFilter = selTags.isNotEmpty() || selAuthors.isNotEmpty()
     val hasCriteria = query.isNotBlank() || hasFilter
     val einkPref = remember { Injekt.get<UiPreferences>().einkMode }
@@ -202,88 +192,49 @@ internal fun EmbeddedSearch(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box {
-                FilterChip(
-                    selected = tagsOpen,
-                    onClick = {
-                        tagsOpen = true
-                        if (allTags.isEmpty()) {
-                            scope.launch { allTags = runCatching { client.getSeriesTags(searchScope.libraryId) }.getOrDefault(emptyList()) }
-                        }
-                    },
-                    label = { Text(composeStringResource(R.string.filter_tags) + if (selTags.isNotEmpty()) " (${selTags.size})" else "") },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                )
-                DropdownMenu(expanded = tagsOpen, onDismissRequest = { tagsOpen = false }) {
-                    if (allTags.isEmpty()) {
-                        DropdownMenuItem(text = { Text(composeStringResource(R.string.no_match_results)) }, onClick = { tagsOpen = false })
-                    }
-                    allTags.forEach { t ->
-                        val checked = selTags.contains(t)
-                        DropdownMenuItem(
-                            text = { Text(t) },
-                            trailingIcon = { if (checked) Icon(Icons.Filled.Check, contentDescription = null) },
-                            onClick = { selTags = if (checked) selTags - t else selTags + t },
-                        )
-                    }
-                }
-            }
-
-            Box {
-                FilterChip(
-                    selected = authorsOpen,
-                    onClick = {
-                        authorsOpen = true
-                        if (allAuthors.isEmpty()) {
-                            scope.launch { allAuthors = runCatching { client.getSeriesAuthors(searchScope.libraryId) }.getOrDefault(emptyList()) }
-                        }
-                    },
-                    label = { Text(composeStringResource(R.string.filter_authors) + if (selAuthors.isNotEmpty()) " (${selAuthors.size})" else "") },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                )
-                DropdownMenu(expanded = authorsOpen, onDismissRequest = { authorsOpen = false }) {
-                    if (allAuthors.isEmpty()) {
-                        DropdownMenuItem(text = { Text(composeStringResource(R.string.no_match_results)) }, onClick = { authorsOpen = false })
-                    }
-                    allAuthors.forEach { a ->
-                        val checked = selAuthors.contains(a)
-                        DropdownMenuItem(
-                            text = { Text(if (a.role.isNullOrBlank()) a.name else "${a.name} (${a.role})") },
-                            trailingIcon = { if (checked) Icon(Icons.Filled.Check, contentDescription = null) },
-                            onClick = { selAuthors = if (checked) selAuthors - a else selAuthors + a },
-                        )
-                    }
-                }
-            }
+            SearchFilterPicker(
+                title = composeStringResource(R.string.filter_tags),
+                selected = selTags,
+                fetch = { client.getSeriesTags(searchScope.libraryId) },
+                label = { it },
+                onApply = { selTags = it },
+            )
+            SearchFilterPicker(
+                title = composeStringResource(R.string.filter_authors),
+                selected = selAuthors,
+                fetch = { client.getSeriesAuthors(searchScope.libraryId) },
+                label = { it.filterLabel() },
+                onApply = { selAuthors = it },
+            )
         }
 
-        // ── Selected filter chips (removable) ──
         if (hasFilter) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                selTags.forEach { t ->
-                    FilterChip(
-                        selected = true,
-                        onClick = { selTags = selTags - t },
-                        label = { Text(t) },
-                        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.clear)) },
-                    )
-                }
-                selAuthors.forEach { a ->
-                    FilterChip(
-                        selected = true,
-                        onClick = { selAuthors = selAuthors - a },
-                        label = { Text(if (a.role.isNullOrBlank()) a.name else "${a.name} (${a.role})") },
-                        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.clear)) },
-                    )
+                LazyRow(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(selTags) { tag ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { selTags = selTags - tag },
+                            label = { Text(tag) },
+                            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.clear)) },
+                        )
+                    }
+                    items(selAuthors) { author ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { selAuthors = selAuthors - author },
+                            label = { Text(author.filterLabel()) },
+                            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.clear)) },
+                        )
+                    }
                 }
                 TextButton(onClick = {
-                    selTags = emptyList(); selAuthors = emptyList()
+                    selTags = emptyList()
+                    selAuthors = emptyList()
                 }) { Text(composeStringResource(R.string.filter_clear)) }
             }
         }

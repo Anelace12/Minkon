@@ -46,7 +46,14 @@ object SmbConnectionStore {
         val user: String,
         val passEnc: String,
         val awaitsLogin: Boolean = false,
+        val origin: String = "",
     ) {
+        fun toPublic() = SmbConnection(
+            id = id, name = name, host = host, port = port,
+            share = share, path = path, domain = domain, user = user,
+            passEnc = passEnc, awaitsLogin = awaitsLogin,
+        )
+
         fun edited(
             name: String,
             host: String,
@@ -67,16 +74,14 @@ object SmbConnectionStore {
                 user = user.trim(),
                 passEnc = passEnc,
             )
-            val sameEndpoint = this.host.equals(next.host, ignoreCase = true) &&
-                this.port == next.port && this.share.equals(next.share, ignoreCase = true) &&
-                this.domain.equals(next.domain, ignoreCase = true)
-            // Only a redacted backup can bind its existing chapter URLs to a first login.
-            // A normal guest account already owns its history, even with an empty password.
             val pending = awaitsLogin && this.user.isEmpty() && this.passEnc.isEmpty()
-            val keepId = sameEndpoint && if (pending) this.path == next.path else this.user == next.user
+            val keepId = toPublic().canEditInPlace(next.toPublic())
+            val stillPending = pending && keepId && next.user.isEmpty() && next.passEnc.isEmpty()
             return next.copy(
                 id = if (keepId) id else newId(),
-                awaitsLogin = pending && keepId && next.user.isEmpty() && next.passEnc.isEmpty(),
+                passEnc = if (keepId && passEnc.isBlank()) this.passEnc else passEnc,
+                awaitsLogin = stillPending,
+                origin = if (keepId && (!pending || stillPending)) origin else "",
             )
         }
     }
@@ -100,6 +105,17 @@ object SmbConnectionStore {
 
     private fun saveLocked(list: List<StoredConnection>) {
         runBlocking { prefs.getString(key, "[]").set(json.encodeToString(list)) }
+    }
+
+    /** Label a source only on its first redacted export, under the normal edit lock. */
+    internal fun backupSnapshot(createOrigin: Boolean, stored: Preference<String> = prefs.getString(key, "[]")): String = synchronized(lock) {
+        val raw = stored.get()
+        if (!createOrigin) return@synchronized raw
+        val list = json.decodeFromString<List<StoredConnection>>(raw)
+        if (list.none { !it.awaitsLogin && it.origin.isEmpty() }) return@synchronized raw
+        json.encodeToString(list.map {
+            if (it.awaitsLogin || it.origin.isNotEmpty()) it else it.copy(origin = UUID.randomUUID().toString())
+        }).also(stored::set)
     }
 
     /** 全部连接（passEnc 为密文形态，取明文用 [resolve]）。 */
@@ -134,32 +150,29 @@ object SmbConnectionStore {
         conn.toPublic()
     }
 
-    fun update(
-        id: String,
-        name: String,
-        host: String,
-        port: Int,
-        share: String,
-        path: String,
-        domain: String,
-        user: String,
-        pass: String,
-    ): String? = synchronized(lock) {
+    internal fun update(existing: SmbConnection, form: SmbConnection): String? = synchronized(lock) {
         val list = loadLocked()
-        val idx = list.indexOfFirst { it.id == id }
-        if (idx < 0) return null
-        val old = list[idx]
-        val updated = old.edited(
-            name, host, port, share, path, domain, user,
-            // 密码留空 = 不修改旧密码（编辑框避免每次回显解密密码）
-            passEnc = if (pass.isBlank()) old.passEnc else WebDavCredentialCrypto.encrypt(pass),
-        )
-        list[idx] = updated
+        val updated = applyEdit(list, existing, form) ?: return null
         saveLocked(list)
-        if (updated.id != old.id || updated.user != old.user || pass.isNotBlank()) {
-            SmbSessionManager.invalidateById(old.id)
+        if (updated.id == existing.id && (updated.user != existing.user || updated.passEnc != existing.passEnc)) {
+            SmbSessionManager.invalidateById(existing.id)
         }
         updated.id
+    }
+
+    internal fun applyEdit(
+        list: MutableList<StoredConnection>,
+        existing: SmbConnection,
+        form: SmbConnection,
+    ): StoredConnection? {
+        val index = list.indexOfFirst { it.id == existing.id }
+        if (index < 0 || list[index].toPublic() != existing) return null
+        val updated = list[index].edited(
+            form.name, form.host, form.port, form.share, form.path, form.domain, form.user,
+            passEnc = if (form.passEnc.isBlank()) "" else WebDavCredentialCrypto.encrypt(form.passEnc),
+        )
+        if (updated.id == existing.id) list[index] = updated else list.add(updated)
+        return updated
     }
 
     fun remove(id: String): Unit = synchronized(lock) {
@@ -205,9 +218,13 @@ object SmbConnectionStore {
         path = normalizePath(path),
         domain = domain.trim(),
         user = user.trim(),
-        // 编辑留空沿用旧密码的场景：调用方直接传旧密文，decryptStored 兼容明文/密文两种形态。
         passEnc = pass,
     )
+
+    internal fun testPassword(existing: SmbConnection?, form: SmbConnection): String =
+        form.passEnc.ifBlank {
+            existing?.takeIf { it.canEditInPlace(form) }?.let { WebDavCredentialCrypto.decryptStored(it.passEnc) }.orEmpty()
+        }
 
     /**
      * 按章节 URL 取连接的公开信息（不含密码）。UI 路由（「打开文件位置」/启动续读/聚合页分桶）用。
@@ -254,16 +271,5 @@ object SmbConnectionStore {
     private fun normalizePath(raw: String): String =
         raw.trim().replace('\\', '/').trim('/')
 
-    private fun StoredConnection.toPublic() = SmbConnection(
-        id = id,
-        name = name,
-        host = host,
-        port = port,
-        share = share,
-        path = path,
-        domain = domain,
-        user = user,
-        passEnc = passEnc,
-    )
 }
 // SY <--

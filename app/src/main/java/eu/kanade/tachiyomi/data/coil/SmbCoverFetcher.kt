@@ -28,7 +28,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.security.MessageDigest
 
 // SY --> Komiho Phase7: SMB 浏览列表封面 —— 对齐本地模式（LocalCoverFetcher）：
 // 归档拆包取首图、单图文件直接显示、目录列目录取首图（cover 优先，2026-09 对齐本地），
@@ -65,12 +64,9 @@ class SmbCoverFetcher(
         )
     }
 
-    /** 缓存键：v2 前缀（封面规则改 cover 优先作废旧缓存）+ connId + relPath + lastModified（远端文件替换后自动失效）。 */
-    private val cacheKey: String get() = "v2;${data.conn.id};${data.relPath};${data.lastModified}"
-
     private fun cacheFile(): File {
         val dir = File(context.filesDir, BROWSE_DIR).apply { mkdirs() }
-        return File(dir, sha256(cacheKey) + ".jpg")
+        return File(dir, data.cacheKey + ".jpg")
     }
 
     private fun cachedCoverBytes(): ByteArray? {
@@ -88,11 +84,6 @@ class SmbCoverFetcher(
             tmp.writeBytes(bytes)
             if (tmp.renameTo(f)) tmp.delete() else { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
-    }
-
-    private fun sha256(s: String): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     private suspend fun readCoverBytes(): ByteArray? {
@@ -201,11 +192,13 @@ data class SmbCoverData(
     val isPdf: Boolean = false,
     /** Komiho: MOBI/AZW3/AZW 条目封面 = 整本落临时文件 + libmobi 抽「EXTH 封面 / 首图」。 */
     val isMobi: Boolean = false,
-)
+) {
+    internal val cacheKey by lazy { "v3-${conn.cacheKey(relPath)}-$lastModified-$isDir" }
+}
 
 class SmbCoverKeyer : Keyer<SmbCoverData> {
     override fun key(data: SmbCoverData, options: Options): String {
-        return "smb-cover:v2;${data.conn.id};${data.relPath};${data.lastModified}"
+        return "smb-cover:${data.cacheKey}"
     }
 }
 // SY <--

@@ -1,6 +1,7 @@
 package app.mihonsy.komga.data.smb
 
 import kotlinx.serialization.Serializable
+import okio.ByteString.Companion.encodeUtf8
 
 // SY --> Komiho Phase7：SMB 连接 profile。
 //
@@ -30,8 +31,24 @@ data class SmbConnection(
     val user: String = "",
     /** [WebDavCredentialCrypto] 加密后的落盘形态（enc1: 前缀）；空串 = 无密码。 */
     val passEnc: String = "",
+    /** Only profiles restored without credentials may bind a first login to their existing history. */
+    val awaitsLogin: Boolean = false,
 ) {
     fun displayName(): String = if (name.isBlank()) location() else name
+
+    internal fun canEditInPlace(next: SmbConnection): Boolean =
+        host.equals(next.host, ignoreCase = true) && port == next.port &&
+            share.equals(next.share, ignoreCase = true) && domain.equals(next.domain, ignoreCase = true) &&
+            if (awaitsLogin && user.isEmpty() && passEnc.isEmpty()) path == next.path else user == next.user
+
+    // The relative path already includes the configured starting directory. Names and
+    // password rotations don't change which file an account sees at that path.
+    internal fun cacheKey(relPath: String): String {
+        require(id.isNotBlank())
+        return listOf(id, host.lowercase(), port.toString(), share.lowercase(), domain.lowercase(), user, relPath)
+            .joinToString(separator = "", prefix = "smb-v3:") { "${it.length}:$it" }
+            .encodeUtf8().sha256().hex()
+    }
 
     /** `\\host\share\path` 形态，用于列表副标题与日志（不含密码）。 */
     fun location(): String = buildString {

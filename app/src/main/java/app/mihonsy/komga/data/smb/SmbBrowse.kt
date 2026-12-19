@@ -4,6 +4,8 @@ import com.hierynomus.msdtyp.FileTime
 import com.hierynomus.smbj.share.DiskShare
 import eu.kanade.tachiyomi.util.lang.compareToNaturalPinyin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -59,6 +61,23 @@ internal val SMB_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", 
 
 object SmbBrowse {
 
+    // Tests use an anonymous, unpersisted profile. Don't let an earlier successful
+    // login mask a wrong password on the next test, including after rotation.
+    private val testLock = Mutex()
+    internal suspend fun testConnection(form: SmbConnection, existing: SmbConnection?) =
+        withContext(Dispatchers.IO) {
+            require(form.id.isEmpty())
+            testLock.withLock {
+                val password = SmbConnectionStore.testPassword(existing, form)
+                try {
+                    if (form.share.isBlank()) listShares(form, password) else list(form, password, form.path)
+                    Unit
+                } finally {
+                    SmbSessionManager.invalidate(form)
+                }
+            }
+        }
+
     /** 浏览起始路径 = 连接上配置的共享内起始目录（空 = 共享根）。 */
     /**
      * Komiho (2026-11-06): 最近列过的条目（按连接 id 与共享内相对路径）。
@@ -72,13 +91,15 @@ object SmbBrowse {
 
     /** 列目录后顺手记住，供 [cachedEntry] 查。 */
     private fun rememberEntries(connection: SmbConnection, list: List<SmbEntry>) {
+        if (connection.id.isBlank()) return
+        val scope = connection.cacheKey("")
         synchronized(recentEntries) {
-            list.forEach { recentEntries[SmbConnectionStore.toChapterUrl(connection.id, it.path)] = it }
+            list.forEach { recentEntries["$scope/${it.path}"] = it }
         }
     }
 
     fun cachedEntry(connection: SmbConnection, path: String): SmbEntry? = synchronized(recentEntries) {
-        recentEntries[SmbConnectionStore.toChapterUrl(connection.id, path)]
+        recentEntries["${connection.cacheKey("")}/$path"]
     }
 
     fun rootPath(conn: SmbConnection): String = conn.path
@@ -99,19 +120,19 @@ object SmbBrowse {
                 val cost = System.currentTimeMillis() - listStart
                 // 慢 → WARN：release 版日志级别（WARN）会吞掉 INFO，而「慢」正是要取证的现场。
                 if (cost >= SmbSessionManager.SLOW_LOG_MS) {
-                    logcat(LogPriority.WARN) { "[Smb] 列目录 $relPath 完成，${out.size} 项，耗时 ${cost}ms（慢）" }
+                    logcat(LogPriority.WARN) { "[Smb] 列目录完成，${out.size} 项，耗时 ${cost}ms（慢）" }
                 } else {
-                    logcat(LogPriority.INFO) { "[Smb] 列目录 $relPath 完成，${out.size} 项，耗时 ${cost}ms" }
+                    logcat(LogPriority.INFO) { "[Smb] 列目录完成，${out.size} 项，耗时 ${cost}ms" }
                 }
                 out
             } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "[Smb] 列目录 $relPath 失败（${System.currentTimeMillis() - listStart}ms），作废会话重试: ${e.message}" }
+                logcat(LogPriority.WARN) { "[Smb] 列目录失败（${System.currentTimeMillis() - listStart}ms），作废会话重试: ${e.javaClass.simpleName}" }
                 // 会话可能已断（NAS 休眠/换网）：作废后重试一次，仍失败才上抛。
                 SmbSessionManager.invalidate(conn)
                 val retryStart = System.currentTimeMillis()
                 val out = listOnce(conn, password, relPath)
                 rememberEntries(conn, out)
-                logcat(LogPriority.WARN) { "[Smb] 列目录 $relPath 重试成功，${out.size} 项，耗时 ${System.currentTimeMillis() - retryStart}ms" }
+                logcat(LogPriority.WARN) { "[Smb] 列目录重试成功，${out.size} 项，耗时 ${System.currentTimeMillis() - retryStart}ms" }
                 out
             }
         }
@@ -122,7 +143,7 @@ object SmbBrowse {
             try {
                 SmbSessionManager.listShares(conn, password)
             } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "[Smb] 共享枚举失败，作废会话重试: ${e.message}" }
+                logcat(LogPriority.WARN) { "[Smb] 共享枚举失败，作废会话重试: ${e.javaClass.simpleName}" }
                 SmbSessionManager.invalidate(conn)
                 SmbSessionManager.listShares(conn, password)
             }

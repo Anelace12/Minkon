@@ -76,7 +76,7 @@ class RemotePageCache(private val root: File, private val maxBytes: Long) {
             // issue #16：readBytes() 扩容峰值 3～4 倍；本地缓存文件长度已知，精确分配。
             file.inputStream().buffered(64 * 1024).use { it.readAllBytesCompact(file.length()) }
         }
-            .onFailure { logcat(LogPriority.WARN) { "[RemotePageCache] 缓存读取失败，按未命中处理: ${it.message}" } }
+            .onFailure { logcat(LogPriority.WARN) { "[RemotePageCache] 缓存读取失败，按未命中处理: ${it.javaClass.simpleName}" } }
             .getOrNull()
             ?.takeIf { it.isNotEmpty() }
     }
@@ -88,7 +88,7 @@ class RemotePageCache(private val root: File, private val maxBytes: Long) {
         try {
             writeArchiveCacheFile(file, bytes.size.toLong()) { it.write(bytes) }
         } catch (error: IOException) {
-            logcat(LogPriority.WARN) { "[RemotePageCache] 缓存写入失败: ${error.message}" }
+            logcat(LogPriority.WARN) { "[RemotePageCache] 缓存写入失败: ${error.javaClass.simpleName}" }
             return
         } catch (_: SecurityException) {
             return

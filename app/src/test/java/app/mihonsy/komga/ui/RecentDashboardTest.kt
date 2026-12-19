@@ -3,6 +3,7 @@ package app.mihonsy.komga.ui
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import app.mihonsy.komga.data.KomgaAuthException
@@ -70,6 +71,45 @@ class RecentDashboardTest {
         assertNull(current.atOpeningPosition(Position(8), remotePage = 8).serverPage)
         assertNull(current.atOpeningPosition(Position(3), remotePage = null).serverPage)
         assertNull(dashboardLayout(mapOf("a" to listOf(current.copy(completed = true)))).featured)
+    }
+
+    @Test fun onlyTheConfirmedUploadRemovesItsOldServerPage() {
+        val local = Position(8)
+        val pending = BookProgress(baseline = Position(6), pending = local)
+        val displayed = row("book", 1, 5, 64).copy(upload = local, checking = local)
+            .atOpeningPosition(local, remotePage = 6)
+        assertEquals(6, displayed.visibleServerPage(null))
+        assertEquals(6, displayed.visibleServerPage(pending))
+        assertEquals(6, displayed.visibleServerPage(pending.copy(sending = local)))
+        assertEquals(6, displayed.visibleServerPage(BookProgress(baseline = Position(9))))
+        assertEquals(6, displayed.visibleServerPage(BookProgress(baseline = local, catalogOnly = true)))
+        assertEquals(28, displayed.visibleServerPage(pending.copy(conflict = Position(28))))
+        assertNull(displayed.visibleServerPage(BookProgress(baseline = local)))
+        assertEquals(7, displayed.page)
+    }
+
+    @Test fun aNewServerDifferenceSurvivesAnEarlierAcknowledgement() {
+        val local = Position(8)
+        val done = BookProgress(baseline = local)
+        val pending = BookProgress(baseline = Position(6), pending = local)
+        for (snapshot in listOf(done, pending)) {
+            val displayed = row("book", 1, 27, 64).copy(checking = snapshot.pending)
+                .atOpeningPosition(local, remotePage = 28)
+            assertEquals(28, displayed.visibleServerPage(done))
+        }
+        // Another device can deliberately return the book to the old page as well.
+        val reread = row("book", 2, 5, 64)
+            .atOpeningPosition(local, remotePage = 6)
+        assertEquals(6, reread.visibleServerPage(done))
+    }
+
+    @Test fun newConflictSupersedesTheOldPageOnlyForTheEditStillBeingChecked() {
+        val local = Position(8)
+        val conflict = BookProgress(baseline = Position(6), pending = local, conflict = Position(29))
+        val row = row("book", 1, 27, 64).atOpeningPosition(local, remotePage = 28)
+        assertEquals(29, row.copy(checking = local).visibleServerPage(conflict))
+        assertEquals(28, row.copy(checking = Position(10)).visibleServerPage(conflict))
+        assertEquals(28, row.visibleServerPage(conflict))
     }
 
     @Test fun sameBookIdsRequireIndependentDownloadChecksAndARealFile() {

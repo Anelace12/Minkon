@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_review">核对备份</string>
+    <string name="backup_preview_counts">来源 %1$d 个 · 章节 %2$d 章\n阅读记录 %3$d 条 · 书签 %4$d 个 · 分类 %5$d 个</string>
+    <string name="backup_restore_merge">恢复会合并阅读记录和书签，并可能更改本机的来源和设置。</string>
+    <string name="backup_replace_accounts">备份中有 %1$d 个 Komga 账号。恢复后会替换本机的 Komga 账号列表。</string>
+    <string name="backup_review_action">核对内容</string>
+    <string name="backup_restore_action">恢复</string>
+    <string name="backup_restore_complete">已恢复。写入阅读记录 %1$d 条、书签 %2$d 个。</string>
+    <string name="backup_restore_progress">正在恢复备份…</string>
+    <string name="backup_review_error">无法读取此备份，请检查文件格式和密码。</string>
+    <string name="backup_password_retry">无法解锁此备份。请重新输入密码，或取消后检查文件。</string>
+</resources>

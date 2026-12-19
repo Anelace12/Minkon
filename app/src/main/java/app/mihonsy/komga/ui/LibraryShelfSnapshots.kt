@@ -38,8 +38,8 @@ internal data class LibraryShelfQuery(
     suspend fun restore(cache: TabDataCache<String, List<SeriesDto>>, disk: TabSnapshotDisk, revision: Int? = null): List<SeriesDto>? {
         val key = key()
         cache.peek(key)?.let { return it }
-        val saved = disk.read(scope, "series-v1/$key", seriesSerializer) ?: return null
-        cache.seed(key, saved, revision)
+        val saved = disk.readSnapshot(scope, "series-v1/$key", seriesSerializer) ?: return null
+        cache.seed(key, saved.value, revision, saved.checkedAt)
         return cache.peek(key)
     }
 
@@ -80,11 +80,11 @@ internal data class LibraryShelfQuery(
                             onFirstPage(first)
                         }
                     } while (more)
-                    // Compare on the worker thread, and retain the previous list identity on a no-op check.
+                    // A previous write may have failed or exceeded the disk limit. Only an
+                    // atomic replacement can renew the on-disk timestamp, even on a memory hit.
                     val previous = cache.peek(key)
-                    if (previous != null && previous == all) return@withContext previous
                     disk.write(scope, "series-v1/$key", seriesSerializer, all)
-                    all
+                    if (previous == all) previous else all
                 }
             }
         }
@@ -102,8 +102,8 @@ internal suspend fun restoreLibraryDirectory(
     revision: Int? = null,
 ): List<LibraryDto>? {
     cache.peek(scope)?.let { return it }
-    val saved = disk.read(scope, DIRECTORY_KEY, directorySerializer) ?: return null
-    cache.seed(scope, saved, revision)
+    val saved = disk.readSnapshot(scope, DIRECTORY_KEY, directorySerializer) ?: return null
+    cache.seed(scope, saved.value, revision, saved.checkedAt)
     return cache.peek(scope)
 }
 

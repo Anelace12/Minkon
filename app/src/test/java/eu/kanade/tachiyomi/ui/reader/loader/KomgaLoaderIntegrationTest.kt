@@ -14,9 +14,12 @@ import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.RenderedPageProgress
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.resumeScanNeighbours
+import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.resumeWebtoonPage
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -24,13 +27,20 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -42,6 +52,8 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -402,6 +414,335 @@ class KomgaLoaderIntegrationTest {
             loader.recycle()
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun retryRedrawsTheVisiblePageAndItsNeighbourEvenIfTheUiMissedEveryLoadingState() = runTest {
+        val chapter = cachedBook(4, "b")
+        val source = imageSource(mutableListOf())
+        var broken = true
+        coEvery { source.getPageList(any()) } coAnswers {
+            if (broken) throw app.mihonsy.komga.data.KomgaPageListException()
+            pages(4)
+        }
+        // Let transfers finish without dispatching a single UI callback.
+        val io = StandardTestDispatcher(TestCoroutineScheduler())
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val cache = testImageCache()
+        val loader = KomgaPageLoader(chapter, source, cache, dispatcher = io)
+        chapter.pageLoader = loader
+        try {
+            val base = "test/komga://book/test/7"
+            val db = requireNotNull(chapter.chapter.toDomainChapter()).copy(url = base)
+            cache.putPageSnapshot(db, CachedPageList(pages(4), "old", KomgaFileVersion("a")))
+            for (index in 0..1) {
+                cache.putReaderImageToCache("$base/pages/old/$index", "old-$index".toResponseBody(), { it }) {}
+            }
+            val slots = loader.getPages().onEach { it.chapter = chapter }
+            chapter.state = ReaderChapter.State.Loaded(slots)
+            loader.select(1)
+            io.scheduler.runCurrent()
+            assertTrue(slots[2].status is Page.State.Error)
+
+            val progress = RenderedPageProgress()
+            progress.select(slots[1], null)
+            val draws = List(2) { mutableListOf<String>() }
+            for (page in slots.take(2)) {
+                backgroundScope.launch {
+                    page.displayStatus(loader).collectLatest { state ->
+                        if (state == Page.State.Ready) {
+                            draws[page.index] += page.stream!!.invoke().bufferedReader().use { it.readText() }
+                            progress.render(page, null)
+                        }
+                    }
+                }
+            }
+            testScheduler.runCurrent()
+            assertEquals(2, progress.visiblePosition(slots[1])?.page)
+            assertEquals(listOf(listOf("old-0"), listOf("old-1")), draws)
+
+            broken = false
+            loader.retryPage(slots[2])
+            io.scheduler.runCurrent()
+            assertTrue(slots.take(3).all { it.status == Page.State.Ready })
+            assertNull(progress.visiblePosition(slots[1]))
+            assertNull(progress.select(slots[0], null))
+            assertNull(progress.select(slots[1], null))
+
+            testScheduler.runCurrent()
+            assertEquals(listOf(listOf("old-0", "new-0"), listOf("old-1", "new-1")), draws)
+            assertEquals(2, progress.visiblePosition(slots[1])?.page)
+            assertEquals(1, progress.select(slots[0], null)?.page)
+        } finally {
+            loader.recycle()
+            io.scheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun ordinaryPagesKeepTheirOriginalDisplayFlow() {
+        val page = ReaderPage(0)
+        assertSame(page.statusFlow, page.displayStatus(mockk<PageLoader>()))
+    }
+
+    private fun testImageCache(): ChapterCache {
+        val context = mockk<Context> { every { cacheDir } returns directory }
+        val preferences = mockk<ReaderPreferences>()
+        every { preferences.cacheSize } returns mockk {
+            every { get() } returns "8"
+            every { changes() } returns emptyFlow()
+        }
+        return ChapterCache(context, Json, preferences)
+    }
+
+    private fun imageSource(
+        requests: MutableList<Int>,
+        blockUntilCancelled: (Int) -> Boolean = { false },
+    ) = testSource().also { source ->
+        coEvery { source.transferReaderImage(any(), any(), any()) } coAnswers {
+            val index = firstArg<Page>().index
+            requests.add(index)
+            if (blockUntilCancelled(index)) awaitCancellation()
+            val response = Response.Builder().request(Request.Builder().url("https://fixture.invalid/").build())
+                .protocol(Protocol.HTTP_1_1).code(200).message("OK").body("new-$index".toResponseBody()).build()
+            response.use { thirdArg<(Response, () -> Unit) -> Unit>()(it) {} }
+        }
+    }
+
+    @Test
+    fun webtoonResumeRestoresTheBoundEndOfAPreloadedVolumeWithoutMovingItsWindow() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val paused = MutableStateFlow(false)
+        val chapter = cachedBook(20)
+        val pages = List(20) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val requests = mutableListOf<Int>()
+        val source = imageSource(requests) { index -> index == 19 && requests.count { it == 19 } == 1 }
+        val loader = KomgaPageLoader(chapter, source, testImageCache(), readerPaused = paused, dispatcher = io)
+        chapter.pageLoader = loader
+        try {
+            loader.select(0, preloading = true)
+            testScheduler.runCurrent()
+            // The first strip of the current volume is selected. The previous volume's
+            // last strip is also attached, far outside that loader's opening window.
+            loader.loadPage(pages.last())
+            testScheduler.runCurrent()
+            assertEquals(Page.State.DownloadImage, pages.last().status)
+            paused.value = true
+            testScheduler.runCurrent()
+            assertEquals(Page.State.Queue, pages.last().status)
+            paused.value = false
+            resumeWebtoonPage(pages.last()) { true }
+            resumeWebtoonPage(pages.last()) { true }
+            testScheduler.runCurrent()
+            assertEquals(Page.State.Ready, pages.last().status)
+            assertEquals(listOf(0, 1, 2, 3, 4, 19, 19), requests)
+            assertEquals(Page.State.Queue, pages[18].status)
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun webtoonResumeIgnoresRecycledDetachedSupersededAndSettledStrips() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val chapter = cachedBook(20)
+        val pages = List(20) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val requests = mutableListOf<Int>()
+        val loader = KomgaPageLoader(chapter, imageSource(requests), testImageCache(), dispatcher = io)
+        chapter.pageLoader = loader
+        try {
+            loader.select(0, preloading = true)
+            testScheduler.runCurrent()
+            val initial = requests.toList()
+            val destroyed = CoroutineScope(io)
+            destroyed.resumeWebtoonPage(pages[19]) { true }
+            destroyed.cancel()
+            resumeWebtoonPage(pages[18]) { false }
+            resumeWebtoonPage(pages[17]) { true }
+            pages[17].resetForReplacement()
+            resumeWebtoonPage(ReaderPage(16).also { it.chapter = chapter }) { true }
+            resumeWebtoonPage(pages[15]) { true }
+            val failure = Page.State.Error(IOException("offline"))
+            pages[15].status = failure
+            resumeWebtoonPage(pages[15]) { error("No automatic retry") }
+            resumeWebtoonPage(pages.first()) { error("Already ready") }
+            testScheduler.runCurrent()
+            assertEquals(initial, requests)
+            assertEquals(failure, pages[15].status)
+            assertEquals(Page.State.Queue, pages[19].status)
+            // A cached holder can reattach without another bind.
+            resumeWebtoonPage(pages[18]) { true }
+            testScheduler.runCurrent()
+            assertEquals(initial + 18, requests)
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun resumeRestartsOnlyTheMissingOuterScanThatIsStillBound() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val paused = MutableStateFlow(false)
+        val chapter = cachedBook(12)
+        val pages = List(12) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val requests = mutableListOf<Int>()
+        val source = imageSource(requests) { index -> index == 3 && requests.count { it == 3 } == 1 }
+        val loader = KomgaPageLoader(chapter, source, testImageCache(), readerPaused = paused, dispatcher = io)
+        chapter.pageLoader = loader
+        try {
+            loader.select(5)
+            testScheduler.runCurrent()
+            val normal = listOf(5, 6, 7, 4, 8, 9)
+            assertEquals(normal, requests)
+            loader.loadPage(pages[3])
+            testScheduler.runCurrent()
+            paused.value = true
+            testScheduler.runCurrent()
+            assertEquals(Page.State.Queue, pages[3].status)
+            paused.value = false
+            testScheduler.runCurrent()
+            pages[5].resumeScanNeighbours { false }
+            ReaderPage(5).also { it.chapter = chapter }.resumeScanNeighbours { true }
+            testScheduler.runCurrent()
+            assertEquals(normal + 3, requests)
+
+            pages[5].resumeScanNeighbours { true }
+            pages[5].resumeScanNeighbours { true }
+            testScheduler.runCurrent()
+            assertEquals(normal + 3 + 3, requests)
+            assertEquals(Page.State.Ready, pages[3].status)
+            assertEquals(Page.State.Ready, pages[7].status)
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun selectingAnotherPageBeforeAStoppedPreloadStartsDoesNotStrandReadAhead() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val paused = MutableStateFlow(true)
+        val chapter = cachedBook(16)
+        val requests = mutableListOf<Int>()
+        val loader = KomgaPageLoader(
+            chapter, imageSource(requests), testImageCache(), readerPaused = paused, dispatcher = io,
+        )
+        try {
+            val pages = List(16) { ReaderPage(it).also { page -> page.chapter = chapter } }
+            chapter.state = ReaderChapter.State.Loaded(pages)
+            loader.select(1, preloading = true)
+            loader.select(9)
+            testScheduler.runCurrent()
+            assertEquals(listOf(9), requests)
+            paused.value = false
+            testScheduler.runCurrent()
+            assertEquals(listOf(9, 10, 11, 8, 12, 13), requests)
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun aReplacementInheritsTheStoppedReaderAndUnsubscribesTheOldLoader() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(io)
+        val paused = MutableStateFlow(false)
+        val chapter = cachedBook(6, "edition-a")
+        val requests = mutableListOf<Int>()
+        val source = imageSource(requests)
+        coEvery { source.getPageList(any()) } returns pages(6)
+        val loader = KomgaPageLoader(chapter, source, testImageCache(), readerPaused = paused, dispatcher = io)
+        chapter.pageLoader = loader
+        try {
+            chapter.state = ReaderChapter.State.Loaded(loader.getPages().onEach { it.chapter = chapter })
+            paused.value = true
+            loader.reconcilePageCount(6, preloaded = true, version = KomgaFileVersion("edition-b"))
+            assertTrue(loader.isRecycled)
+            val replacement = chapter.pageLoader as KomgaPageLoader
+            replacement.select(2)
+            testScheduler.runCurrent()
+            assertEquals(1, paused.subscriptionCount.value)
+            assertEquals(listOf(2), requests)
+            assertEquals("new-2", chapter.pages!![2].stream!!.invoke().bufferedReader().use { it.readText() })
+            paused.value = false
+            testScheduler.runCurrent()
+            assertEquals(listOf(2, 3, 4, 1, 5), requests)
+        } finally {
+            chapter.pageLoader?.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+        assertEquals(0, paused.subscriptionCount.value)
+    }
+
+    @Test
+    fun stoppedReaderPausesLatePreloadsButKeepsSelectedPagesAndResumesTheFullWindow() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val cache = testImageCache()
+        val chapter = cachedBook(12)
+        val pages = List(12) { ReaderPage(it).also { page -> page.chapter = chapter } }
+        chapter.state = ReaderChapter.State.Loaded(pages)
+        val requests = mutableListOf<Int>()
+        val source = imageSource(requests) { index ->
+            requests.size == 1 || index == 3 && requests.count { it == 3 } == 1
+        }
+        val paused = MutableStateFlow(true)
+        val loader = KomgaPageLoader(chapter, source, cache, readerPaused = paused, dispatcher = io)
+        try {
+            // A neighboring chapter finished loading its page list after Home.
+            loader.loadPage(pages[1])
+            loader.select(2, preloading = true)
+            testScheduler.runCurrent()
+            assertTrue(requests.isEmpty())
+            paused.value = false
+            testScheduler.runCurrent()
+            assertEquals(listOf(2), requests)
+
+            // Resume before the old opening request's cancellation has completed.
+            paused.value = true
+            paused.value = false
+            testScheduler.runCurrent()
+            assertEquals(listOf(2, 2, 3), requests)
+            paused.value = true
+            testScheduler.runCurrent()
+            assertEquals(Page.State.Queue, pages[3].status)
+
+            // The actual selection can still load a spread, including a cache hit.
+            loader.select(2, 3)
+            loader.select(9, preloading = true)
+            loader.loadPage(pages[4])
+            testScheduler.runCurrent()
+            assertEquals(listOf(2, 2, 3, 3), requests)
+            assertEquals(Page.State.Ready, pages[2].status)
+            assertEquals(Page.State.Ready, pages[3].status)
+            paused.value = false
+            testScheduler.runCurrent()
+            assertEquals(setOf(1, 2, 3, 4, 5), requests.toSet())
+            loader.select(4, 5)
+            testScheduler.runCurrent()
+            assertEquals((1..9).toSet(), requests.toSet())
+        } finally {
+            loader.recycle()
+            testScheduler.runCurrent()
+            Dispatchers.resetMain()
+        }
+        assertEquals(0, paused.subscriptionCount.value)
     }
 
     @Test

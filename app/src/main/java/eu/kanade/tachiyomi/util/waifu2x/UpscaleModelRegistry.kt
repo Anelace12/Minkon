@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.util.waifu2x
 
 import android.content.Context
+import eu.kanade.tachiyomi.BuildConfig
 
 /**
  * Komiho (2026-09-19 模型插件化): the single lookup point for AI upscale models.
@@ -29,7 +30,7 @@ object UpscaleModelRegistry {
      * the hot path — the second invocation costs a single volatile read.
      */
     fun ensureScanned(context: Context) {
-        if (scanned) return
+        if (!BuildConfig.HAS_MODEL_ENGINE || scanned) return
         synchronized(this) {
             if (scanned) return
             pluginModels = NpuModelPluginScanner.scan(context.applicationContext)
@@ -39,6 +40,7 @@ object UpscaleModelRegistry {
 
     /** Forces a rescan and returns the fresh plugin list. Call on settings resume. */
     fun refresh(context: Context): List<PluginUpscaleModel> {
+        if (!BuildConfig.HAS_MODEL_ENGINE) return emptyList()
         synchronized(this) {
             pluginModels = NpuModelPluginScanner.scan(context.applicationContext)
             scanned = true

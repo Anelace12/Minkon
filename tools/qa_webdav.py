@@ -4,6 +4,8 @@ Start with python3 tools/qa_webdav.py --port 25630, reverse a test emulator's
 tcp:29890 to tcp:25630, and configure http://127.0.0.1:29890 in its Debug app.
 Pull before the first push, then push three times and pull again. Check the counts
 in stdout. Restart with --no-move to exercise the conditional PUT fallback.
+Use --reject-put-after 1 to accept the first snapshot, then return 507 on
+further writes. A subsequent sync should report a local merge and a failed push.
 No account or backup contents are logged or persisted.
 """
 import argparse
@@ -60,7 +62,11 @@ class Dav(BaseHTTPRequestHandler):
         data = self.rfile.read(length)
         if len(data) != length:
             return self.finish_request(400)
+        limit = self.server.reject_put_after
+        if limit is not None and self.server.accepted_puts >= limit:
+            return self.finish_request(507)
         self.server.files[self.path_key] = data
+        self.server.accepted_puts += 1
         self.finish_request(201)
 
     def do_MOVE(self):
@@ -82,9 +88,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=25630)
     parser.add_argument("--no-move", action="store_true")
+    parser.add_argument("--reject-put-after", type=int, metavar="N",
+                        help="return 507 after N successful PUT requests")
     args = parser.parse_args()
+    if args.reject_put_after is not None and args.reject_put_after < 0:
+        parser.error("--reject-put-after must be non-negative")
     with HTTPServer(("127.0.0.1", args.port), Dav) as server:
         server.files = {}
         server.directories = {""}
         server.no_move = args.no_move
+        server.reject_put_after = args.reject_put_after
+        server.accepted_puts = 0
         server.serve_forever()

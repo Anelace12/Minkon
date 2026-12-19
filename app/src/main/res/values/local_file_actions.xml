@@ -1,0 +1,35 @@
+<resources>
+    <string name="local_file_actions">选中文件的操作</string>
+    <string name="local_exit_selection">退出多选</string>
+    <plurals name="local_delete_confirm">
+        <item quantity="other">删除 %1$d 项？</item>
+    </plurals>
+    <string name="local_delete_impact">删除后无法撤销。对应的阅读历史也会清除。</string>
+    <string name="local_delete_folders">所选文件夹中的所有内容都会一并删除。</string>
+    <plurals name="local_deleted">
+        <item quantity="other">已删除 %1$d 项</item>
+    </plurals>
+    <plurals name="local_delete_failed">
+        <item quantity="other">%1$d 项删除失败</item>
+    </plurals>
+    <plurals name="local_history_cleared">
+        <item quantity="other">已清除 %1$d 条历史记录</item>
+    </plurals>
+    <string name="local_rename">重命名</string>
+    <string name="local_new_name">新名称</string>
+    <string name="local_new_file_name">新名称（含扩展名）</string>
+    <string name="local_renamed">已重命名为「%1$s」</string>
+    <string name="local_rename_failed">重命名失败，请检查是否重名或缺少写入权限。</string>
+    <string name="local_move">移动</string>
+    <string name="local_move_to">移动到…</string>
+    <string name="local_move_parent">上级目录</string>
+    <string name="local_move_invalid">不能将文件夹移动到自身或其子文件夹中。</string>
+    <string name="local_move_here">移到这里</string>
+    <plurals name="local_moved">
+        <item quantity="other">已移动 %1$d 项</item>
+    </plurals>
+    <plurals name="local_move_failed">
+        <item quantity="other">%1$d 项移动失败，请检查是否重名或缺少写入权限。</item>
+    </plurals>
+    <string name="local_file_unavailable">文件不可用</string>
+</resources>

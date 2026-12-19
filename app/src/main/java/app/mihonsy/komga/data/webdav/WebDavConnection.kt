@@ -21,7 +21,21 @@ data class WebDavConnection(
     val passEnc: String,
     /** 忽略 HTTPS 证书校验（自签名/缺中间证书的服务器）；用户显式开启，风险自付。 */
     val insecureTls: Boolean = false,
+    /** A profile imported without credentials can accept its first login in place. */
+    val awaitsLogin: Boolean = false,
 ) {
     fun displayName(): String = if (name.isBlank()) baseUrl else name
+
+    /** A rename or folder edit can keep this account's history and password.
+     * A different origin or principal must start with independent credentials. */
+    internal fun canEditInPlace(url: String, username: String): Boolean {
+        val before = WebDavPaths.parse(baseUrl) ?: return false
+        val after = WebDavPaths.parse(url) ?: return false
+        if (awaitsLogin && user.isEmpty() && passEnc.isEmpty()) {
+            return WebDavPaths.depth(before, after) != null && WebDavPaths.depth(after, before) != null
+        }
+        if (username.trim() != user) return false
+        return before.scheme == after.scheme && before.host == after.host && before.port == after.port
+    }
 }
 // SY <--

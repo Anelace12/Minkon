@@ -49,7 +49,18 @@ class WebtoonViewer(
 ) : Viewer {
 
 
-    private val scope = MainScope()
+    internal val scope = MainScope()
+
+    internal var resumeGeneration = 0
+        private set
+
+    /** Retained strips can be outside the loader's normal window, even in another volume. */
+    internal fun resumeQueuedPages() {
+        resumeGeneration++
+        for (index in 0 until recycler.childCount) {
+            (recycler.getChildViewHolder(recycler.getChildAt(index)) as? WebtoonPageHolder)?.resumeQueuedPage()
+        }
+    }
 
     /** Komiho: 合并中的适配器重建任务（见 [refreshAdapter]），null = 没有待办。 */
     private var refreshJob: Job? = null
@@ -331,6 +342,8 @@ class WebtoonViewer(
         scrollAnimator?.cancel()
         super.destroy()
         scope.cancel()
+        // Removing the whole viewer does not by itself recycle bound or cached holders.
+        recycler.adapter = null
     }
 
     /**

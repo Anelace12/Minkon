@@ -19,11 +19,13 @@ import eu.kanade.tachiyomi.data.coil.prewarm
 import eu.kanade.tachiyomi.data.coil.splitColumns
 import eu.kanade.tachiyomi.data.coil.splitSide
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.PdfRenderPostProcess
-import eu.kanade.tachiyomi.ui.reader.viewer.isStandardImageStream
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderImageProcessing
+import eu.kanade.tachiyomi.ui.reader.viewer.readerImageProcessing
 import eu.kanade.tachiyomi.util.EnhanceTimings
 import eu.kanade.tachiyomi.util.image.ToneCurveLut
 import kotlinx.coroutines.CompletableDeferred
@@ -114,6 +116,10 @@ class PagerPreparedCache(
 
     fun key(page: ReaderPage, extraPage: ReaderPage?) =
         PageKey(page.renderIdentity, extraPage?.renderIdentity, page.index)
+
+    /** A live single-page tile set can outlast its entry in the compressed-page LRU. */
+    internal fun matchesDisplayedScan(page: ReaderPage, rendered: PageKey?, settings: String): Boolean =
+        page.status == Page.State.Ready && rendered?.matches(page, null) == true && settings == enhancementKey()
 
     /**
      * Komiho (2026-10-25): 「这一页正在算」的单飞表。
@@ -540,11 +546,15 @@ object PagerPagePreparer {
         // 首帧会和 holder 自己解码的结果不一致（一页两张图）。
         val gammaNeedsDecode = ToneCurveLut.appliesAtDecode() &&
             Injekt.get<ReaderPreferences>().gammaValueOrNull() != null
-        if (isAnimated || (enhancementMode == 0 && !einkGrayOn && !gammaNeedsDecode)) return null
+        if (isAnimated) return null
         // Komiho: 系统渲染兜底产出的位图无需再做增强（避免无谓 2x 放大）。
         // 灰阶化与增强是两件事，兜底页仍然要转灰阶。
         if (skipEnhance && !einkGrayOn && !gammaNeedsDecode) return null
-        if (!isStandardImageStream(source)) return null
+        val processing = readerImageProcessing(
+            source, enhancementMode, Injekt.get<ReaderPreferences>().denoiseLevel.get(), skipEnhance,
+            needsFilters = einkGrayOn || gammaNeedsDecode,
+        )
+        if (processing == ReaderImageProcessing.DIRECT) return null
         val width = viewer.pager.width
         val height = viewer.pager.height
         if (width <= 0 || height <= 0) return null
@@ -556,7 +566,7 @@ object PagerPagePreparer {
                 .diskCachePolicy(CachePolicy.DISABLED)
                 // Komiho: 只在真增强时置 true。E-Ink 灰阶化单独走灰阶化分支，
                 // 不该因此把解码目标抬到 2048 再回缩（白跑一趟高分辨率解码）。
-                .enhanced(enhancementMode != 0 && !skipEnhance)
+                .enhanced(processing == ReaderImageProcessing.ENHANCE)
                 .customDecoder(true)
                 .splitSide(side)
                 // Komiho 诊断：标出「这是预载请求」+ 页号，便于与 holder 侧请求区分。

@@ -4,12 +4,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-/** 115 账号信息（用于跨设备识别「同一个 115」）。 */
-data class Cloud115User(
-    val userId: String,
-    val userName: String = "",
-)
-
 /**
  * Komiho：115 目录里的一个条目（目录或文件）。
  *
@@ -33,6 +27,20 @@ data class Cloud115Entry(
 
     /** 是否为可打开的压缩包（当前只做压缩文件；epub/pdf 等暂不列）。 */
     val isArchive: Boolean get() = !isDir && ext in ARCHIVE_EXTS
+
+    /** The paging deduplicator and both Compose layouts must agree on identity. */
+    internal val browseKey: String
+        get() {
+            val kind = if (isDir) "dir" else "file"
+            return when {
+                fid.isNotBlank() -> "$kind/id/$fid"
+                pickCode.isNotBlank() -> "$kind/pick/$pickCode"
+                else -> "$kind/name/${parentCid.length}:$parentCid$name"
+            }
+        }
+
+    // Keep unsupported file types tappable for the existing format explanation.
+    internal val missingTarget: Boolean get() = if (isDir) fid.isBlank() else isArchive && pickCode.isBlank()
 
     /** 页缓存失效键素材：size + sha1 前 8 位（比 Last-Modified 可靠）。 */
     val fingerprint: String get() = "$size:${sha1.take(8)}"
@@ -89,10 +97,10 @@ data class Cloud115Entry(
     }
 }
 
-/** 一次列目录的结果（115 单页上限约 1150，OpenList 默认 200）。 */
+/** 目录或搜索聚合后的结果，只有完整目录可用于重排已有章节。 */
 data class Cloud115Page(
     val entries: List<Cloud115Entry>,
-    val total: Int,
-    val offset: Int,
-    val limit: Int,
-)
+    val status: Status,
+) {
+    enum class Status { Complete, Incomplete, LimitReached }
+}

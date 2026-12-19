@@ -1,0 +1,35 @@
+<resources>
+    <string name="local_file_actions">所選檔案的操作</string>
+    <string name="local_exit_selection">結束多選</string>
+    <plurals name="local_delete_confirm">
+        <item quantity="other">刪除 %1$d 項？</item>
+    </plurals>
+    <string name="local_delete_impact">刪除後無法復原。相關的閱讀紀錄也會清除。</string>
+    <string name="local_delete_folders">所選資料夾中的所有內容都會一併刪除。</string>
+    <plurals name="local_deleted">
+        <item quantity="other">已刪除 %1$d 項</item>
+    </plurals>
+    <plurals name="local_delete_failed">
+        <item quantity="other">%1$d 項刪除失敗</item>
+    </plurals>
+    <plurals name="local_history_cleared">
+        <item quantity="other">已清除 %1$d 筆閱讀紀錄</item>
+    </plurals>
+    <string name="local_rename">重新命名</string>
+    <string name="local_new_name">新名稱</string>
+    <string name="local_new_file_name">新名稱（含副檔名）</string>
+    <string name="local_renamed">已重新命名為「%1$s」</string>
+    <string name="local_rename_failed">重新命名失敗，請檢查名稱是否重複或是否有寫入權限。</string>
+    <string name="local_move">移動</string>
+    <string name="local_move_to">移動到…</string>
+    <string name="local_move_parent">上層資料夾</string>
+    <string name="local_move_invalid">無法將資料夾移至自身或其子資料夾。</string>
+    <string name="local_move_here">移到這裡</string>
+    <plurals name="local_moved">
+        <item quantity="other">已移動 %1$d 項</item>
+    </plurals>
+    <plurals name="local_move_failed">
+        <item quantity="other">%1$d 項移動失敗，請檢查名稱是否重複或是否有寫入權限。</item>
+    </plurals>
+    <string name="local_file_unavailable">檔案無法使用</string>
+</resources>

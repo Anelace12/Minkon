@@ -8,7 +8,9 @@
     <string name="shelf_loading">正在加载…</string>
     <string name="shelf_retry_more">加载失败，重试</string>
     <string name="shelf_retry_connection">重试连接</string>
-    <string name="shelf_read_counts">%1$d 本 · %2$d 已读 · %3$d 在读 · %4$d 未读</string>
+    <plurals name="shelf_read_counts">
+        <item quantity="other">%1$d 本 · %2$d 已读 · %3$d 在读 · %4$d 未读</item>
+    </plurals>
     <string name="shelf_add_source">添加书库</string>
     <string name="tab_bookmarks_compact">书签</string>
 </resources>

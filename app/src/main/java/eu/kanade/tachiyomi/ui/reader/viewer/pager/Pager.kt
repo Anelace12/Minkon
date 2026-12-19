@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.viewpager.widget.DirectionalViewPager
 import eu.kanade.tachiyomi.ui.reader.viewer.GestureDetectorWithLongTap
+import eu.kanade.tachiyomi.ui.reader.viewer.ZoomedCenter
 import eu.kanade.tachiyomi.util.system.EinkMotion
 import kotlin.math.abs
 
@@ -37,6 +38,8 @@ open class Pager(
      * 为 null 时该手势完全不参与翻页。
      */
     var swipePageListener: ((dx: Float, dy: Float) -> Unit)? = null
+    internal var zoomedCenter: (() -> ZoomedCenter?)? = null
+    private var panStart: ZoomedCenter? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -161,6 +164,7 @@ open class Pager(
         if (swipeMode != SwipeMode.TurnOnRelease) return
         swipeDownX = ev.x
         swipeDownY = ev.y
+        panStart = zoomedCenter?.invoke()
         swipeMoved = false
         swipeMaxPointers = 1
         // 子视图在本次 DOWN 里还会自己调 requestDisallowInterceptTouchEvent（SSIV 就靠它
@@ -185,7 +189,9 @@ open class Pager(
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (swipeMoved && swipeMaxPointers == 1 && !childDisallowIntercept) {
+                if (swipeMoved && swipeMaxPointers == 1 && !childDisallowIntercept &&
+                    panStart?.consumedDrag(zoomedCenter?.invoke(), touchSlop) != true
+                ) {
                     swipePageListener?.invoke(ev.x - swipeDownX, ev.y - swipeDownY)
                 }
             }

@@ -1,0 +1,4 @@
+<resources>
+    <string name="sync_local_merged">本機已合併。%1$s</string>
+    <string name="sync_push_unconfirmed">無法確認推送結果，請檢查 WebDAV 連線和剩餘空間。</string>
+</resources>

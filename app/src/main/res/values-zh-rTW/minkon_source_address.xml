@@ -1,0 +1,5 @@
+<resources>
+    <string name="source_host_or_url">主機名稱或完整網址</string>
+    <string name="source_host_error">請輸入主機名稱或完整的 HTTP(S) 網址。請在下方填寫帳號和密碼，網址中不要包含查詢參數或片段。</string>
+    <string name="source_path_error">只填目錄路徑，例如 /books。請移除完整網址、查詢參數和相對路徑段。</string>
+</resources>

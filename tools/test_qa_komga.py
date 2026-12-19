@@ -74,7 +74,7 @@ class KomgaFixtureTest(unittest.TestCase):
         self.assertEqual(qa.book_data("1-3")["fileHash"], original)
         self.assertEqual([p["width"] for p in self.request("GET", "/api/v1/books/1-3/pages")],
                          [2496, 2496, 4992])
-        qa.scans["1-3"] = "single"
+        qa.scans["1-3"] = qa.Scan("single")
         self.assertNotEqual(qa.book_data("1-3")["fileHash"], original)
         self.assertNotIn("fileHash", qa.book_data("2-1"))
         self.assertEqual(self.request("GET", "/api/v1/books/2-1/pages/1"), qa.png("2-1", 1, False))
@@ -82,9 +82,23 @@ class KomgaFixtureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qa.scan_layouts(invalid)
 
+    def test_high_resolution_scans_are_isolated_and_invalidate_old_page_images(self):
+        qa.scans = qa.scan_layouts(["1-1:single", "1-2:mixed:4608"])
+        original = qa.book_data("1-1")["fileHash"]
+        qa.scans["1-1"] = qa.scan_layouts(["1-1:single:3328"])["1-1"]
+        self.assertEqual(qa.book_data("1-1")["fileHash"], original)
+        qa.scans.update(qa.scan_layouts(["1-1:single:4096"]))
+        self.assertNotEqual(qa.book_data("1-1")["fileHash"], original)
+        for book, page, width, height in (("1-1", 1, 3072, 4096), ("1-2", 2, 6912, 4608)):
+            info = qa.page_info(book, page)
+            self.assertEqual((info["width"], info["height"]), (width, height))
+        for height in ("", "0", "4096:0", "100000"):
+            with self.assertRaises(ValueError):
+                qa.scan_layouts(["1-1:wide:" + height])
+
     def test_prepared_scans_match_download_and_leave_thumbnails_small(self):
         qa.args.pages = 2
-        qa.scans = {"1-3": "mixed"}
+        qa.scans = {"1-3": qa.Scan("mixed")}
         path = "/api/v1/books/1-3"
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(qa, "scan_jpeg", side_effect=[b"single", b"spread"]):
@@ -106,8 +120,8 @@ class KomgaFixtureTest(unittest.TestCase):
                 encode.assert_called_once_with("1-3", 2, 2)
 
     def test_spread_preserves_chart_and_marks_only_the_right_half(self):
-        qa.scans = {"1-3": "mixed"}
-        with patch.object(qa, "SCAN_SCALE", 1), patch.object(qa.subprocess, "check_output") as encode:
+        qa.scans = {"1-3": qa.Scan("mixed", 1)}
+        with patch.object(qa.subprocess, "check_output") as encode:
             qa.scan_jpeg("1-3", 2, 0)
             pgm = encode.call_args.kwargs["input"]
         header, pixels = pgm.split(b"\n255\n", 1)

@@ -3,6 +3,12 @@ package app.mihonsy.komga.data.backup
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.backup.KomihoBackup.BackupPayload
 import app.mihonsy.komga.data.webdav.WebDavConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -10,6 +16,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -68,6 +75,85 @@ class KomihoSyncTest {
         response.code(code).body(text.toByteArray(Charsets.ISO_8859_1).toResponseBody()).build()
     }.build()
     private val snapshots = WebDavSnapshots(conn, "komiho", client)
+
+    @Test
+    fun publishFailuresKeepTheLocalMergeAndSignalReadersAndShelvesOnce() = runBlocking {
+        var readers = 0
+        var shelves = 0
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            KomihoSync.progressSynced.collect { readers++ }
+        }
+        try {
+            val failures = listOf(
+                WebDavSnapshots.Changed() to SyncProblem.REMOTE_CHANGED,
+                WebDavSnapshots.VerificationFailed() to SyncProblem.VERIFY_FAILED,
+                IOException("lost response") to SyncProblem.PUSH_FAILED,
+            )
+            for ((index, pair) in failures.withIndex()) {
+                val (failure, problem) = pair
+                var attempts = 0
+                val outcome = KomihoSync.finishSync(true, true, { shelves++ }, {
+                    assertEquals(index + 1, shelves)
+                    attempts++
+                    throw failure
+                }) { requireNotNull(it).detail(restored = true) }
+                yield()
+                assertFalse(outcome.ok)
+                assertTrue(outcome.restored)
+                assertEquals("merged/${problem.name}", outcome.message)
+                assertEquals(index + 1, readers)
+                assertEquals(index + 1, shelves)
+                assertEquals(1, attempts)
+            }
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun initialPushHasNoMergeAndACompletedPullDoesNotPublish() = runBlocking {
+        var readers = 0
+        var shelves = 0
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            KomihoSync.progressSynced.collect { readers++ }
+        }
+        try {
+            val initial = KomihoSync.finishSync(false, true, { shelves++ }, {
+                throw WebDavSnapshots.Changed()
+            }) { requireNotNull(it).detail(restored = false) }
+            yield()
+            assertEquals(KomihoSync.Outcome(false, "sync/REMOTE_CHANGED", restored = false), initial)
+            assertEquals(0, readers)
+            assertEquals(0, shelves)
+            val pull = KomihoSync.finishSync(true, false, { shelves++ }, {
+                error("Pull must not publish")
+            }) {
+                assertNull(it)
+                "ok"
+            }
+            yield()
+            assertEquals(KomihoSync.Outcome(true, "ok", restored = true), pull)
+            assertEquals(1, readers)
+            assertEquals(1, shelves)
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun cancelledPushKeepsTheMergeNotificationAndPropagatesCancellation() = runBlocking {
+        var shelves = 0
+        var reported: SyncProblem? = null
+        val failure = runCatching {
+            KomihoSync.finishSync(true, true, { shelves++ }, { throw CancellationException() }) {
+                reported = it
+                "cancelled"
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertEquals(SyncProblem.PUSH_FAILED, reported)
+        assertEquals(1, shelves)
+    }
 
     @Test
     fun emptyDirectoryAndMissingDirectoryCannotReportRestoredOrSignalProgressButAllowFirstPush() {
@@ -200,7 +286,7 @@ class KomihoSyncTest {
             KomihoBackup.BackupEnvelope(version = 2, data = "{}"),
         )) {
             assertThrows(KomihoBackup.UnsupportedFormat::class.java) {
-                KomihoBackup.decodePayload(Json.encodeToString(envelope), syncing = true)
+                KomihoBackup.decodePayload(Json.encodeToString(envelope))
             }
         }
     }

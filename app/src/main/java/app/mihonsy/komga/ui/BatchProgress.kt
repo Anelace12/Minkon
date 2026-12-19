@@ -230,6 +230,7 @@ internal class BatchSelection(private val scope: CoroutineScope, private val con
 internal fun BatchSelectionBar(
     selection: BatchSelection,
     selectedCount: Int,
+    canSelectAll: Boolean = true,
     allIds: () -> Set<String>,
 ) {
     val notice = selection.notice
@@ -275,10 +276,10 @@ internal fun BatchSelectionBar(
                         )
                     }
                 }
-                IconButton(enabled = !selection.marking, onClick = { selection.select(allIds()) }) {
+                IconButton(enabled = canSelectAll && !selection.marking, onClick = { selection.select(allIds()) }) {
                     Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                 }
-                IconButton(enabled = !selection.marking, onClick = { selection.select(allIds() - selection.ids) }) {
+                IconButton(enabled = canSelectAll && !selection.marking, onClick = { selection.select(allIds() - selection.ids) }) {
                     Icon(Icons.Outlined.FlipToBack, contentDescription = stringResource(R.string.select_inverse))
                 }
             }

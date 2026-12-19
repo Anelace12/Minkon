@@ -5,6 +5,16 @@
   新增版本時三份都要同步。
 -->
 <changelog bulletedList="true">
+    <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
+        <changelogtext>「首頁」的「全部」可繼續載入 200 項以後的內容，失敗時保留已載入的清單。搜尋標籤和作者時可直接重試。</changelogtext>
+        <changelogtext>新增 Komga 和 WebDAV 來源時可貼上完整網址。手動還原備份前可核對內容，密碼輸錯後可重新輸入。</changelogtext>
+        <changelogtext>檔案搜尋可清空關鍵字或按返回鍵離開。部分目錄無法讀取時，已找到的檔案仍可開啟。</changelogtext>
+        <changelogtext>電子紙閱讀大型單頁掃描圖時，記憶體充足的裝置可預先準備更多相鄰頁面。修正條漫換版、重試和單獨使用降噪的問題。</changelogtext>
+        <changelogtext>減少短暫切回書架時的重複請求，暫停背景閱讀預先載入，取消診斷記錄在閒置時的定時喚醒。</changelogtext>
+        <changelogtext>本機補傳成功後移除舊伺服器頁碼。選擇伺服器進度後，等候圖片時盡量保留目前畫面。</changelogtext>
+        <changelogtext>WebDAV 和 SMB 依帳號區分歷史和快取。舊快取需重新取得。WebDAV、SMB 和 115 更換帳號時另存新來源。</changelogtext>
+        <changelogtext>短螢幕多選時保留檔名。同步已在本機合併但推送失敗時，會分別說明結果。</changelogtext>
+    </changelogversion>
     <changelogversion versionName="0.7.2" changeDate="December 13,2026">
         <changelogtext>電子紙模式分割寬幅 PNG 或 JPEG 時，記憶體充足便可直接解碼目前的半張原圖。</changelogtext>
         <changelogtext>開啟 Komga 漫畫時，預先載入的範圍從後兩頁擴大到後四頁，優先準備鄰近頁面。</changelogtext>

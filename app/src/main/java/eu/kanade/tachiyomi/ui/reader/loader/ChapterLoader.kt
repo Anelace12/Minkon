@@ -15,6 +15,8 @@ import app.mihonsy.komga.data.download.matchesDownloadPages
 import eu.kanade.tachiyomi.R
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import app.mihonsy.komga.data.webdav.WebDavCoverCache
+import app.mihonsy.komga.data.webdav.archiveSource
+import app.mihonsy.komga.data.webdav.requireWebDavConnection
 import app.mihonsy.komga.data.remote.CacheLimits
 import app.mihonsy.komga.data.remote.CachingArchiveHandle
 import app.mihonsy.komga.data.remote.RemotePageCache
@@ -26,6 +28,7 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import kotlinx.coroutines.flow.StateFlow
 import logcat.LogPriority
 import mihon.core.common.archive.ArchiveHandle
 import mihon.core.common.archive.ArchiveReader
@@ -34,7 +37,6 @@ import mihon.core.common.archive.Cloud115RandomAccessSource
 import mihon.core.common.archive.RemoteFallbackDeclined
 import mihon.core.common.archive.RemoteScheme
 import mihon.core.common.archive.RemoteZipReader
-import mihon.core.common.archive.WebDavRandomAccessSource
 import mihon.core.common.archive.indexedArchiveHandle
 import mihon.core.common.archive.isArchiveFormatFailure
 import tachiyomi.core.common.i18n.stringResource
@@ -65,6 +67,7 @@ class ChapterLoader(
     // SY --> Komiho: 非流化缓存（远程整本下载）进度回调（值域 0f..1f），挂接到 ViewModel 进度通道。
     private val onCacheProgress: (Float) -> Unit = {},
     private val komgaNetworkGeneration: () -> Long = { 0L },
+    private val komgaPrefetchPaused: StateFlow<Boolean>? = null,
     // SY <--
 ) {
 
@@ -76,13 +79,14 @@ class ChapterLoader(
         chapter: ReaderChapter,
         page: Int? = null,
         deferKomgaSelection: Boolean = false,
+        preloading: Boolean = false,
     ) {
         if (chapterIsReady(chapter)) {
             if (source is KomgaSource && page != null && !chapter.chapter.read) {
                 chapter.pages?.let { (chapter.pageLoader as? ArchivePageLoader)?.verifyResumePage(page, it.size) }
             }
             // SY --> Komiho: 已加载则跳过——也记一条，避免「打开了却没 Loading pages」的困惑。
-            logcat { "Chapter already loaded, skip reload: ${chapter.chapter.name} url=${chapter.chapter.url}" }
+            logcat { "Chapter already loaded, skip reload" }
             // SY <--
             return
         }
@@ -96,14 +100,14 @@ class ChapterLoader(
             val startedAt = SystemClock.elapsedRealtime()
             // SY --> Komiho: 补章节 URL（含扩展名，如 .epub/.cbz）与加载器类型，便于在导出诊断
             // 日志里按文件名/格式检索（章节名不带扩展名，按 "epub" 搜不到）。
-            logcat { "Loading pages for ${chapter.chapter.name} url=${chapter.chapter.url}" }
+            logcat { "Loading pages" }
             // SY <--
             try {
                 failedKomgaLoader?.recycle()
                 val loader = getPageLoader(chapter)
                 chapter.pageLoader = loader
                 // SY --> Komiho: 记录实际选用的 PageLoader（EpubPageLoader / PdfPageLoader / 归档 / 散图目录）。
-                logcat { "PageLoader=${loader::class.simpleName} for ${chapter.chapter.name} url=${chapter.chapter.url}" }
+                logcat { "PageLoader=${loader::class.simpleName}" }
                 // SY <--
                 // SY --> Komiho: 把非流化缓存进度回调挂到加载器，供远程整本下载（PDF / WebDAV 回退）上报。
                 loader.progressReporter = { frac -> onCacheProgress(frac) }
@@ -142,18 +146,20 @@ class ChapterLoader(
 
                 chapter.requestedPage = chapter.requestedPage.coerceIn(pages.indices)
                 chapter.state = ReaderChapter.State.Loaded(pages)
-                if (!deferKomgaSelection) (loader as? KomgaPageLoader)?.select(chapter.requestedPage)
+                if (!deferKomgaSelection && loader is KomgaPageLoader) {
+                    loader.select(chapter.requestedPage, preloading = preloading)
+                }
                 // Komiho (2026-10-04): 完成行（页数 + 耗时 + 起始页）—— 与上面的
-                // "Loading pages for" 配对。日志里只有起始行 = 加载中途进程没了。
+                // "Loading pages" 配对。日志里只有起始行 = 加载中途进程没了。
                 logcat {
                     "页列表加载完成: ${pages.size} 页, 耗时=${SystemClock.elapsedRealtime() - startedAt}ms, " +
                         "requestedPage=${chapter.requestedPage}, loader=${loader::class.simpleName}"
                 }
             } catch (e: Throwable) {
                 chapter.state = ReaderChapter.State.Error(e)
-                logcat(priority = LogPriority.ERROR, throwable = e) {
+                logcat(LogPriority.ERROR) {
                     "页列表加载失败(耗时=${SystemClock.elapsedRealtime() - startedAt}ms): " +
-                        "${chapter.chapter.name} url=${chapter.chapter.url}"
+                        e.javaClass.simpleName
                 }
                 throw e
             }
@@ -282,7 +288,11 @@ class ChapterLoader(
                         changed(failure)
                     }
                 } else {
-                    KomgaPageLoader(chapter, pinned, networkGeneration = komgaNetworkGeneration)
+                    KomgaPageLoader(
+                        chapter, pinned,
+                        networkGeneration = komgaNetworkGeneration,
+                        readerPaused = komgaPrefetchPaused,
+                    )
                 }
             }
             // SY <--
@@ -292,37 +302,16 @@ class ChapterLoader(
         }
     }
 
-    // SY --> Komiho Phase4: 由 `webdav:` 章节 url 构造远程随机访问源。
-    // 凭据按章节 URL 双格式解析（D2.A）：新格式 `webdav://<connId>/<URL>` 按 connId 精确取，
-    // 旧格式 `webdav:<URL>` 回落 baseUrl 最长前缀匹配的连接（历史章节不改 DB）。
-    // 服务器不支持 Range 时整本缓存回退目录 cacheDir/webdav_fallback；
-    // 磁盘上限取「设置-存储 → 缓存上限（MB）」（CacheLimits）：用户没设时回落默认 1GB，超限 LRU 淘汰。
-    private fun webDavSource(remoteUrl: String): WebDavRandomAccessSource {
-        val credentials = WebDavConnectionStore.credentialsFor(remoteUrl)
-        return WebDavRandomAccessSource(
-            url = WebDavConnectionStore.extractFullUrl(remoteUrl),
-            username = credentials?.first?.ifBlank { null },
-            password = credentials?.second?.ifBlank { null },
-            // 连接级「忽略 HTTPS 证书校验」（自签名证书服务器，用户显式开启）。
-            insecureTls = WebDavConnectionStore.insecureTlsFor(remoteUrl),
-            fallbackCacheDir = File(context.cacheDir, "webdav_fallback"),
-            cacheMaxBytes = CacheLimits.maxBytes(context),
-            // SY --> Komiho: 把整本下载（rar/7z 强制回退 / 非 Range 回退）进度回传上层进度通道。
-            onProgress = onCacheProgress,
-            // SY <--
-        )
-    }
-
     // SY --> Komiho Phase7: 散图目录章节——URL 约定 `smb://<connId>/<dirRel>/`（尾斜杠）。
     private fun smbIsDirectoryChapter(remoteUrl: String): Boolean =
         remoteUrl.startsWith("smb://") && remoteUrl.endsWith("/")
 
     private fun smbDirectoryLoader(remoteUrl: String): SmbDirectoryPageLoader {
         val target = SmbConnectionStore.resolve(remoteUrl)
-            ?: throw IOException("SMB 连接不存在（可能已删除）: $remoteUrl")
+            ?: throw IOException(context.getString(R.string.source_smb_missing))
         val dirRel = SmbConnectionStore.extractRelPath(remoteUrl).trim('/')
         // SY: 打开散图目录章节时「顺便」生成历史/书签封面（缺缓存才拉，失败静默）。
-        SmbCoverCache.generateAsync(context, remoteUrl)
+        SmbCoverCache.generateFor(context, target)
         return SmbDirectoryPageLoader(target.conn, target.password, dirRel)
     }
     // SY <--
@@ -332,9 +321,8 @@ class ChapterLoader(
         remoteUrl.startsWith("webdav:") && remoteUrl.endsWith("/")
 
     private fun webDavDirectoryLoader(remoteUrl: String): WebDavDirectoryPageLoader {
-        // 连接匹配走 store：connId 精确优先，失配按 baseUrl 兜底（兼容合并后嵌旧 id 的历史）。
         val conn = WebDavConnectionStore.match(remoteUrl)
-            ?: throw IOException("WebDAV 连接不存在（可能已删除）: $remoteUrl")
+            ?: throw IOException(context.getString(R.string.source_webdav_missing))
         val dirUrl = WebDavConnectionStore.extractFullUrl(remoteUrl)
             .let { if (it.endsWith('/')) it else "$it/" }
         // SY: 打开散图目录章节时「顺便」生成历史/书签封面（缺缓存才拉，失败静默）。
@@ -361,9 +349,9 @@ class ChapterLoader(
     // 页缓存与 WebDAV 共用同一个 RemotePageCache（键为 smb 定位串 + 指纹，天然不冲突）。
     private fun smbArchiveHandle(remoteUrl: String): ArchiveHandle {
         val target = SmbConnectionStore.resolve(remoteUrl)
-            ?: throw IOException("SMB 连接不存在（可能已删除）: $remoteUrl")
+            ?: throw IOException(context.getString(R.string.source_smb_missing))
         // SY --> Komiho Phase7: 打开章节时「顺便」生成历史/书签封面（缺缓存才拉，失败静默）。
-        SmbCoverCache.generateAsync(context, remoteUrl)
+        SmbCoverCache.generateFor(context, target)
         // SY <--
         val source = SmbRandomAccessSource(target.conn, target.password, target.relPath)
         val delegate: ArchiveHandle = try {
@@ -379,7 +367,7 @@ class ChapterLoader(
             runCatching { source.close() }
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "RemoteZipReader 解析失败，回落 libarchive 路径: ${e.message}" }
+            logcat(LogPriority.WARN) { "RemoteZipReader 解析失败，回落 libarchive 路径: ${e.javaClass.simpleName}" }
             ArchiveReader(source)
         }
         return CachingArchiveHandle(
@@ -388,9 +376,7 @@ class ChapterLoader(
                 root = File(context.cacheDir, "remote_pages"),
                 maxBytes = CacheLimits.maxBytes(context),
             ),
-            metaKey = {
-                source.remoteFingerprint?.let { fp -> "${source.normalizedUrl}|$fp" }
-            },
+            metaKey = { source.pageCacheKey },
         )
     }
     // SY <--
@@ -400,10 +386,15 @@ class ChapterLoader(
     // 加密（ZipCrypto / WinZip AES）内建解密，密码复用 CbzCrypto 全局密码，走既有弹窗流程。
     // 构造期解析失败（非 ZIP / 不支持的压缩方法等）→ 回落 libarchive 回调路径，行为不回退。
     private fun webDavArchiveHandle(remoteUrl: String): ArchiveHandle {
-        val source = webDavSource(remoteUrl)
+        val conn = requireWebDavConnection(context, remoteUrl)
+        val source = conn.archiveSource(
+            context,
+            WebDavConnectionStore.extractFullUrl(remoteUrl),
+            onProgress = onCacheProgress,
+        )
         // SY --> Komiho Phase4: 顺便生成历史/书签封面——缓存缺失时后台拉首图落盘
         // （独立连接、失败静默、成功后历史/书签行零请求显示，见 WebDavCoverCache）。
-        WebDavCoverCache.generateAsync(context, remoteUrl)
+        WebDavCoverCache.generateAsync(context, remoteUrl, conn = conn)
         // SY <--
         val delegate: ArchiveHandle = try {
             RemoteZipReader(source)
@@ -418,7 +409,7 @@ class ChapterLoader(
             runCatching { source.close() }
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "RemoteZipReader 解析失败，回落 libarchive 路径: ${e.message}" }
+            logcat(LogPriority.WARN) { "RemoteZipReader 解析失败，回落 libarchive 路径: ${e.javaClass.simpleName}" }
             ArchiveReader(source)
         }
         // SY --> Komiho Phase5: 页级磁盘缓存装饰器——回翻/重开章节零网络；
@@ -429,9 +420,7 @@ class ChapterLoader(
                 root = File(context.cacheDir, "remote_pages"),
                 maxBytes = CacheLimits.maxBytes(context),
             ),
-            metaKey = {
-                source.remoteFingerprint?.let { fp -> "${source.normalizedUrl}|$fp" }
-            },
+            metaKey = { source.pageCacheKey },
         )
         // SY <--
     }
@@ -443,9 +432,9 @@ class ChapterLoader(
     // 页缓存与 WebDAV/SMB 共用 RemotePageCache：键 = 115 定位串 + 指纹，天然不冲突。
     private fun cloud115ArchiveHandle(remoteUrl: String): ArchiveHandle {
         val ref = Cloud115ConnectionStore.parseChapterUrl(remoteUrl)
-            ?: throw IOException("115 章节 URL 非法: $remoteUrl")
+            ?: throw IOException(context.getString(R.string.source_file_invalid))
         val conn = Cloud115ConnectionStore.match(remoteUrl)
-            ?: throw IOException("115 连接不存在（可能已删除）: $remoteUrl")
+            ?: throw IOException(context.getString(R.string.source_cloud115_missing))
         // 顺便生成历史/书签封面（缓存缺失时后台拉首图落盘，失败静默）。
         Cloud115CoverCache.generateAsync(context, remoteUrl)
         val source = Cloud115RandomAccessSource(
@@ -473,7 +462,7 @@ class ChapterLoader(
             runCatching { source.close() }
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "RemoteZipReader 解析失败，回落 libarchive 路径: ${e.message}" }
+            logcat(LogPriority.WARN) { "RemoteZipReader 解析失败，回落 libarchive 路径: ${e.javaClass.simpleName}" }
             ArchiveReader(source)
         }
         return CachingArchiveHandle(

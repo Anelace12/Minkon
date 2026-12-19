@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.model.BookDto
+import app.mihonsy.komga.data.model.PageableDto
 import app.mihonsy.komga.data.model.SeriesDto
 import eu.kanade.tachiyomi.R
 
@@ -50,17 +51,33 @@ internal suspend fun recentLocalBooks(context: Context, client: KomgaApiClient, 
     return HomeSectionContent(books = books, localIds = books.mapTo(mutableSetOf()) { it.id }, positions = positions)
 }
 
-internal suspend fun HomeSection.load(client: KomgaApiClient, limit: Int): HomeSectionContent = when (this) {
-    HomeSection.ContinueReading -> HomeSectionContent(books = client.getBooks(
-        readStatus = "IN_PROGRESS", sort = "readProgress.readDate,desc", size = limit,
-    ).content)
-    HomeSection.OnDeck -> HomeSectionContent(books = client.getBooksOnDeck(size = limit))
-    HomeSection.RecentlyAddedBooks -> HomeSectionContent(books = client.getBooks(sort = "createdDate,desc", size = limit).content)
-    HomeSection.RecentlyAddedSeries -> HomeSectionContent(series = client.getSeries(sort = "createdDate,desc", size = limit).content)
-    HomeSection.RecentlyUpdatedSeries -> HomeSectionContent(series = client.getUpdatedSeries(size = limit))
-    HomeSection.RecentlyReadBooks -> HomeSectionContent(books = client.getBooks(
-        readStatus = "READ", sort = "readProgress.readDate,desc", size = limit,
-    ).content)
+internal suspend fun HomeSection.load(client: KomgaApiClient, limit: Int): HomeSectionContent =
+    loadPage(client, limit, 0).content
+
+internal data class SectionPage(
+    val content: HomeSectionContent,
+    val number: Int,
+    val totalPages: Int,
+    val totalElements: Long,
+)
+
+private fun PageableDto<BookDto>.bookPage() =
+    SectionPage(HomeSectionContent(books = content), number, totalPages, totalElements)
+
+private fun PageableDto<SeriesDto>.seriesPage() =
+    SectionPage(HomeSectionContent(series = content), number, totalPages, totalElements)
+
+internal suspend fun HomeSection.loadPage(client: KomgaApiClient, limit: Int, page: Int): SectionPage = when (this) {
+    HomeSection.ContinueReading -> client.getBooks(
+        readStatus = "IN_PROGRESS", sort = "readProgress.readDate,desc", size = limit, page = page,
+    ).bookPage()
+    HomeSection.OnDeck -> client.getBooksOnDeck(size = limit, page = page).bookPage()
+    HomeSection.RecentlyAddedBooks -> client.getBooks(sort = "createdDate,desc", size = limit, page = page).bookPage()
+    HomeSection.RecentlyAddedSeries -> client.getSeries(sort = "createdDate,desc", size = limit, page = page).seriesPage()
+    HomeSection.RecentlyUpdatedSeries -> client.getUpdatedSeries(size = limit, page = page).seriesPage()
+    HomeSection.RecentlyReadBooks -> client.getBooks(
+        readStatus = "READ", sort = "readProgress.readDate,desc", size = limit, page = page,
+    ).bookPage()
 }
 /**
  * Home tab sections. Also used by KomgaSectionListActivity ("全部" full lists).

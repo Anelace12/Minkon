@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.content.res.Resources
 import android.graphics.Rect
-import android.graphics.drawable.BitmapDrawable
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -10,14 +9,17 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import mihon.core.common.archive.ArchivePasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.isVisible
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updateMargins
+import androidx.lifecycle.Lifecycle
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
@@ -25,8 +27,8 @@ import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.showPageListError
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -48,6 +50,78 @@ import uy.kohesive.injekt.api.get
  * 条漫原先一条日志都没有，重复解码只能从 Waifu2xTiming 的 `holder#N` 反推。
  */
 private const val KOMIHA_WEBTOON_TAG = "Waifu2xWebtoon"
+
+/** Dispatch after the loader's pause collector. Do not select the strip or retry an error. */
+internal fun CoroutineScope.resumeWebtoonPage(page: ReaderPage, held: () -> Boolean) {
+    if (page.status != Page.State.Queue) return
+    val loader = page.chapter.pageLoader as? KomgaPageLoader ?: return
+    val identity = page.renderIdentity
+    launch {
+        if (page.renderIdentity !== identity || page.status != Page.State.Queue ||
+            page.chapter.pageLoader !== loader || page.chapter.pages?.getOrNull(page.index) !== page || !held()
+        ) return@launch
+        loader.loadPage(page)
+    }
+}
+
+/** A successful page-list retry empties the loader queue. A short strip can
+ * still be on screen outside its new window, with no rebind or prior decode.
+ * Ordinary scroll cancellations in the same edition must stay cancelled. */
+internal class WebtoonPageRequests {
+    private var image: Any? = null
+    private var generation = 0
+
+    fun requested(page: ReaderPage, generation: Int) {
+        image = page.renderIdentity
+        this.generation = generation
+    }
+
+    fun replaced(page: ReaderPage) = image !== page.renderIdentity
+
+    fun needsResume(page: ReaderPage, generation: Int): Boolean {
+        if (!replaced(page) && generation == this.generation) return false
+        if (page.status == Page.State.Queue) return true
+        // The loader already picked it up or reported an error. A subsequent
+        // cancellation is not a new reason to request this strip.
+        requested(page, generation)
+        return false
+    }
+}
+
+/** A retry can replace the bytes in the same ReaderPage. A pending decode
+ * suppresses duplicate work but only a completed one can count for progress. */
+internal class WebtoonImageState {
+    private var submitted: Any? = null
+    private var decoded = false
+    private var mode = -1
+    private var settings = ""
+
+    fun owns(page: ReaderPage) = submitted === page.renderIdentity
+    fun replaced(page: ReaderPage) = submitted != null && !owns(page)
+
+    fun matches(identity: Any, mode: Int, settings: String) =
+        submitted === identity && this.mode == mode && this.settings == settings
+
+    fun submit(identity: Any, mode: Int, settings: String) {
+        submitted = identity
+        decoded = false
+        this.mode = mode
+        this.settings = settings
+    }
+
+    fun markDecoded(page: ReaderPage): Boolean {
+        if (!owns(page)) return false
+        decoded = true
+        return true
+    }
+
+    fun shows(page: ReaderPage) = decoded && owns(page)
+
+    fun clear() {
+        submitted = null
+        decoded = false
+    }
+}
 
 /**
  * Holder of the webtoon reader for a single page of a chapter.
@@ -88,7 +162,7 @@ class WebtoonPageHolder(
      */
     private var page: ReaderPage? = null
 
-    private val scope = MainScope()
+    private val requests = WebtoonPageRequests()
 
     /**
      * Job for loading the page.
@@ -99,7 +173,7 @@ class WebtoonPageHolder(
      * Komiho (2026-09-23): 已经渲染出来的页，以及当时的增强指纹。
      *
      * [bind] 每次都会重启 [loadPageAndProcessStatus]，而后者用 `collectLatest` 订阅
-     * [ReaderPage.statusFlow] —— StateFlow 会把当前值**重放**给新订阅者，所以一页只要已经是
+     * [ReaderPage.displayStatus] —— StateFlow 会把当前值**重放**给新订阅者，所以一页只要已经是
      * Ready，**任何一次重新绑定都会立刻再跑一遍 [setImage]**。偏偏增强请求是 memory/disk 双
      * DISABLED 的（[ReaderPageImageView] 里刻意不留缓存），重跑一次就是一次完整解码 + 增强
      * （实测单页 2.5~6s，日志里同一页连着算两遍）。
@@ -108,17 +182,15 @@ class WebtoonPageHolder(
      * 指纹取 [ReaderPreferences.enhancementCacheKey]：换模型 / 换倍率 / 改裁边都会变，
      * 所以「改设置要立刻生效」不受影响；只有设置没变时的重复绑定才会被跳过（画面还在，不需重画）。
      */
-    private var renderedPage: ReaderPage? = null
-    private var decodedPage: ReaderPage? = null
-    private var renderedEnhancementMode = -1
-    private var renderedEnhancementKey = ""
+    private val imageState = WebtoonImageState()
 
     init {
         refreshLayoutParams()
 
-        frame.onImageLoaded = {
+        frame.onImageLoaded = loaded@{
+            val currentPage = page ?: return@loaded
+            if (!imageState.markDecoded(currentPage)) return@loaded
             onImageDecoded()
-            decodedPage = page
             checkOpeningDisplay()
             // MihonSY: with "original resolution" the image is drawn at 1:1 pixels, but the
             // view still measures its height at fit-width ratio (imageWidth * screenWidth),
@@ -130,9 +202,11 @@ class WebtoonPageHolder(
             }
             // MihonSY: page image is Ready — let the auto-webtoon check run immediately
             // (its own guards make it a cheap no-op once done/decided).
-            page?.let { viewer.activity.onPageLoaded(it) }
+            viewer.activity.onPageLoaded(currentPage)
         }
-        frame.onImageLoadError = { error -> setError(error) }
+        frame.onImageLoadError = { error ->
+            if (page?.let(imageState::owns) == true) setError(error)
+        }
         frame.onScaleChanged = { viewer.activity.hideMenu() }
     }
 
@@ -146,14 +220,31 @@ class WebtoonPageHolder(
             KOMIHA_WEBTOON_TAG,
             "bind page=${page.index} id=${System.identityHashCode(this)}",
         )
-        if (this.page !== page) {
-            this.page?.let(viewer.activity.viewModel::onPageInvalidated)
-            decodedPage = null
-        }
+        // RecyclerView can rebind a holder directly without first calling onViewRecycled.
+        // Drop the old image and its pending decode before the callback can see a new page.
+        if (this.page != null && this.page !== page) recycle()
         this.page = page
+        requests.requested(page, viewer.resumeGeneration)
         loadJob?.cancel()
-        loadJob = scope.launch { loadPageAndProcessStatus() }
+        loadJob = viewer.scope.launch { loadPageAndProcessStatus() }
         refreshLayoutParams()
+    }
+
+    internal fun resumeQueuedPage() {
+        val generation = viewer.resumeGeneration
+        val target = page ?: return
+        val job = loadJob ?: return
+        if (!requests.needsResume(target, generation)) return
+        viewer.scope.resumeWebtoonPage(target) {
+            if (generation != viewer.resumeGeneration ||
+                loadJob !== job || !job.isActive ||
+                page !== target || !frame.isAttachedToWindow || bindingAdapterPosition < 0 ||
+                !viewer.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+                !requests.needsResume(target, generation)
+            ) return@resumeWebtoonPage false
+            requests.requested(target, generation)
+            true
+        }
     }
 
     private fun refreshLayoutParams() {
@@ -199,15 +290,7 @@ class WebtoonPageHolder(
         frame.recycle()
         progressIndicator.setProgress(0)
         progressContainer.isVisible = true
-        // Komiho (2026-09-26): frame.recycle() 已把当前图像清空，但这里必须同步清掉
-        // 「已渲染」标记。否则 holder 被回收后重绑到同一页（该页仍 Ready）时，setImage()
-        // 的 renderedPage===currentPage 守卫会命中而直接 return —— 既不重绘清空的图、也不隐藏
-        // 转圈，表现为「转圈卡死，退出重进才恢复」。100+ 小图时回收/重绑极频繁，最易触发。
-        // 清掉后重绑必走完整 setImage 重绘并隐藏转圈；非回收的重绑（适配器通知）不受影响。
-        renderedPage = null
-        decodedPage = null
-        renderedEnhancementMode = -1
-        renderedEnhancementKey = ""
+        imageState.clear()
     }
 
     /**
@@ -224,7 +307,15 @@ class WebtoonPageHolder(
             launchIO {
                 loader.loadPage(page)
             }
-            page.statusFlow.collectLatest { state ->
+            page.displayStatus(loader).collectLatest { state ->
+                if (loader is KomgaPageLoader && requests.replaced(page) && frame.isAttachedToWindow &&
+                    viewer.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                ) resumeQueuedPage()
+                if (imageState.replaced(page)) {
+                    viewer.activity.viewModel.onPageInvalidated(page)
+                    imageState.clear()
+                    frame.recycle()
+                }
                 when (state) {
                     Page.State.Queue -> setQueued()
                     Page.State.LoadPage -> setLoading()
@@ -273,14 +364,11 @@ class WebtoonPageHolder(
      */
     private suspend fun setImage() {
         val currentPage = page ?: return
+        val identity = currentPage.renderIdentity
         val preferences = Injekt.get<ReaderPreferences>()
         val enhancementMode = preferences.enhancementMode.get()
         val enhancementKey = preferences.enhancementCacheKey()
-        if (
-            renderedPage === currentPage &&
-            renderedEnhancementMode == enhancementMode &&
-            renderedEnhancementKey == enhancementKey
-        ) {
+        if (imageState.matches(identity, enhancementMode, enhancementKey)) {
             // 同一页 + 同一套「影响像素的设置」已经渲染过（另一条状态重发，或同一 holder 被重绑）
             // → 直接退出，不再烧一次解码 + 增强。画面还在，跳过不影响显示。
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(
@@ -315,14 +403,13 @@ class WebtoonPageHolder(
                     }
                 }.getOrNull()?.bitmap ?: raw
                 withUIContext {
+                    if (page !== currentPage || currentPage.renderIdentity !== identity) return@withUIContext
                     frame.pageIndex = currentPage.index
                     frame.pageBackground = null
-                    frame.setImage(BitmapDrawable(frame.resources, bitmap), imageConfig())
                     removeErrorLayout()
+                    imageState.submit(identity, enhancementMode, enhancementKey)
+                    frame.setImage(bitmap.toDrawable(frame.resources), imageConfig())
                 }
-                renderedPage = currentPage
-                renderedEnhancementMode = enhancementMode
-                renderedEnhancementKey = enhancementKey
                 eu.kanade.tachiyomi.diagnostic.DiagLog.d(
                     KOMIHA_WEBTOON_TAG,
                     "render page=${currentPage.index} source=preRendered " +
@@ -341,20 +428,19 @@ class WebtoonPageHolder(
                 Pair(source, isAnimated)
             }
             withUIContext {
+                if (page !== currentPage || currentPage.renderIdentity !== identity) return@withUIContext
                 // Komiho 诊断：条漫页号（条漫不走 PagerPreparedCache，来源只会是 holder）。
-                frame.pageIndex = page?.index ?: -1
+                frame.pageIndex = currentPage.index
+                removeErrorLayout()
+                // Either callback can run synchronously inside setImage.
+                imageState.submit(identity, enhancementMode, enhancementKey)
                 frame.setImage(
                     source,
                     isAnimated,
                     imageConfig(),
-                    page?.skipEnhance ?: false,
+                    currentPage.skipEnhance,
                 )
-                removeErrorLayout()
             }
-            // 真的把图交出去之后才记账：上面的 catch 分支走不到这里 ⇒ 失败后仍可重来。
-            renderedPage = currentPage
-            renderedEnhancementMode = enhancementMode
-            renderedEnhancementKey = enhancementKey
             eu.kanade.tachiyomi.diagnostic.DiagLog.d(
                 KOMIHA_WEBTOON_TAG,
                 "render page=${currentPage.index} mode=$enhancementMode " +
@@ -363,9 +449,9 @@ class WebtoonPageHolder(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
-            logcat(LogPriority.ERROR, e)
+            logcat(LogPriority.ERROR) { "Webtoon page=${currentPage.index} error=${e.javaClass.simpleName}" }
             withUIContext {
-                setError(e)
+                if (page === currentPage && currentPage.renderIdentity === identity) setError(e)
             }
         }
     }
@@ -401,7 +487,7 @@ class WebtoonPageHolder(
      */
     private fun setError(error: Throwable?) {
         page?.let(viewer.activity.viewModel::onPageInvalidated)
-        decodedPage = null
+        imageState.clear()
         progressContainer.isVisible = false
         initErrorLayout(error)
         if (viewer.activity.isOpeningKomgaReader) {
@@ -416,15 +502,15 @@ class WebtoonPageHolder(
     }
 
     internal fun showsPage(target: ReaderPage): Boolean =
-        page === target && decodedPage === target && frame.isShown && frame.getGlobalVisibleRect(Rect())
+        page === target && imageState.shows(target) && frame.isShown && frame.getGlobalVisibleRect(Rect())
 
     internal fun checkOpeningDisplay() {
         if (!viewer.activity.isOpeningKomgaReader) return
         val currentPage = page ?: return
-        if (decodedPage !== currentPage && errorLayout?.root?.isVisible != true) return
+        if (!imageState.shows(currentPage) && errorLayout?.root?.isVisible != true) return
         viewer.recycler.doOnPreDraw {
             if (page !== currentPage || !frame.isShown || !frame.getGlobalVisibleRect(Rect())) return@doOnPreDraw
-            if (decodedPage === currentPage) {
+            if (imageState.shows(currentPage)) {
                 viewer.activity.onPageDisplayReady(currentPage)
             } else if (errorLayout?.root?.isVisible == true) {
                 viewer.activity.onPageDisplayFailed(currentPage)

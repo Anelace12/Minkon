@@ -98,7 +98,7 @@ object SmbSessionManager {
         synchronized(lockFor(sKey)) {
             val existing = sessions[sKey]
             if (existing != null && (!existing.connection.isConnected || shares[shKey]?.share?.isConnected == false)) {
-                logcat(LogPriority.WARN) { "[Smb] 会话已断开，重建: ${conn.location()}" }
+                logcat(LogPriority.WARN) { "[Smb] 会话已断开，重建" }
                 closeKeyLocked(sKey)
             }
 
@@ -109,31 +109,12 @@ object SmbSessionManager {
                 val treeStart = System.currentTimeMillis()
                 val share = sessionRef.session.connectShare(shareName) as DiskShare
                 logcat(LogPriority.WARN) {
-                    "[Smb] TreeConnect 完成 \\${conn.host}\\$shareName，耗时 ${System.currentTimeMillis() - treeStart}ms"
+                    "[Smb] TreeConnect 完成，耗时 ${System.currentTimeMillis() - treeStart}ms"
                 }
                 ShareRef(share, now).also { shares[shKey] = it }
             }
             shareRef.lastUsed = now
             return shareRef.share
-        }
-    }
-
-    /**
-     * 预热：提前把 [conn] 的会话（未配置共享时连共享枚举）建好，把首次浏览的建连成本
-     * 挪到后台。失败静默（下次真正访问会自己重连）。
-     */
-    fun prewarm(conn: SmbConnection, password: String) {
-        val start = System.currentTimeMillis()
-        runCatching {
-            if (conn.share.isNotBlank()) {
-                share(conn, password, conn.share)
-            } else {
-                listShares(conn, password)
-            }
-        }.onSuccess {
-            logcat(LogPriority.WARN) { "[Smb] 预热完成 ${conn.location()}，耗时 ${System.currentTimeMillis() - start}ms" }
-        }.onFailure {
-            logcat(LogPriority.WARN) { "[Smb] 预热失败 ${conn.location()}（${System.currentTimeMillis() - start}ms）: ${it.message}" }
         }
     }
 
@@ -149,7 +130,7 @@ object SmbSessionManager {
         val session = synchronized(lockFor(sKey)) {
             val existing = sessions[sKey]
             if (existing != null && !existing.connection.isConnected) {
-                logcat(LogPriority.WARN) { "[Smb] 会话已断开，重建: ${conn.location()}" }
+                logcat(LogPriority.WARN) { "[Smb] 会话已断开，重建" }
                 closeKeyLocked(sKey)
             }
             val sessionRef = sessions[sKey] ?: connectLocked(conn, password, sKey, now)
@@ -271,7 +252,7 @@ object SmbSessionManager {
             val ref = SessionRef(connection, session, now)
             sessions[sKey] = ref
             logcat(LogPriority.WARN) {
-                "[Smb] 建连完成 ${conn.host}:${conn.port}（user=${conn.user.ifBlank { "guest" }}）" +
+                "[Smb] 建连完成" +
                     "，TCP+协商 ${tcpMs}ms，认证 ${System.currentTimeMillis() - authStart}ms"
             }
             return ref
@@ -303,7 +284,7 @@ object SmbSessionManager {
             synchronized(lockFor(key)) {
                 val ref = sessions[key] ?: return@synchronized
                 if (now - ref.lastUsed > IDLE_MS) {
-                    logcat(LogPriority.INFO) { "[Smb] 回收空闲会话 ${key.substringBefore('|')}" }
+                    logcat(LogPriority.INFO) { "[Smb] 回收空闲会话" }
                     closeKeyLocked(key)
                 }
             }
@@ -322,7 +303,7 @@ object SmbSessionManager {
             // 断开慢也是现场问题之一（logoff 等不到回应时会阻塞到请求超时），记一笔。
             val cost = System.currentTimeMillis() - closeStart
             if (cost > SLOW_LOG_MS) {
-                logcat(LogPriority.WARN) { "[Smb] 关闭会话耗时 ${cost}ms: ${sKey.substringBefore('|')}" }
+                logcat(LogPriority.WARN) { "[Smb] 关闭会话耗时 ${cost}ms" }
             }
         }
         // 该键已无会话。注意：不回收 keyLocks —— 若在这里删锁对象，可能与仍持有旧锁的

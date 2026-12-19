@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,9 +43,11 @@ internal class KomgaPageLoader(
     private val source: KomgaSource,
     private val cache: ChapterCache = Injekt.get(),
     private val networkGeneration: () -> Long = { 0 },
+    private val readerPaused: StateFlow<Boolean>? = null,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PageLoader() {
     override var isLocal = false
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private var openingFinished = false
     private val jobs = mutableMapOf<Int, RunningRequest>()
     private val pending = mutableMapOf<Int, Request>()
@@ -53,6 +57,7 @@ internal class KomgaPageLoader(
     private var openingIndex = -1
     private var readAhead = KomgaReadAhead()
     private var prefetchPaused = false
+    private var preloadOnly = false
     private val chapterKey = "${source.readerPartition}/${chapter.chapter.url}"
     private var imageKey = chapterKey
     private var legacyImageKey: String? = null
@@ -64,6 +69,16 @@ internal class KomgaPageLoader(
     @Volatile private var stale: StalePages? = null
     internal var fetchedPageCount = 0
         private set
+
+    init {
+        // Apply the current value before an IO cache hit can select its first page.
+        // Later start/stop events run on main. Recycling cancels the subscription.
+        if (readerPaused != null) {
+            scope.launch(Dispatchers.Main.immediate, start = CoroutineStart.UNDISPATCHED) {
+                readerPaused.collect(::setPrefetchPaused)
+            }
+        }
+    }
 
     override suspend fun getPages(): List<ReaderPage> {
         val dbChapter = requireNotNull(chapter.chapter.toDomainChapter())
@@ -172,7 +187,7 @@ internal class KomgaPageLoader(
             if (isRecycled || chapter.pageLoader !== this@KomgaPageLoader || chapter.pages !== previous) {
                 return@withContext
             }
-            chapter.pageLoader = KomgaPageLoader(chapter, source, cache, networkGeneration).also {
+            chapter.pageLoader = KomgaPageLoader(chapter, source, cache, networkGeneration, readerPaused, dispatcher).also {
                 it.fetchedPageCount = fresh.pages.size
                 it.imageKey = fresh.imageKey(chapterKey)
                 it.fileVersion = fresh.fileVersion
@@ -185,15 +200,21 @@ internal class KomgaPageLoader(
     }
 
     @Synchronized
-    fun select(index: Int, visibleExtra: Int? = null) {
+    fun select(index: Int, visibleExtra: Int? = null, preloading: Boolean = false) {
         val pages = chapter.pages ?: return
         if (index !in pages.indices || isRecycled) return
-        if (anchor == -1) openingIndex = index
+        // A delayed preload must never displace a selection made by the viewer.
+        if (preloading && anchor >= 0) return
+        preloadOnly = preloading
+        // A paused neighbor may not have started its opening request. If an actual
+        // selection supersedes it, only that selection can release the opening slot.
+        val opening = !openingFinished && openingIndex !in jobs
+        if (opening) openingIndex = index
         val selected = setOfNotNull(index, visibleExtra?.takeIf { it in pages.indices })
-        readAhead = readAhead.move(visible, selected, pages.indices)
+        readAhead = readAhead.move(if (opening) emptySet() else visible, selected, pages.indices)
         anchor = index
         visible = selected
-        val window = readAhead.window(visible, prefetchPaused)
+        val window = if (preloadOnly && prefetchPaused) emptySet() else readAhead.window(visible, prefetchPaused)
 
         cancelAutomaticRetriesExcept(visible)
         pending.keys.retainAll(window)
@@ -211,9 +232,12 @@ internal class KomgaPageLoader(
         if (prefetchPaused == paused || isRecycled) return
         prefetchPaused = paused
         if (paused) {
-            pending.keys.retainAll(visible)
+            // A neighbor's first image has the same priority as a visible one
+            // while reading, but is entirely speculative when the screen is off.
+            val keep = if (preloadOnly) emptySet() else visible
+            pending.keys.retainAll(keep)
             for ((pageIndex, running) in jobs.toMap()) {
-                if (pageIndex !in visible) cancel(running)
+                if (pageIndex !in keep) cancel(running)
             }
         } else {
             val pages = chapter.pages ?: return
@@ -229,7 +253,7 @@ internal class KomgaPageLoader(
         if (isRecycled) return
         val running = jobs[page.index]
         if (running?.job?.isActive == true && page.status !is Page.State.Error) return
-        page.status = Page.State.Queue
+        page.publishKomgaStatus(Page.State.Queue)
         pending[page.index] = Request(page, retry = true)
         drainRequests()
     }
@@ -238,7 +262,7 @@ internal class KomgaPageLoader(
     fun retryPageAutomatically(page: ReaderPage): Boolean {
         if (isRecycled || page.index !in visible) return false
         val fallback = page.status as? Page.State.Error ?: return false
-        page.status = Page.State.Queue
+        page.publishKomgaStatus(Page.State.Queue)
         pending[page.index] = Request(page, fallback, retry = true)
         drainRequests()
         return true
@@ -266,7 +290,7 @@ internal class KomgaPageLoader(
     private fun cancelAutomaticRetriesExcept(retained: Set<Int>) {
         for (index in pending.keys - retained) {
             val fallback = pending[index]?.previousError ?: continue
-            pending.remove(index)?.page?.status = fallback
+            pending.remove(index)?.page?.publishKomgaStatus(fallback)
         }
         for ((index, running) in jobs.toMap()) {
             if (index !in retained && running.request.previousError != null) cancel(running)
@@ -277,7 +301,7 @@ internal class KomgaPageLoader(
         if (!running.job.isActive) return
         val request = running.request
         if (request.page.status != Page.State.Ready && request.page.status !is Page.State.Error) {
-            request.page.status = request.previousError ?: Page.State.Queue
+            request.page.publishKomgaStatus(request.previousError ?: Page.State.Queue)
         }
         running.job.cancel()
     }
@@ -290,7 +314,7 @@ internal class KomgaPageLoader(
     }
 
     private fun drainRequests() {
-        if (isRecycled) return
+        if (isRecycled || (preloadOnly && prefetchPaused)) return
         if (openingFinished && jobs.values.all { it.job.isActive }) {
             val displaced = komgaRequestToYield(pending.keys, jobs.keys, visible)
             if (displaced != null) {
@@ -340,14 +364,14 @@ internal class KomgaPageLoader(
                 synchronized(this@KomgaPageLoader) {
                     ensureActive()
                     page.stream = { readCachedPage(page, existing ?: key) }
-                    page.status = Page.State.Ready
+                    page.publishKomgaStatus(Page.State.Ready)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 synchronized(this@KomgaPageLoader) {
                     ensureActive()
-                    page.status = Page.State.Error(e)
+                    page.publishKomgaStatus(Page.State.Error(e))
                 }
             }
         }
@@ -355,7 +379,9 @@ internal class KomgaPageLoader(
         job.invokeOnCompletion {
             synchronized(this) {
                 jobs.remove(index)
-                if (opening) openingFinished = true
+                // An interrupted neighbor may resume before its cancellation unwinds.
+                // Keep its opening slot exclusive until that image has settled.
+                if (opening) openingFinished = !job.isCancelled || index !in visible || page.status != Page.State.Queue
                 drainRequests()
             }
         }
@@ -395,7 +421,7 @@ internal class KomgaPageLoader(
         synchronized(this) {
             if (isRecycled) return@synchronized false
             if (page.status == Page.State.Ready) {
-                page.status = Page.State.Queue
+                page.publishKomgaStatus(Page.State.Queue)
                 pending[page.index] = Request(page)
                 drainRequests()
             }
@@ -412,7 +438,7 @@ internal class KomgaPageLoader(
             synchronized(this) {
                 context.ensureActive()
                 page.progress = 0
-                page.status = Page.State.DownloadImage
+                page.publishKomgaStatus(Page.State.DownloadImage)
             }
             val networkFailure = { e: IOException ->
                 if (e.canRetryKomgaRead()) KomgaTransportException(e, generation) else e

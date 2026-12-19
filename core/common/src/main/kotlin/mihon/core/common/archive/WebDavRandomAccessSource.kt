@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
+import okio.ByteString.Companion.encodeUtf8
 import java.io.FileNotFoundException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -47,6 +48,7 @@ import tachiyomi.core.common.util.system.logcat
  */
 class WebDavRandomAccessSource(
     url: String,
+    connectionId: String,
     username: String? = null,
     password: String? = null,
     /** 忽略 HTTPS 证书校验（自签名/缺中间证书的服务器）；按连接开关显式传入，默认关闭。 */
@@ -78,8 +80,10 @@ class WebDavRandomAccessSource(
         requestUrl.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
     // SY --> Komiho Phase5：页级磁盘缓存的失效键素材。
-    /** 规范化 URL（页缓存按它分书目录；阅读器与封面缓存共用同一键）。 */
-    val normalizedUrl: String get() = requestUrl
+    /** 共享给整本、页及文档暂存。落盘的键不含明文用户名、凭据或路径。 */
+    val cacheKey = cacheIdentity(connectionId, username, requestUrl)
+
+    val pageCacheKey: String? get() = remoteFingerprint?.let { "$cacheKey|$it" }
 
     /** rar/7z 强制整本回退时页缓存不启用（整本已落盘，页缓存只会双份占空间）。 */
     val isForcedFallback: Boolean get() = forceFallback
@@ -293,7 +297,7 @@ class WebDavRandomAccessSource(
     }
 
     /**
-     * 整本缓存落盘（rar/7z 强制回退路径）：文件名 = URL hash + 扩展名，跨会话复用——
+     * 整本缓存落盘（rar/7z 强制回退路径）：同一连接、用户和 URL 跨会话复用——
      * 已存在完整缓存则跳过下载（重新打开同一卷零流量，命中时刷新 lastModified 作 LRU 依据）。
      * 先落 `.part` 临时文件、完成后原子改名，避免中断留下半包被误用。
      * 磁盘缓存目录受 [cacheMaxBytes] 预算约束，超限淘汰最旧文件。
@@ -304,9 +308,9 @@ class WebDavRandomAccessSource(
         val dir = fallbackCacheDir ?: throw IOException("WebDAV 整本缓存需要回退缓存目录")
         dir.mkdirs()
         val file = fallbackFile(dir)
-        if (file.exists() && file.length() > 0L) {
+        if (file.isFile && file.length() > 0L) {
             file.setLastModified(System.currentTimeMillis())
-            logcat(LogPriority.DEBUG) { "[WebDav] 命中整本缓存，跳过下载: ${file.name}" }
+            logcat(LogPriority.DEBUG) { "[WebDav] 命中整本缓存，跳过下载" }
             return file
         }
         enforceCacheBudget(dir, keepName = file.name)
@@ -326,7 +330,7 @@ class WebDavRandomAccessSource(
         }
         // 新文件计入后若仍超预算，先淘汰别的（不含本次文件，下次打开再自然轮转）
         enforceCacheBudget(dir, keepName = file.name)
-        logcat(LogPriority.DEBUG) { "[WebDav] 整本缓存完成: ${file.name} (${file.length()} B)" }
+        logcat(LogPriority.DEBUG) { "[WebDav] 整本缓存完成 (${file.length()} B)" }
         return file
     }
 
@@ -348,14 +352,13 @@ class WebDavRandomAccessSource(
                 val len = victim.length()
                 if (victim.delete()) {
                     total -= len
-                    logcat(LogPriority.DEBUG) { "[WebDav] 磁盘缓存超限，淘汰: ${victim.name} ($len B)" }
+                    logcat(LogPriority.DEBUG) { "[WebDav] 磁盘缓存超限，淘汰 ($len B)" }
                 }
             }
     }
 
-    /** 整本缓存的稳定文件名：URL hash（8 位 hex）+ 远程扩展名（缺省 bin）。 */
-    private fun fallbackFile(dir: File): File =
-        File(dir, "webdav_" + String.format("%08x", requestUrl.hashCode()) + "." + remoteExt().ifBlank { "bin" })
+    /** 旧的 webdav_<URL hash> 文件没有归属信息，不读取或迁移。 */
+    internal fun fallbackFile(dir: File): File = File(dir, "webdav_v2_$cacheKey.bin")
 
     /**
      * 带进度拷贝：从 [input] 拷到 [output]，约每 256KB 上报一次 [onProgress]（值域 0f..1f）。
@@ -416,6 +419,13 @@ class WebDavRandomAccessSource(
     }
 
     companion object {
+        /** 编辑连接时可以更换用户名。用长度分隔各字段，避免路径和用户名中的分隔符混淆。 */
+        fun cacheIdentity(connectionId: String, username: String?, normalizedUrl: String): String {
+            require(connectionId.isNotBlank())
+            val user = username.orEmpty()
+            return "${connectionId.length}:$connectionId${user.length}:$user$normalizedUrl".encodeUtf8().sha256().hex()
+        }
+
         /** 章节 url 前缀：`webdav:` + 完整 http(s) URL（Phase 4 扩展为 `webdav://<connId>/<path>`）。 */
         const val URL_PREFIX = "webdav:"
 

@@ -1,7 +1,12 @@
 package eu.kanade.tachiyomi.ui.reader.model
 
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import java.io.InputStream
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.mapNotNull
 
 open class ReaderPage(
     index: Int,
@@ -38,10 +43,32 @@ open class ReaderPage(
 
     @Volatile internal var hasSplitPage = false
 
+    // A slow collector can miss Ready -> Queue -> Ready entirely when retrying
+    // an edition in place. Include the image identity in StateFlow's equality
+    // check. Only bound Komga pages need this view of the loading state.
+    private data class DisplayStatus(val image: Any, val state: State)
+    private var display: MutableStateFlow<DisplayStatus>? = null
+
+    @Synchronized
+    internal fun displayStatus(loader: PageLoader): Flow<State> {
+        if (loader !is KomgaPageLoader) return statusFlow
+        val updates = display ?: MutableStateFlow(DisplayStatus(renderIdentity, status)).also { display = it }
+        return updates.mapNotNull { if (it.image === renderIdentity) it.state else null }
+    }
+
+    // Publish under the same lock as the first subscription so it cannot miss
+    // the transition from an unbound prefetch to a visible, ready page.
+    @Synchronized
+    internal fun publishKomgaStatus(next: State) {
+        status = next
+        display?.value = DisplayStatus(renderIdentity, next)
+    }
+
+    @Synchronized
     internal fun resetForReplacement() {
-        stream = null
-        status = State.Queue
         renderIdentity = Any()
+        stream = null
+        publishKomgaStatus(State.Queue)
     }
 
     /** Value to check if a page is too wide to be doubled up */

@@ -148,7 +148,7 @@ class ChapterCache(
             editor.commit()
             editor.abortUnlessCommitted()
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "Failed to put page list to cache" }
+            logcat(LogPriority.WARN) { "Failed to put page list to cache error=${e.javaClass.simpleName}" }
             // Ignore.
         } finally {
             editor?.abortUnlessCommitted()
@@ -167,7 +167,7 @@ class ChapterCache(
             val inJournal = diskCache.get(key).use { it != null }
             val fileExists = getImageFile(imageUrl).exists()
             if (inJournal && !fileExists) {
-                logcat(LogPriority.WARN) { "Image is in journal but file is missing: $imageUrl" }
+                logcat(LogPriority.WARN) { "Image is in journal but file is missing" }
             }
             inJournal && fileExists
         } catch (_: IOException) {
@@ -295,7 +295,7 @@ class ChapterCache(
             // Remove file from cache
             diskCache.remove(key)
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "Failed to remove file from cache" }
+            logcat(LogPriority.WARN) { "Failed to remove file from cache error=${e.javaClass.simpleName}" }
             false
         }
     }

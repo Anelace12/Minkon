@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Komiho (2026-09-19 模型插件化): NPU models ship as separate asset-only plugin APKs
+         (applicationId prefix cn.ruzhe.komiho.model.*). Discovering them needs package
+         visibility; <queries> cannot express a package-name prefix and a no-code APK has no
+         component to host an intent-filter, so we declare QUERY_ALL_PACKAGES and filter +
+         signature-verify candidates in NpuModelPluginScanner. Sideload-only distribution. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <queries>
+        <package android:name="cn.ruzhe.komiho.model.v69" />
+        <package android:name="cn.ruzhe.komiho.model.v73" />
+        <package android:name="cn.ruzhe.komiho.model.v75" />
+        <package android:name="cn.ruzhe.komiho.model.v79" />
+        <package android:name="cn.ruzhe.komiho.model.v81" />
+    </queries>
+
+    <application>
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false" />
+
+        <!-- Optional synthetic inference test, invoked via adb on model builds only. -->
+        <activity
+            android:name="eu.kanade.tachiyomi.util.waifu2x.LiteRtSelfTestActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

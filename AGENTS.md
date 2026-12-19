@@ -3,7 +3,7 @@
 Minkon 是基于 Komiho 的 Android 漫画阅读器，支持 Komga、本地、SMB 和 WebDAV。源码沿用部分上游命名，定位以 [Manifest](app/src/main/AndroidManifest.xml) 为准。[项目介绍](README.md) · [源码与许可证](THIRD_PARTY.md) · [1.0 路线图](docs/roadmap.md)
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.7.2`（`versionCode 27`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.7.2 版本说明](release-notes/v0.7.2.md)
+当前构建版本为 Minkon `0.8.0-dev`（`versionCode 28`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.8.0-dev 版本说明](release-notes/v0.8.0-dev.md)
 <!-- project-versions:end -->
 
 ## 阅读体验优先级
@@ -15,6 +15,8 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 [真实扫描件复验](docs/ui-qa/v0.7.2-dev/real.md)分开统计样本 B 的两个系列。开卷前除授权标题外，还要核对系列副标题、目录卷数、卷号及原进度。同名不同版本的页数和图像尺寸可能不同，不能混算。允许合理增加内存以减少等图。用 `SplitPageBitmap` 检查按设备内存和系统余量分配的半张原图预算，同时记录连续快翻、回翻的 PSS、交换占用和系统可用内存。
 
 [0.7.2 验收](docs/ui-qa/v0.7.2/README.md)用同一段大单页比较开卷后的首次快翻和立即回翻。墨水屏 Komga 单页在原图高度至少 4096、4 GB 档且低内存阈值以上仍有 1 GiB 可用时，可在首图显示后将两侧邻页各扩至两页。拆页、双页、增强、灰阶量化、低内存与卷边保持原窗口。改动时核对切换图像设置及跨卷时的窗口重置。
+
+[0.8.0 开发验收](docs/ui-qa/v0.8.0-dev/README.md)把解码方式和邻页数量分开检查。单页扩大窗口的条件扩展到高 3328–4095 且至少 800 万像素的竖图，仍要求 4 GB 档和超过系统阈值 1 GiB 的余量。内存告警退回原窗口，再扩展需额外 128 MiB。附近有已拆分的宽图时不扩大窗口。黑白模式符合 [OriginalScan](app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/OriginalScan.kt) 约束的灰度 JPEG 可单页解码，余量至少 768 MiB。复验首次快翻、命中缓存、回翻、跨卷、后台恢复、双击放大拖动和低内存回退。记录按键数、应用实际回调数、提前就绪数与图中页码。
 
 ## 接手与交付
 
@@ -39,6 +41,11 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 图标源文件为 [minkon-mark.svg](app/artwork/minkon-mark.svg)。修改后使用 librsvg 和 `python3 tools/render_launcher.py` 同步桌面、启动画面和 README 图标，核对正式版白底及调试版黑底 DEV 标记。
 
 ## 构建和验证
+
+- 以 `0.8.0-dev` 继续开发。默认构建不请求 `QUERY_ALL_PACKAGES`。可选模型构建用 `-PminkonIncludeNcnn=true`，另查合并清单。启动配置从 [baseline-profile](baseline-profile/) 的全新安装及已配置书架场景采样，用 `tools/merge_reader_profiles.py` 合并，用 `python3 -B tools/test_merge_reader_profiles.py` 复核。冷启时记录 ART 实际编译状态。调试包开启 `log.tag.KomgaStartup=D` 后可查看从进程启动到首屏预绘制的分段计时，使用后恢复原日志属性。
+- 进度排队见 [ReaderProgressWrites](app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderProgressWrites.kt)。按真实画面写本机，前台合并短间隔上传，退出与换卷另排补传。复验旧请求失败时已排队的新页、补传与「最近」刷新交叠、双页第二张延迟、冲突选择后中途退出。核对服务器 GET 和 PATCH 次数，勿只测最终页码。
+- 文件来源用 `python3 -B tools/qa_file_sources.py --port 25882 --fail-once --two-accounts`，仅连接隔离模拟器。测同一地址、名称、大小及修改时间的两个不同归档，换账号、删除、冷启后核对历史及内容。WebDAV 旧链接只有从未带连接 ID 才可按根路径唯一匹配。SMB 和 WebDAV 更换账户时另存新来源。核对不含凭据的备份首次补登录和真实匿名来源分别归属。浏览本地目录不应唤醒无关 SMB 服务器。115 重新授权要先用同组访问令牌核对账号和目录，再按账号保存，不能在表单中消耗刷新令牌。切勿将令牌或个人目录写入验收材料。
+- 备份助手用 `tools/qa_webdav.py --reject-put-after 1` 验证第一次同步成功、第二次本机已合并而推送 507。复查设置提示、旋转、快照数与临时文件。脱敏同步往返三轮，核对原来源、待补登录来源与匿名账号不混用。改动合成文件服务后运行 `python3 -B tools/test_qa_file_sources.py` 和 `python3 -B tools/test_qa_webdav.py`。
 
 - [搜索与分页](app/src/main/java/app/mihonsy/komga/ui/EmbeddedSearch.kt)按账号、书库和筛选隔离。用 201 套合成库检查自动翻屏、失败重试和返回位置。系列页按实际阅读日期定位，目录预载不算本机阅读。改动进度时，至少跑一次「邻卷预载 → 另一设备读到第 6 页 → 本机首次开卷」和一次「本机已读 → 服务器变更 → 延迟目标页 → 中途退出」。
 - 最低版本用无 WebView 的 API 26 ARM64 镜像检查冷启动、添加 Komga、开卷和翻页。网络层的 `AndroidCookieJar` 延迟获取系统 Cookie，系统组件不可用时不读写 Cookie。需要网页认证的路径必须另用装有 WebView 的系统测试。

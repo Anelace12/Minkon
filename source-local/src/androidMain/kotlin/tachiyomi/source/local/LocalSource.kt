@@ -309,7 +309,7 @@ actual class LocalSource(
                 }
             }
         } catch (e: Throwable) {
-            logcat(LogPriority.ERROR, e) { "Error setting manga details from local metadata for ${manga.title}" }
+            logcat(LogPriority.ERROR) { "Cannot load local metadata error=${e.javaClass.simpleName}" }
         }
 
         return@withIOContext manga
@@ -581,7 +581,7 @@ actual class LocalSource(
                 // SY <--
             }
         } catch (e: Throwable) {
-            logcat(LogPriority.ERROR, e) { "Error updating cover for ${manga.title}" }
+            logcat(LogPriority.ERROR) { "Cannot update local cover error=${e.javaClass.simpleName}" }
             null
         }
     }

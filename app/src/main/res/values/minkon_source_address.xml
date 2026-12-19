@@ -1,0 +1,5 @@
+<resources>
+    <string name="source_host_or_url">主机名或完整网址</string>
+    <string name="source_host_error">请输入主机名或完整的 HTTP(S) 网址。请在下方填写账号和密码，网址中不要包含查询参数或片段。</string>
+    <string name="source_path_error">只填目录路径，例如 /books。请去掉完整网址、查询参数和相对路径段。</string>
+</resources>

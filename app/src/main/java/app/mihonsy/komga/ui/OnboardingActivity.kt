@@ -40,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.hippo.unifile.UniFile
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.smb.SmbConnectionStore
@@ -67,7 +65,6 @@ import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
 import eu.kanade.tachiyomi.R
 import tachiyomi.domain.storage.service.StoragePreferences
-import tachiyomi.source.local.io.LocalSourceFileSystem
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
@@ -166,10 +163,6 @@ private fun OnboardingScreen(onDone: (MainTab?) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { KomgaPreferences(context.applicationContext) }
     val storagePreferences = remember { Injekt.get<StoragePreferences>() }
-    val localSourceFs = remember { Injekt.get<LocalSourceFileSystem>() }
-    fun computeLocalDir(): UniFile? = localSourceFs.getBaseDirectory()
-    var localDir by remember { mutableStateOf(computeLocalDir()) }
-
     // 授权状态翻转（授予/撤销 MANAGE_EXTERNAL_STORAGE 返回）→ 重算根目录；与主界面同款。
     var permTick by remember { mutableStateOf(0) }
     var lastPermState by remember {
@@ -189,17 +182,13 @@ private fun OnboardingScreen(onDone: (MainTab?) -> Unit) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
-        storagePreferences.localSourceRoot.changes().collect { localDir = computeLocalDir() }
-    }
-    LaunchedEffect(permTick) { localDir = computeLocalDir() }
     val pickLocalFolder = SettingsDataScreen.storageLocationPicker(storagePreferences.localSourceRoot)
 
     val draft = rememberSourceDraft()
     if (draft.screen == AddSourceScreen.TypeSelect) {
         OnboardingWelcome(
             komgaReady = remember { prefs.hasConnection() },
-            localReady = localDir != null,
+            localReady = rememberLocalRoot(permTick)?.directory != null,
             onPick = draft::open,
             onEnter = { onDone(null) },
         )
@@ -207,7 +196,6 @@ private fun OnboardingScreen(onDone: (MainTab?) -> Unit) {
         AddSourceFlow(
             prefs = prefs,
             manageTick = permTick,
-            localDir = localDir,
             onPickLocalFolder = { pickLocalFolder.launch(null) },
             onManageAccess = { launchManageAllFilesAccess(context) },
             onDismiss = { draft.open(AddSourceScreen.TypeSelect) },

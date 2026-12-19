@@ -1,25 +1,34 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.os.SystemClock
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
+import android.util.Log
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.widget.FrameLayout
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.children
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.viewpager.widget.ViewPager
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.util.system.IReaderPageRipple
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -49,6 +58,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
 import kotlin.math.abs
@@ -59,6 +69,41 @@ internal fun ReaderPage.decodeAhead(forward: Boolean): ReaderPage? {
     val pages = chapter.pages ?: return null
     if (pages.getOrNull(index) !== this) return null
     return pages.getOrNull(index + if (forward) 2 else -2)
+}
+
+/** A bound holder only calls loadPage once. After Home, normal read-ahead
+ * restores just one page behind the selection, even if both holders survived. */
+internal suspend fun ReaderPage.resumeScanNeighbours(held: (ReaderPage) -> Boolean) {
+    val loader = chapter.pageLoader as? KomgaPageLoader ?: return
+    for (forward in listOf(false, true)) {
+        val page = decodeAhead(forward) ?: continue
+        if (page.status == Page.State.Queue && held(page)) loader.loadPage(page)
+    }
+}
+
+// The image decoder only needs this holder to represent a single physical page.
+// A neighbouring spread affects the size of the window, not this page's pixels.
+internal fun ReaderPage.isInteriorSingleScan(): Boolean {
+    if (this is InsertPage || hasSplitPage) return false
+    val pages = chapter.pages ?: return false
+    return index in 2..(pages.lastIndex - 2) && pages[index] === this
+}
+
+// Keep two full physical pages on both sides. A nearby known split can turn a
+// single step into half a page and would otherwise make a mixed book resize on every turn.
+internal fun ReaderPage.hasScanNeighbours(imageWidth: Int, imageHeight: Int, splitting: Boolean): Boolean {
+    if (imageHeight < 3328 || !isInteriorSingleScan()) return false
+    // Keep the existing 4096+ tier. Shorter pages only need extra time if the
+    // pixel count is also high, e.g. a 2496 × 3328 scan, but not a narrow strip.
+    if (imageHeight < 4096 && imageWidth.toLong() * imageHeight < 8_000_000L) return false
+    return !splitting || !hasNearbySplit()
+}
+
+internal fun ReaderPage.hasNearbySplit(): Boolean {
+    val pages = chapter.pages ?: return false
+    val physical = (this as? InsertPage)?.parent ?: this
+    if (pages.getOrNull(index) !== physical) return false
+    return (index - 2..index + 2).any { pages.getOrNull(it)?.hasSplitPage == true }
 }
 
 /**
@@ -213,20 +258,45 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             showHeldStatus(next)
             return
         }
+        holdDisplayedPage(previous, next)
+    }
+
+    private fun holdDisplayedPage(previous: ReaderPage, next: ReaderPage, fromWindow: Boolean = false) {
         val old = getPageHolder(previous) ?: return
         if (!old.displayReady || old.width <= 0 || old.height <= 0) return
-        // Hardware-only pages fall back to the normal loading view.
+        val layer = FrameLayout(activity)
         val bitmap = try {
-            Bitmap.createBitmap(old.width, old.height, Bitmap.Config.RGB_565).also { old.draw(Canvas(it)) }
-        } catch (_: IllegalArgumentException) {
-            return
-        } catch (_: IllegalStateException) {
-            return
+            createBitmap(old.width, old.height, Bitmap.Config.RGB_565)
         } catch (_: OutOfMemoryError) {
             return
         }
-        heldFrame = FrameLayout(activity).also { layer ->
-            layer.background = BitmapDrawable(activity.resources, bitmap)
+        try {
+            if (fromWindow) {
+                // Hardware-backed bitmaps can draw as a blank sheet on a software
+                // canvas. Request the last presented buffer before a distant jump.
+                val location = IntArray(2)
+                old.getLocationInWindow(location)
+                val source = Rect(0, 0, old.width, old.height).apply { offset(location[0], location[1]) }
+                PixelCopy.request(activity.window, source, bitmap, { result ->
+                    if (result == PixelCopy.SUCCESS && heldFrame === layer) {
+                        layer.background = bitmap.toDrawable(activity.resources)
+                    } else {
+                        // A cached target may already have replaced the layer.
+                        bitmap.recycle()
+                    }
+                }, android.os.Handler(activity.mainLooper))
+            } else {
+                old.draw(Canvas(bitmap))
+                layer.background = bitmap.toDrawable(activity.resources)
+            }
+        } catch (_: RuntimeException) {
+            bitmap.recycle()
+            return
+        } catch (_: OutOfMemoryError) {
+            bitmap.recycle()
+            return
+        }
+        heldFrame = layer.apply {
             heldStatus = ReaderNetworkPanel(activity).also {
                 layer.addView(
                     it,
@@ -265,23 +335,96 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         heldStatus?.show(activity.getString(message, page.number), onRetry)
     }
 
+    private var scanWindowTrimmed = false
+    private var resumeExpandedScan = false
+    private val scanBudget = ScanNeighbourBudget()
+
+    internal fun allowsOriginalScan(): Boolean =
+        !scanWindowTrimmed && uiPreferences.isMonochromeEink && !uiPreferences.isEinkGrayscaleActive &&
+            !config.doublePages && !config.dualPageRotateToFit && !config.automaticBackground &&
+            !config.imageCropBorders && !config.imageCropBordersAggressive &&
+            config.imageScaleType == SubsamplingScaleImageView.SCALE_TYPE_CENTER_INSIDE &&
+            readerPrefs.enhancementMode.get() == 0 && readerPrefs.denoiseLevel.get() == 0 &&
+            readerPrefs.gammaValueOrNull() == null && !readerPrefs.monochromeFilterEnabled().get() &&
+            !readerPrefs.invertedColors.get() && !readerPrefs.brightnessFilter.get() && !readerPrefs.contrastFilter.get() &&
+            displayPreferences.displayProfile.get().isBlank() &&
+            eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder.displayProfile == null
+
+    private val displayPreferences: BasePreferences by injectLazy()
+
+    private fun setScanWindow(limit: Int) {
+        if (limit != 2) resumeExpandedScan = false
+        if (pager.offscreenPageLimit == limit) return
+        pager.offscreenPageLimit = limit
+    }
+
+    // A slow neighbour may reveal a spread after the current scan expanded the window.
+    // Let the adapter finish inserting the half before dropping only the outer holders.
+    // If a drag intervenes, the idle callback checks the settled selection again.
+    private fun checkSplitWindow() {
+        if (!isIdle || pager.offscreenPageLimit != 2 || !config.dualPageSplitActive) return
+        scope.launch {
+            if (!isIdle || pager.offscreenPageLimit != 2 || !config.dualPageSplitActive ||
+                config.dualPageRotateToFit || prefetchPaused
+            ) return@launch
+            val selected = currentPage as? ReaderPage ?: return@launch
+            if (selected.chapter === adapter.currentChapter && selected.hasNearbySplit()) {
+                setScanWindow(config.offscreenPageLimit)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun trimMemory(level: Int) {
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        preparedCache.clear()
+        clearWidePageCache()
+        if (shouldTrimExtraScanNeighbours(level)) {
+            // Keep the current page and its immediate neighbors. Removing only the
+            // outer holders lets the adapter release their tiles without a rebind.
+            scanWindowTrimmed = true
+            scanBudget.onPressure()
+            setScanWindow(config.offscreenPageLimit)
+        }
+    }
+
     private fun updateScanWindow(holder: PagerPageHolder) {
+        // Ignore a pre-draw callback posted just before a trim or a short stop.
+        if (scanWindowTrimmed || prefetchPaused) return
         val page = holder.page
-        val eligible = holder.tiledPortrait && holder.imageSHeight >= 4096 &&
-            page.chapter.pageLoader is KomgaPageLoader && page !is InsertPage && !page.hasSplitPage &&
+        val eligible = holder.tiledPortrait && page.chapter.pageLoader is KomgaPageLoader &&
+            page.hasScanNeighbours(holder.imageSWidth, holder.imageSHeight, config.dualPageSplitActive) &&
             !config.doublePages && !config.dualPageRotateToFit &&
             uiPreferences.isEinkModeActive && !uiPreferences.isEinkGrayscaleActive &&
-            readerPrefs.enhancementMode.get() == 0 && readerPrefs.denoiseLevel.get() == 0 &&
-            !prefetchPaused && page.decodeAhead(true) != null && page.decodeAhead(false) != null
-        val expand = if (eligible) {
-            val info = ActivityManager.MemoryInfo()
-            activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-            allowExtraScanNeighbours(info.totalMem, info.availMem, info.threshold, info.lowMemory)
-        } else {
-            false
-        }
+            readerPrefs.enhancementMode.get() == 0 && readerPrefs.denoiseLevel.get() == 0
+        val info = if (eligible) {
+            ActivityManager.MemoryInfo().also {
+                activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
+            }
+        } else null
+        val expand = info != null && scanBudget.canExpand(info.totalMem, info.availMem, info.threshold, info.lowMemory)
         val limit = if (expand) 2 else config.offscreenPageLimit
-        if (pager.offscreenPageLimit != limit) pager.offscreenPageLimit = limit
+        if (BuildConfig.DEBUG && Log.isLoggable("ReaderMem", Log.DEBUG)) {
+            Log.d(
+                "ReaderMem",
+                "scanWindow=$limit eligible=$eligible available=${info?.availMem} threshold=${info?.threshold} " +
+                    "src=${holder.imageSWidth}x${holder.imageSHeight} view=${holder.width}x${holder.height} " +
+                    "scale=${holder.imageMinScale} tile=${ImageUtil.hardwareBitmapThreshold}",
+            )
+        }
+        setScanWindow(limit)
+        if (resumeExpandedScan) {
+            resumeExpandedScan = false
+            // Run after the loader's lifecycle collector. A trim, turn or
+            // edition change before dispatch must not restart old work.
+            val identity = page.renderIdentity
+            scope.launch {
+                if (prefetchPaused || pager.offscreenPageLimit != 2 || currentPage !== page ||
+                    page.renderIdentity !== identity || !holder.isAttachedToWindow
+                ) return@launch
+                page.resumeScanNeighbours { getPageHolder(it)?.isAttachedToWindow == true }
+            }
+        }
     }
 
     internal fun onDisplayLoading(holder: PagerPageHolder, page: ReaderPage) {
@@ -306,7 +449,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             clearHeldFrame()
             activity.viewModel.onPagerSettled()
             val opened = activity.onPageDisplayReady(holder.page)
-            if ((opened || pendingTiming === holder.page) && (holder.tiledPortrait || pager.offscreenPageLimit > 1)) {
+            if ((opened || pendingTiming === holder.page || resumeExpandedScan) &&
+                (holder.tiledPortrait || pager.offscreenPageLimit > 1)
+            ) {
                 // Changing the limit populates the pager. Never do that inside pre-draw.
                 pagerFrame.post {
                     if (holder.isAttachedToWindow && isCurrentItem(holder.item)) updateScanWindow(holder)
@@ -410,7 +555,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             // Komiho: 停稳即收尾（复位透明度/位移/叠加层）。放在这里而不是 onPageSelected，
             // 因为取消回弹（拖了一点又回去）不会触发 onPageSelected。
             pageFlip.onScrollStateChanged(state)
-            if (isIdle) activity.viewModel.onPagerSettled()
+            if (isIdle) {
+                activity.viewModel.onPagerSettled()
+                checkSplitWindow()
+            }
         }
     }
 
@@ -476,6 +624,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         // 现成的 moveRight/moveLeft（横向）或 moveDown/moveUp（纵向）：边界判断、navigateToPan
         // （放大后平移优先）全部沿用，不另写一套。换页本身经 moveXxx → setCurrentItem(
         // …, config.pageSlideAnimationsEnabled)，而它在 E-Ink 下恒为 false → 瞬时换页、无中间帧。
+        pager.zoomedCenter = { (currentPage as? ReaderPage)?.let(::getPageHolder)?.zoomedCenter() }
         pager.swipePageListener = swipe@{ dx, dy ->
             val horizontal = abs(dx) >= abs(dy)
             when {
@@ -527,6 +676,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         EnhanceBurst.reset()
         pager.removeCallbacks(prewarmWhenQuiet)
         scope.cancel()
+        // Removing the whole pager need not call PagerAdapter.destroyItem.
+        pager.children.filterIsInstance<PagerPageHolder>().forEach { it.releaseFinishedTiles() }
+        preparedCache.clear()
+        clearWidePageCache()
     }
 
     /**
@@ -641,6 +794,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val pagePair = adapter.joinedItems.getOrNull(position)
         val page = pagePair?.first
         if (page != null && currentPage != page) {
+            scanWindowTrimmed = false
             val allowPreload = checkAllowPreload(page as? ReaderPage)
             val forward = when {
                 currentPage is ReaderPage && page is ReaderPage -> {
@@ -841,6 +995,14 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             prewarmGeneration.incrementAndGet()
             runCatching { Waifu2x.abortProcessing(protectVisiblePage = true) }
         } else {
+            scanWindowTrimmed = false
+            // A turn may still be decoding. The first ready page will recheck
+            // the budget before resuming work on either extra holder.
+            resumeExpandedScan = pager.offscreenPageLimit == 2
+            val holder = (currentPage as? ReaderPage)?.let(::getPageHolder)
+            if (holder?.displayReady == true && isCurrentItem(holder.item) && !activity.isOpeningKomgaReader) {
+                updateScanWindow(holder)
+            }
             prewarmAdjacentPages(forward = lastPrewarmForward)
         }
     }
@@ -943,6 +1105,12 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 prewarmLog("skip pos=$position page=${next.index} reason=cache-hit")
                 continue
             }
+            // Five holders share a three-entry LRU. The JPEG may have been
+            // evicted while the exact same image is still displayed in tiles.
+            if (pager.offscreenPageLimit == 2 && getPageHolder(next)?.displaysScan(next) == true) {
+                prewarmLog("skip pos=$position page=${next.index} reason=ready-scan")
+                continue
+            }
             prewarmLog("launch pos=$position page=${next.index} gen=$generation")
             scope.launchIO {
                 prewarmMutex.withLock {
@@ -1023,7 +1191,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val forceTransition =
             config.alwaysShowChapterTransition ||
                 adapter.joinedItems.getOrNull(pager.currentItem)?.first is ChapterTransition
-        if (adapter.currentChapter !== chapters.currChapter) pager.offscreenPageLimit = config.offscreenPageLimit
+        if (adapter.currentChapter !== chapters.currChapter) setScanWindow(config.offscreenPageLimit)
         adapter.setChapters(chapters, forceTransition)
 
         // Layout the pager once a chapter is being set
@@ -1046,6 +1214,21 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         val position = adapter.joinedItems.indexOfFirst { it.first == page || it.second == page }
         if (position != -1) {
             val currentPosition = pager.currentItem
+            // A distant resume jump can move the old holder out of the viewport
+            // before onPageSelected. Snapshot it while still visible, only for
+            // uncached jumps or a preview missing the requested server page.
+            val previous = currentPage as? ReaderPage
+            if (previous != null && previous.chapter === page.chapter && page.chapter.pageLoader is KomgaPageLoader &&
+                abs(position - currentPosition) > 1 && showsPage(previous) &&
+                getPageHolder(page)?.waitingForServerSecond != false
+            ) {
+                holdDisplayedPage(
+                    previous,
+                    page,
+                    fromWindow = !uiPreferences.isEinkModeActive && !activity.isScrollingThroughPages &&
+                        !activity.viewModel.state.value.menuVisible,
+                )
+            }
             pager.setCurrentItem(position, !uiPreferences.isEinkModeActive)
             // manually call onPageChange since ViewPager listener is not triggered in this case
             if (currentPosition == position) {
@@ -1167,7 +1350,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             pageFlip.end()
             preparedCache.clear() // SY: 图像配置变更（分割/裁剪/背景等）后旧结果全部失效
             clearWidePageCache()
-            pager.offscreenPageLimit = config.offscreenPageLimit
+            setScanWindow(config.offscreenPageLimit)
             adapter.refresh()
             val currentItem = pager.currentItem
             pager.adapter = adapter
@@ -1236,6 +1419,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             pageFlip.end()
             // Need to insert on UI thread else images will go blank
             adapter.onPageSplit(currentPage, newPage)
+            checkSplitWindow()
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.LayoutInflater
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import eu.kanade.presentation.util.formattedMessage
 import mihon.core.common.archive.ArchivePasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
@@ -14,6 +15,7 @@ import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
@@ -25,6 +27,7 @@ import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -107,7 +110,11 @@ class PagerPageHolder(
 
     /** 已经渲染完成的 (page, extraPage)；null = 还没渲染过。 */
     private var renderedKey: PagerPreparedCache.PageKey? = null
+    // The view can report an image synchronously or after a page list recovery.
+    private var decodingKey: PagerPreparedCache.PageKey? = null
+    private var displayedKey: PagerPreparedCache.PageKey? = null
     private var displayedSecond: ReaderPage? = null
+    private var decodedSecond: ReaderPage? = null
 
     /** 渲染 [renderedKey] 时的增强档位 —— 档位变了要允许重跑（否则改设置后这一页不刷新）。 */
     private var renderedEnhancementMode = -1
@@ -199,6 +206,7 @@ class PagerPageHolder(
      * - 没有已在飞的补算。
      */
     private fun maybeReEnhance(reason: String) {
+        if (decodingKey?.matches(page, extraPage) != true) return
         if (currentImageEnhanced || reEnhanceInFlight) return
         if (reEnhanceAttempts >= maxReEnhanceAttempts) return
         val src = appliedSource ?: return
@@ -292,7 +300,7 @@ class PagerPageHolder(
             launchIO {
                 loader.loadPage(physicalPage)
             }
-            physicalPage.statusFlow.collectLatest { state ->
+            physicalPage.displayStatus(loader).collectLatest { state ->
                 if (physicalPage !== page && physicalPage !== extraPage) return@collectLatest
                 if (state !is Page.State.Error) {
                     val previous = failures.current
@@ -434,7 +442,6 @@ class PagerPageHolder(
                 } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    logcat(LogPriority.ERROR, e)
                     withUIContext {
                         if (!key.matches(page, extraPage)) return@withUIContext
                         if (e is PhysicalPageReadException) setError(e.cause, e.physicalPage) else setError(e)
@@ -448,11 +455,19 @@ class PagerPageHolder(
             viewer.preparedCache.put(preparedKey, result)
 
             val displayed = withUIContext {
-                if (!key.matches(page, extraPage)) return@withUIContext false
-                if (result.enhancementKey != preferences.enhancementCacheKey()) return@withUIContext false
+                if (tryOriginalScan(result, key, preferences)) {
+                    pageBackground = result.background
+                    removeErrorLayout()
+                    return@withUIContext true
+                }
+                // Platform decoding can suspend while a new edition or image setting arrives.
+                if (!key.matches(page, extraPage) || result.enhancementKey != preferences.enhancementCacheKey()) {
+                    return@withUIContext false
+                }
                 val bitmap = result.decodedBitmap
                 // setImage may synchronously call onImageLoaded. A provisional single page
                 // or an isolated wide page must never count as the second page of a spread.
+                decodingKey = key
                 displayedSecond = availableSecond.takeIf { result.mergedSecond }
                 val visible = viewer.isCurrentItem(item)
                 // Komiho 诊断：预载到底有没有省下等待。
@@ -537,6 +552,53 @@ class PagerPageHolder(
             renderedKey = key.takeIf { preparedKey == key && failures.current == null }
             renderedEnhancementMode = result.enhancementMode
             renderedEnhancementKey = result.enhancementKey
+        }
+    }
+
+    /** Decode directly for this holder, never into the shared three-page LRU.
+     * A failed attempt leaves the original compressed data intact for SSIV. */
+    private suspend fun tryOriginalScan(
+        result: PagerPreparedPage,
+        key: PagerPreparedCache.PageKey,
+        preferences: ReaderPreferences,
+    ): Boolean {
+        if (result.decodedBitmap != null || result.splitRegion != null || result.isAnimated ||
+            result.mergedSecond || extraPage != null || page is InsertPage || page.hasSplitPage ||
+            page.chapter.pageLoader !is KomgaPageLoader
+        ) return false
+        val source = result.source as? Buffer ?: return false
+        val scan = originalScanHeader(source) ?: return false
+        val metrics = resources.displayMetrics
+        val fits = scan.fits(
+            width.takeIf { it > 0 } ?: viewer.pager.width,
+            height.takeIf { it > 0 } ?: viewer.pager.height,
+            (metrics.xdpi + metrics.ydpi) / 2f,
+            ImageUtil.hardwareBitmapThreshold,
+        )
+        if (!fits) return false
+        val lifecycle = viewer.activity.lifecycle
+        fun foreground() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        fun current() = page.isInteriorSingleScan() && key.matches(page, extraPage) && page.status == Page.State.Ready &&
+            result.enhancementKey == preferences.enhancementCacheKey() && viewer.allowsOriginalScan()
+        while (true) {
+            if (!foreground()) {
+                val state = lifecycle.currentStateFlow.first {
+                    it == Lifecycle.State.DESTROYED || it.isAtLeast(Lifecycle.State.STARTED)
+                }
+                if (state == Lifecycle.State.DESTROYED) throw CancellationException()
+            }
+            if (!current()) return false
+            val shown = offerOriginalScan(decode = { scan.decode(context, source) }) { bitmap ->
+                if (!foreground() || !current()) return@offerOriginalScan false
+                decodingKey = key
+                displayedSecond = null
+                appliedAnimated = false
+                appliedSource = null
+                setOriginalScan(bitmap, viewerImageConfig())
+            }
+            // Home during a blocking decode discards its output. The retained
+            // holder may retry on return, unless detached or replaced meanwhile.
+            if (shown || foreground()) return shown
         }
     }
 
@@ -654,7 +716,7 @@ class PagerPageHolder(
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Throwable) {
-            logcat(LogPriority.ERROR, e) { "pager applyLegacyLayout failed, falling back to full legacy" }
+            logcat(LogPriority.ERROR) { "pager applyLegacyLayout fallback error=${e.javaClass.simpleName}" }
             null
         }
     }
@@ -802,7 +864,7 @@ class PagerPageHolder(
             // 原先这里直接给 null，双页合并会退化成单页显示。
             ImageUtil.decodeFullBitmap(imageSource)
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Cannot decode image" }
+            logcat(LogPriority.ERROR) { "Cannot decode image error=${e.javaClass.simpleName}" }
             null
         }
     }
@@ -854,17 +916,17 @@ class PagerPageHolder(
         renderedKey = null
         viewer.preparedCache.remove(viewer.preparedCache.key(page, extraPage))
         viewer.activity.viewModel.onPageInvalidated(page)
-        displayReady = false
+        displayedKey = null
+        decodedSecond = null
         displayFailed = true
         viewer.onDisplayStateChanged(this)
         progressIndicator?.hide()
         // Komiho: 页级失败（解码 / 读取 / 拆页）原先只显示在屏幕上，导出的诊断日志里看不到。
-        // 带章节与页号记一条，才能区分「某页文件缺失」「解码器不支持」还是「章节已被回收」。
+        // 带错误类型与页号记一条，才能区分「某页文件缺失」「解码器不支持」还是「章节已被回收」。
         if (error != null) {
             eu.kanade.tachiyomi.diagnostic.DiagLog.e(
                 "ReaderPage",
-                "页加载失败 page=${physicalPage.number} chapter=${physicalPage.chapter.chapter.url}",
-                error,
+                "页加载失败 page=${physicalPage.number} error=${error.javaClass.simpleName}",
             )
         }
         showErrorLayout(requireNotNull(failures.current))
@@ -876,29 +938,42 @@ class PagerPageHolder(
         }
     }
 
-    internal var displayReady = false
-        private set
+    // The old preview may still be on screen after submitting a full spread.
+    // Wait for its decode callback before retiring the held local page.
+    internal val waitingForServerSecond: Boolean
+        get() = extraPage != null && viewer.activity.viewModel.waitingForServerSecond(extraPage, decodedSecond)
+    internal val displayReady: Boolean
+        get() = displayedKey?.matches(page, extraPage) == true && !waitingForServerSecond
     internal var displayFailed = false
         private set
+
+    internal fun displaysScan(target: ReaderPage): Boolean =
+        page === target && extraPage == null && displayReady && tiledPortrait &&
+            viewer.preparedCache.matchesDisplayedScan(page, renderedKey, renderedEnhancementKey)
+
     internal val transportFailurePage: ReaderPage?
         get() = failures.current?.takeIf { it.cause is KomgaTransportException }?.page
 
     override fun onImageLoaded() {
         if (failures.current != null) return
-        displayReady = true
+        val key = decodingKey ?: return
+        if (!key.matches(page, extraPage)) return
+        displayedKey = key
+        decodedSecond = displayedSecond
         displayFailed = false
         viewer.onDisplayStateChanged(this)
         super.onImageLoaded()
         progressIndicator?.hide()
         // MihonSY: page image is Ready — let the auto-webtoon check run immediately
         // (its own guards make it a cheap no-op once done/decided).
-        viewer.activity.onPageLoaded(page, displayedSecond)
+        viewer.activity.onPageLoaded(page, decodedSecond)
     }
 
     /**
      * Called when an image fails to decode.
      */
     override fun onImageLoadError(error: Throwable?) {
+        if (decodingKey?.matches(page, extraPage) == false) return
         super.onImageLoadError(error)
         if (failures.current == null) setError(error)
     }

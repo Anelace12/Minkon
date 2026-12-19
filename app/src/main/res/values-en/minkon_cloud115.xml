@@ -1,0 +1,11 @@
+<resources>
+    <string name="cloud115_root">Folder ID (0 for root)</string>
+    <string name="cloud115_pair">Enter both tokens from the same authorization.</string>
+    <string name="cloud115_edit">Leave both fields empty to change only the name or folder. Enter a new pair to authorize again. A different account is saved as a separate source.</string>
+    <string name="cloud115_both_required">Enter both access_token and refresh_token.</string>
+    <string name="cloud115_get_grant">Get tokens at api.oplist.org</string>
+    <string name="cloud115_help">Select 115 and use the OpenList parameters to scan the QR code. Authorize each app and device separately. Reusing a refresh token can invalidate access.</string>
+    <string name="cloud115_browser_error">Open api.oplist.org in your browser to get tokens.</string>
+    <string name="cloud115_save_failed">Could not save. Check your connection, authorization and folder ID, then try again.</string>
+    <string name="cloud115_separate">Saved as a separate source. The original source and reading history are unchanged.</string>
+</resources>

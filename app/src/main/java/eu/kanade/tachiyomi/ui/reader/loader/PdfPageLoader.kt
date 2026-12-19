@@ -24,6 +24,7 @@ import eu.kanade.tachiyomi.util.pdf.PdfRenderFallback
 import eu.kanade.tachiyomi.util.pdf.PdfiumDoc
 import eu.kanade.tachiyomi.util.pdf.PdfiumExtractor
 import eu.kanade.tachiyomi.util.pdf.remotePdfSource
+import mihon.core.common.archive.WebDavRandomAccessSource
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -156,7 +157,7 @@ internal class PdfPageLoader private constructor(
 
     override suspend fun getPages(): List<ReaderPage> = withIOContext {
         path = resolvePath()
-        DiagLog.d(TAG, "PDF open: path=$path impl=$IMPL_MARK")
+        DiagLog.d(TAG, "PDF open: impl=$IMPL_MARK")
 
         val openStartedAt = android.os.SystemClock.elapsedRealtime()
         val opened = try {
@@ -208,9 +209,7 @@ internal class PdfPageLoader private constructor(
             ?.message
             ?.contains("password", ignoreCase = true) == true
         if (!passwordIssue) {
-            // 带 throwable 的重载是 e()，且它要求非空 —— 这里 error 可空，分开写。
-            val message = "PDF open failed: ${error?.message}"
-            if (error != null) DiagLog.e(TAG, message, error) else DiagLog.w(TAG, message)
+            DiagLog.e(TAG, "PDF open failed error=${error?.javaClass?.simpleName}")
             throw Exception("PDF 打开失败：${error?.message ?: "未知错误"}")
         }
         // 需要密码：没给过 → 弹框；给过还失败 → 密码错误。
@@ -395,7 +394,12 @@ internal class PdfPageLoader private constructor(
         }
         remotePdfSource(url, context).use { source ->
             val size = source.size
-            stagePdf(url, size) { output, _ ->
+            val key = when (source) {
+                is WebDavRandomAccessSource -> source.cacheKey
+                is app.mihonsy.komga.data.smb.SmbRandomAccessSource -> source.pageCacheKey ?: source.cacheKey
+                else -> url
+            }
+            stagePdf(key, size) { output, _ ->
                 var offset = 0L
                 while (offset < size) {
                     currentCoroutineContext().ensureActive()

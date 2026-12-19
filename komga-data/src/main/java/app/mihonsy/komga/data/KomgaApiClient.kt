@@ -149,10 +149,9 @@ class KomgaApiClient(
     }
 
     /** Recently updated series — GET /api/v1/series/updated (official endpoint, mirrors the web UI). */
-    suspend fun getUpdatedSeries(size: Int = 200): List<SeriesDto> {
-        val params = buildMap { put("size", size.toString()) }
-        val page: PageableDto<SeriesDto> = get("/api/v1/series/updated", PageableSerializer(), params)
-        return page.content
+    suspend fun getUpdatedSeries(size: Int = 200, page: Int = 0): PageableDto<SeriesDto> {
+        val params = mapOf("size" to size.toString(), "page" to page.toString())
+        return get("/api/v1/series/updated", PageableSerializer(), params)
     }
 
     suspend fun getSeriesDetail(seriesId: String): SeriesDto {
@@ -214,12 +213,9 @@ class KomgaApiClient(
      * source behind the Komga web UI's "Continue Reading" row (books with
      * a read progress, next up to read), NOT series?read_status=IN_PROGRESS.
      */
-    suspend fun getBooksOnDeck(size: Int = 20): List<BookDto> {
-        val params = buildMap {
-            put("size", size.toString())
-        }
-        val page: PageableDto<BookDto> = get("/api/v1/books/ondeck", PageableSerializer(), params)
-        return page.content
+    suspend fun getBooksOnDeck(size: Int = 20, page: Int = 0): PageableDto<BookDto> {
+        val params = mapOf("size" to size.toString(), "page" to page.toString())
+        return get("/api/v1/books/ondeck", PageableSerializer(), params)
     }
 
     suspend fun getBookPages(

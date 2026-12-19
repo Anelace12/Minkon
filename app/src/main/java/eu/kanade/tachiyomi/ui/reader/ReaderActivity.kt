@@ -5,7 +5,6 @@ import android.app.ActivityManager
 import android.app.assist.AssistContent
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -958,6 +957,7 @@ class ReaderActivity : BaseActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.setReaderPrefetchPaused(false)
+        (viewModel.state.value.viewer as? WebtoonViewer)?.resumeQueuedPages()
     }
 
     override fun onStop() {
@@ -965,13 +965,9 @@ class ReaderActivity : BaseActivity() {
         super.onStop()
     }
 
-    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            (viewModel.state.value.viewer as? PagerViewer)?.preparedCache?.clear()
-            (viewModel.state.value.viewer as? PagerViewer)?.clearWidePageCache()
-        }
+        (viewModel.state.value.viewer as? PagerViewer)?.trimMemory(level)
     }
 
     override fun onPause() {
@@ -1842,7 +1838,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun setInitialChapterError(error: Throwable) {
-        logcat(LogPriority.ERROR, error)
+        logcat(LogPriority.ERROR) { "Initial chapter failed error=${error.javaClass.simpleName}" }
         finish()
         toast(error.message)
     }

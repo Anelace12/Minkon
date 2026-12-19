@@ -22,6 +22,25 @@ import java.io.IOException
 
 class ListIndexTest {
     @Test
+    fun quickResumeKeepsVerifiedRowsAndRetriesAnIncompleteIndex() = runTest {
+        val client = mockk<KomgaApiClient>()
+        val state = ListIndexState(ListKind.Collections)
+        coEvery { client.getCollections() } returns listOf(CollectionDto("a", "Shelf"))
+        coEvery { client.getEditableCollection("a") } throws IOException()
+        state.load(client)
+        assertNull(state.entries?.single()?.members)
+        state.resume(invalidated = false)
+        coEvery { client.getCollections() } returns listOf(CollectionDto("a", "Shelf", seriesIds = listOf("3")))
+        state.load(client)
+        state.resume(invalidated = false)
+        state.load(client)
+        assertEquals(listOf("3"), state.entries?.single()?.members)
+        coVerify(exactly = 2) { client.getCollections() }
+        state.resume(invalidated = true)
+        assertNull(state.entries)
+    }
+
+    @Test
     fun collectionOpensWithoutTouchingReadingListsOrFetchingKnownCounts() = runTest {
         val client = mockk<KomgaApiClient>()
         coEvery { client.getCollections() } returns listOf(
@@ -94,6 +113,7 @@ class ListIndexTest {
             state.load(client)
             val target = requireNotNull(state.entries).single()
             state.delete(client, target)
+            state.resume(invalidated = true)
             state.load(client)
             assertEquals(message, state.failure)
             assertEquals("Shelf", state.failedTarget)

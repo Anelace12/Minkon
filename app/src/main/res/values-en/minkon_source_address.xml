@@ -1,0 +1,5 @@
+<resources>
+    <string name="source_host_or_url">Host or full URL</string>
+    <string name="source_host_error">Enter a host or a full HTTP(S) URL without credentials, a query or a fragment. Enter credentials below.</string>
+    <string name="source_path_error">Enter a directory such as /books. Remove the full URL, query and relative path segments.</string>
+</resources>

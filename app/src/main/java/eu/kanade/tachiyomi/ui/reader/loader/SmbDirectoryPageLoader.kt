@@ -77,7 +77,7 @@ internal class SmbDirectoryPageLoader(
                 }
             }
             if (bytes.size >= LARGE_PAGE_THRESHOLD) {
-                DiagLog.d("SmbPageRead", "page=${bytes.size}B prealloc=$size path=$path")
+                DiagLog.d("SmbPageRead", "page=${bytes.size}B prealloc=$size")
             }
             bytes
         }

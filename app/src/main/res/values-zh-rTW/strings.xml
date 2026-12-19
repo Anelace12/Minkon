@@ -244,10 +244,12 @@
     <string name="settings_reading">閱讀</string>
     <string name="settings_advanced">進階</string>
     <string name="settings_export_diagnostic_logs">匯出診斷記錄</string>
+    <string name="settings_export_diagnostic_logs_summary">含裝置型號和多次使用記錄。分享前請檢查內容。</string>
     <string name="settings_export_diagnostic_logs_failed">匯出診斷記錄失敗</string>
     <string name="settings_clear_diagnostic_logs">清除診斷記錄</string>
-    <string name="settings_clear_diagnostic_logs_summary">落盤緩衝會跨工作階段累積（上限 8MB）；清除後下次匯出只含本次工作階段</string>
+    <string name="settings_clear_diagnostic_logs_summary">刪除應用程式內的記錄緩衝和匯出快取。已分享的副本仍會保留。</string>
     <string name="settings_clear_diagnostic_logs_done">診斷記錄已清除</string>
+    <string name="settings_clear_diagnostic_logs_failed">無法清除診斷記錄，請重試</string>
     <string name="reader_progress_bubble">進度條縮圖</string>
     <string name="settings_reader">閱讀設定</string>
     <string name="settings_reader_summary">翻頁/方向/縮放/增強/導覽…</string>
@@ -265,7 +267,9 @@
     <string name="mark_unread">標記未讀</string>
     <string name="download">下載</string>
     <string name="download_selected">下載已選 %1$d 本</string>
-    <string name="download_started">已開始下載 %1$d 本</string>
+    <plurals name="download_started">
+        <item quantity="other">已開始下載 %1$d 本</item>
+    </plurals>
     <string name="download_started_single">開始下載：%1$s</string>
     <string name="download_complete">下載完成</string>
     <string name="download_failed">下載失敗：%1$s</string>
@@ -285,14 +289,18 @@
     <string name="no_match_create_hint">無符合，輸入名稱後點「建立」</string>
     <string name="book_status_read">已讀</string>
     <string name="book_status_unread">未讀</string>
-    <string name="book_status_read_pages">已讀 %1$d頁</string>
+    <plurals name="book_status_read_pages">
+        <item quantity="other">已讀 %1$d 頁</item>
+    </plurals>
     <string name="display_settings_title">顯示設定</string>
     <string name="display_mode">顯示模式</string>
     <string name="columns_per_row">每行數量（%1$s）</string>
     <string name="orientation_landscape">橫向</string>
     <string name="orientation_portrait">直向</string>
     <string name="auto">自動</string>
-    <string name="columns_count">%1$d 列</string>
+    <plurals name="columns_count">
+        <item quantity="other">%1$d 欄</item>
+    </plurals>
     <string name="done">完成</string>
     <string name="add_to_collection">新增到收藏</string>
     <string name="add_to_collection_title">新增到收藏</string>
@@ -329,6 +337,8 @@
     <string name="addsrc_account">帳戶</string>
     <string name="addsrc_username_anon">使用者名稱（可空 = 匿名）</string>
     <string name="addsrc_password_new">密碼（可空 = 匿名）</string>
+    <string name="addsrc_changed_account">伺服器或帳號已變更。將另存為新來源，保留原來源和閱讀記錄。如需密碼，請重新輸入。</string>
+    <string name="addsrc_save_separate">另存為新來源</string>
     <string name="addsrc_password_edit">密碼（留空 = 不修改）</string>
     <string name="addsrc_password">密碼</string>
     <string name="addsrc_show_password_cd">顯示密碼</string>
@@ -373,6 +383,7 @@
     <string name="source_unsupported">該來源暫未支援</string>
     <string name="source_webdav_missing">該 WebDAV 連線不存在，請從頂欄重新選擇來源</string>
     <string name="source_smb_missing">該 SMB 連線不存在，請從頂欄重新選擇來源</string>
+    <string name="source_file_invalid">檔案位址無效，請從原來源重新開啟</string>
     <string name="source_cloud115_missing">此 115 連線不存在，請從頂欄重新選擇來源</string>
     <string name="cloud115_loading">載入中…</string>
     <string name="cloud115_refresh">重新整理</string>
@@ -419,8 +430,11 @@
     <string name="storage_cache_usage">已使用 %1$s</string>
     <string name="storage_cover_cache">清除封面快取</string>
     <string name="label_webdav">WebDAV</string>
-    <string name="webdav_cover_concurrency">WebDAV封面拉取併發數</string>
-    <string name="webdav_cover_concurrency_summary">併發太高可能觸發風控，謹慎選擇</string>
+    <string name="local_resolving_folder">正在讀取本機資料夾…</string>
+    <string name="reader_page_cache">頁面快取</string>
+    <string name="reader_page_cache_hint">保留讀過和預載的頁面。調大可減少重複下載，會佔用更多儲存空間。Komga 會自動預載相鄰頁面。</string>
+    <string name="webdav_cover_concurrency">封面並行請求數</string>
+    <string name="webdav_cover_concurrency_summary">WebDAV 和 115 同時載入的封面數量。過高可能觸發伺服器流量限制。</string>
     <string name="storage_cache_cleared">已清除快取（%1$s）</string>
     <string name="storage_confirm">確認</string>
     <string name="storage_cancel">取消</string>
@@ -438,6 +452,7 @@
     <string name="webdav_parent_dir">上層目錄</string>
     <string name="webdav_empty_dir">此目錄沒有壓縮包（zip/cbz/rar/7z）</string>
     <string name="webdav_url_not_http">URL 須以 http:// 或 https:// 開頭</string>
+    <string name="webdav_outside_root">請開啟目前 WebDAV 來源根目錄內的檔案</string>
     <string name="webdav_url_no_filename">URL 缺少檔名</string>
     <string name="smb_path_no_filename">路徑缺少檔名</string>
     <string name="addsrc_smb_user">使用者名稱（留空 = guest 訪客）</string>
@@ -453,7 +468,9 @@
     <string name="chapter_not_written">當前檔案未寫入章節：%1$s</string>
     <string name="open_failed">開啟失敗：%1$s</string>
     <string name="chapter_ordinal">第 %1$s 話</string>
-    <string name="bookmarks_count_subtitle">%1$s · %2$d 個書籤</string>
+    <plurals name="bookmarks_count_subtitle">
+        <item quantity="other">%1$s · %2$d 個書籤</item>
+    </plurals>
     <string name="reader_page_num">第 %1$d 頁</string>
     <string name="loading_opening">正在打開</string>
     <string name="loading_caching">正在緩存…</string>

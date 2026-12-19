@@ -13,8 +13,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
-import java.net.URI
-import java.net.URLDecoder
+import okhttp3.HttpUrl
 import tachiyomi.core.common.util.system.logcat
 
 // SY --> Komiho Phase4-②：WebDAV PROPFIND 目录浏览。
@@ -66,11 +65,13 @@ object WebDavPropfind {
      * 命中缓存就不用再发一次 PROPFIND —— 从文件列表点开等于零额外请求。
      * 换进程/直接跳转（历史、书签）时缓存为空，调用方回退列一次。
      */
-    private val recentEntries = object : LinkedHashMap<String, WebDavEntry>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebDavEntry>) = size > 512
+    private data class EntryKey(val id: String, val user: String, val url: String)
+    private val recentEntries = object : LinkedHashMap<EntryKey, WebDavEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<EntryKey, WebDavEntry>) = size > 512
     }
 
-    fun cachedEntry(url: String): WebDavEntry? = synchronized(recentEntries) { recentEntries[url] }
+    fun cachedEntry(conn: WebDavConnection, url: String): WebDavEntry? =
+        synchronized(recentEntries) { recentEntries[EntryKey(conn.id, conn.user, url)] }
 
     /**
      * 列出 [dirUrl] 的直接子项（Depth-1）。返回子目录 + 归档（zip/cbz/rar/7z），不含自身。
@@ -79,18 +80,18 @@ object WebDavPropfind {
      */
     suspend fun list(conn: WebDavConnection, dirUrl: String): List<WebDavEntry> =
         withContext(Dispatchers.IO) {
-            val dir = if (dirUrl.endsWith('/')) dirUrl else "$dirUrl/"
+            val dir = requireNotNull(WebDavPaths.parse(dirUrl.trimEnd('/') + "/"))
+            require(WebDavPaths.contains(conn.baseUrl, dir.toString()))
             val body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
                 "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"
             val builder = Request.Builder()
-                .url(WebDavRandomAccessSource.normalizeUrl(dir))
+                .url(dir)
                 .header("Depth", "1")
                 .method("PROPFIND", body.toRequestBody("application/xml".toMediaType()))
             val pass = WebDavCredentialCrypto.decryptStored(conn.passEnc)
             if (conn.user.isNotBlank()) {
                 builder.header("Authorization", Credentials.basic(conn.user, pass))
             }
-            val selfPath = decodedPath(dir)
             // 连接级「忽略 HTTPS 证书校验」（自签名证书服务器，用户显式开启）。
             val client = if (conn.insecureTls) {
                 WebDavRandomAccessSource.insecureHttpClient()
@@ -108,17 +109,19 @@ object WebDavPropfind {
                     }
                     resp.body?.string() ?: throw Exception("PROPFIND 空响应")
                 }
-            parse(xml, selfPath, dir)
+            parse(xml, dir)
                 .also { items ->
                     // 顺手填充缓存，供「打开文件」取 size/mtime（见 cachedEntry）。
-                    synchronized(recentEntries) { items.forEach { recentEntries[it.url] = it } }
-                    logcat(LogPriority.DEBUG) { "[WebDav] PROPFIND %s -> %d 项".format(dir, items.size) }
+                    synchronized(recentEntries) {
+                        items.forEach { recentEntries[EntryKey(conn.id, conn.user, it.url)] = it }
+                    }
+                    logcat(LogPriority.DEBUG) { "[WebDav] PROPFIND ${items.size} 项" }
                 }
         }
 
     // ------------------------------------------------------------ XML 解析
 
-    private fun parse(xml: String, selfPath: String, dirUrl: String): List<WebDavEntry> {
+    private fun parse(xml: String, directory: HttpUrl): List<WebDavEntry> {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(StringReader(xml))
@@ -140,22 +143,14 @@ object WebDavPropfind {
                 }
 
                 XmlPullParser.END_TAG -> if (parser.name.substringAfter(':') == "response") {
-                    val h = href
-                    if (!h.isNullOrBlank()) {
-                        val path = decodedPath(h)
-                        // 跳过自身（目录集合里第一项是请求的目录本身）
-                        if (path.trimEnd('/') != selfPath.trimEnd('/')) {
-                            val name = path.trimEnd('/').substringAfterLast('/')
-                            if (name.isNotBlank()) {
-                                out += WebDavEntry(
-                                    name = name,
-                                    isDir = isDir,
-                                    url = resolveHref(dirUrl, h),
-                                    size = contentLength?.trim()?.toLongOrNull() ?: 0L,
-                                    lastModified = parseHttpDate(lastModifiedRaw),
-                                )
-                            }
-                        }
+                    href?.let { WebDavPaths.child(directory, it) }?.let { child ->
+                        out += WebDavEntry(
+                            name = child.pathSegments.last { it.isNotEmpty() },
+                            isDir = isDir,
+                            url = child.toString(),
+                            size = contentLength?.trim()?.toLongOrNull() ?: 0L,
+                            lastModified = parseHttpDate(lastModifiedRaw),
+                        )
                     }
                 }
             }
@@ -165,7 +160,7 @@ object WebDavPropfind {
             compareBy<WebDavEntry> { !it.isDir }
                 .thenComparator { a, b -> a.name.compareToCaseInsensitiveNaturalOrder(b.name) },
         )
-        return out
+        return out.distinctBy { it.url }
     }
 
     /** 解析 HTTP 日期（RFC 1123，如 Sat, 07 Nov 2020 06:35:44 GMT）为 epoch ms；解析失败返回 0。 */
@@ -179,22 +174,5 @@ object WebDavPropfind {
         }.getOrNull() ?: 0L
     }
 
-    /** 从 href（路径绝对或完整 URL）取解码后的 path 部分。 */
-    private fun decodedPath(href: String): String {
-        val raw = if (href.startsWith("http://") || href.startsWith("https://")) {
-            runCatching { URI(href).rawPath }.getOrNull() ?: href.substringAfter("://").substringAfter('/')
-        } else {
-            href
-        }
-        return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-    }
-
-    /** 把 href 解析成完整 URL：绝对 URL 原样（剥掉可能出现的 host 尾点），路径相对 [dirUrl] 解析（处理 %编码）。 */
-    private fun resolveHref(dirUrl: String, href: String): String {
-        if (href.startsWith("http://") || href.startsWith("https://")) {
-            return mihon.core.common.archive.WebDavRandomAccessSource.stripRootDot(href)
-        }
-        return runCatching { URI(dirUrl).resolve(href).toString() }.getOrDefault(href)
-    }
 }
 // SY <--

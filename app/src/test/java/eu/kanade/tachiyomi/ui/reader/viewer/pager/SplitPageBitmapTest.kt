@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
+import android.content.ComponentCallbacks2
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -45,6 +46,35 @@ class SplitPageBitmapTest {
         assertFalse(canExpand(4096, 1279))
         assertFalse(canExpand(4096, 2048, low = true))
         assertFalse(canExpand(4096, 200))
+    }
+
+    @Test
+    fun aSmallRecoveryAfterTrimmingDoesNotReallocateTheDroppedTiles() {
+        val budget = ScanNeighbourBudget()
+        fun expand(spare: Int, low: Boolean = false) =
+            budget.canExpand(3900 * mib, (spare + 256) * mib, 256 * mib, low)
+        assertTrue(expand(1024))
+        assertFalse(expand(1023))
+        assertFalse(expand(1024))
+        assertFalse(expand(1151))
+        assertTrue(expand(1152))
+        assertTrue(expand(1024))
+        budget.onPressure()
+        assertFalse(expand(1100))
+        assertTrue(expand(1280))
+        assertFalse(expand(1280, low = true))
+        assertFalse(expand(1100))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun shortBackgroundKeepsReadyScansButPressureReleasesOuterHolders() {
+        assertFalse(shouldTrimExtraScanNeighbours(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
+        assertFalse(shouldTrimExtraScanNeighbours(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertTrue(shouldTrimExtraScanNeighbours(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertTrue(shouldTrimExtraScanNeighbours(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
+        assertTrue(shouldTrimExtraScanNeighbours(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
+        assertTrue(shouldTrimExtraScanNeighbours(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
     }
 
     @Test

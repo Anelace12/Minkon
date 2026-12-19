@@ -25,13 +25,18 @@ internal class TabSnapshotDisk(private val directory: File) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun <T> read(scope: String, key: String, serializer: KSerializer<T>): T? = withContext(Dispatchers.IO) {
+    data class Snapshot<T>(val value: T, val checkedAt: Long)
+
+    suspend fun <T> read(scope: String, key: String, serializer: KSerializer<T>): T? =
+        readSnapshot(scope, key, serializer)?.value
+
+    suspend fun <T> readSnapshot(scope: String, key: String, serializer: KSerializer<T>) = withContext(Dispatchers.IO) {
         val file = fileFor(scope, key)
         try {
             if (file.length() !in 1..MAX_FILE) return@withContext null
-            file.inputStream().buffered().use { json.decodeFromStream(serializer, it) }.also {
-                file.setLastModified(System.currentTimeMillis())
-            }
+            // Reading an old shelf, even while offline, must never extend its freshness.
+            val checkedAt = file.lastModified()
+            Snapshot(file.inputStream().buffered().use { json.decodeFromStream(serializer, it) }, checkedAt)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -76,7 +81,15 @@ internal class TabSnapshotDisk(private val directory: File) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Snapshot storage is best effort; the successful live response remains usable.
+            // Keep the previous file for offline viewing, but do not let it suppress
+            // the next refresh when a newer complete response could not be stored.
+            synchronized(fileLock) {
+                try {
+                    target.setLastModified(0L)
+                } catch (_: SecurityException) {
+                    // Even metadata may be read-only.
+                }
+            }
         } finally {
             temporary?.delete()
         }
@@ -85,7 +98,7 @@ internal class TabSnapshotDisk(private val directory: File) {
 
     private fun fileFor(scope: String, key: String): File {
         val hash = MessageDigest.getInstance("SHA-256").digest("$scope\u0000$key".toByteArray())
-        return File(directory, hash.joinToString("") { "%02x".format(it) } + ".json")
+        return File(directory, hash.toHexString() + ".json")
     }
 
     private companion object {

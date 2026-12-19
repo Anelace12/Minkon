@@ -11,6 +11,21 @@ import tachiyomi.domain.storage.service.StoragePreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
+internal enum class LaunchDestination { SHELF, ONBOARDING, MODE_THEN_SHELF }
+
+internal fun launchDestination(
+    modeChosen: Boolean,
+    onboardingComplete: Boolean,
+    hasSource: () -> Boolean,
+): LaunchDestination = when {
+    // Main reads the connections itself. Avoid decoding and decrypting them twice on cold start.
+    modeChosen && onboardingComplete -> LaunchDestination.SHELF
+    !hasSource() -> LaunchDestination.ONBOARDING
+    // Upgrades may have sources but no onboarding flag, or still need the display picker.
+    modeChosen -> LaunchDestination.SHELF
+    else -> LaunchDestination.MODE_THEN_SHELF
+}
+
 /**
  * Komga client launcher (M3-1): app entry point that routes to the main
  * tabbed activity when any source is usable, otherwise to the onboarding
@@ -22,6 +37,7 @@ import uy.kohesive.injekt.api.get
  */
 class KomgaLauncherActivity : KomgaBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        traceStartup("launcher")
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         // A routing Activity has no content of its own. Hand the starting window to its destination.
@@ -34,24 +50,23 @@ class KomgaLauncherActivity : KomgaBaseActivity() {
             overridePendingTransition(0, 0)
             return
         }
-        val prefs = KomgaPreferences(applicationContext)
-        val storagePreferences = Injekt.get<StoragePreferences>()
-        // 任一来源可用（Komga 已连接 / 本地根目录已设 / WebDAV 有连接 / SMB 有连接）→ 直接进主界面。
-        // SY --> Komiho：旧逻辑只认 Komga 连接 + 本地根目录，漏了 WebDAV/SMB，
-        // 导致只配了这两类来源的设备每次冷启动都误判为「无来源」而进欢迎页（三号机实测）。
-        val hasAnySource = prefs.hasConnection()
-            || storagePreferences.localSourceRoot.get().isNotBlank()
-            || WebDavConnectionStore.all().isNotEmpty()
-            || SmbConnectionStore.all().isNotEmpty()
-            || Cloud115ConnectionStore.all().isNotEmpty()
         val ui = Injekt.get<eu.kanade.domain.ui.UiPreferences>()
-        val target = if (ui.displayModeChosen.get() && (hasAnySource || ui.onboardingComplete.get())) {
-            KomgaMainActivity::class.java
-        } else {
-            OnboardingActivity::class.java
+        val destination = launchDestination(ui.displayModeChosen.get(), ui.onboardingComplete.get()) {
+            KomgaPreferences(applicationContext).hasConnection() ||
+                Injekt.get<StoragePreferences>().localSourceRoot.get().isNotBlank() ||
+                WebDavConnectionStore.all().isNotEmpty() ||
+                SmbConnectionStore.all().isNotEmpty() ||
+                Cloud115ConnectionStore.all().isNotEmpty()
+        }
+        val next = when (destination) {
+            LaunchDestination.SHELF -> Intent(this, KomgaMainActivity::class.java)
+            LaunchDestination.ONBOARDING -> Intent(this, OnboardingActivity::class.java)
+            LaunchDestination.MODE_THEN_SHELF -> Intent(this, OnboardingActivity::class.java)
+                .putExtra("sourceReady", true)
         }
         // This handoff is internal to one launch, so do not blend two activity windows.
-        startActivity(Intent(this, target).putExtra("sourceReady", hasAnySource).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        traceStartup("routed")
+        startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)

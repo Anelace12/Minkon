@@ -42,8 +42,8 @@ android {
 
         // 发布时同步 versionName、Git 标签、内置更新日志和 release-notes/ 中的版本说明。
         buildConfigField("boolean", "HAS_MODEL_ENGINE", includeNcnn.toString())
-        versionCode = 27
-        versionName = "0.7.2"
+        versionCode = 28
+        versionName = "0.8.0-dev"
 
         buildConfigField("String", "UPSTREAM_VERSION", """"0.20.1"""")
 
@@ -146,6 +146,12 @@ android {
     }
 
     sourceSets {
+        // Only builds that can load an external model need package discovery and the DSP runtime.
+        if (includeNcnn) {
+            listOf("debug", "release", "foss", "benchmark").forEach {
+                getByName(it).manifest.srcFile("src/modelEngine/AndroidManifest.xml")
+            }
+        }
         getByName("main").assets.setSrcDirs(
             if (includeNcnn) listOf("src/main/assets", "src/main/publicAssets") else listOf("src/main/publicAssets"),
         )

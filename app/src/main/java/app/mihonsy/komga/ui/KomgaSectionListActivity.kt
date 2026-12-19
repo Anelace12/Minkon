@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -33,17 +35,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -55,20 +54,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource as composeStringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.mihonsy.komga.data.KomgaApiClient
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.model.BookDto
-import app.mihonsy.komga.data.model.SeriesDto
 import app.mihonsy.komga.data.sync.ProgressJournal
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
+private const val SECTION_PAGE_SIZE = 200
+
 /**
  * Komiho M3.10: full list for a Home section ("全部" button).
- * Loads the whole section (series or books) and shows it as a compact grid;
+ * Loads section pages on demand and shows them as a compact grid;
  * tapping an item opens the series detail / reader.
  */
 class KomgaSectionListActivity : KomgaBaseActivity() {
@@ -100,10 +103,15 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
     // filter. Keep the result outside the shelf until the user dismisses it.
     val selection = rememberBatchSelection(client, section.name)
 
-    var series by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
-    var books by remember { mutableStateOf<List<BookDto>>(emptyList()) }
-    var error by remember { mutableStateOf<Int?>(null) }
-    val hasContent = if (section.isSeries) series.isNotEmpty() else books.isNotEmpty()
+    val pager = remember(client, section) { SectionPager() }
+    val series = pager.content.series
+    val books = pager.content.books
+    val error = pager.error
+    val loading = pager.loading
+    val hasContent = !pager.content.isEmpty
+    val revision = pager.revision
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     val configuration = LocalConfiguration.current
     val isLandscape = remember(configuration) {
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -111,56 +119,24 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
     // Column count for this page's grid (0 = auto).
     val columns = if (isLandscape) prefs.libraryLandscapeColumns else prefs.libraryPortraitColumns
 
-    var revision by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var loadedRevision by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
-    val owner = LocalLifecycleOwner.current
-    DisposableEffect(owner, section) {
-        var paused = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (!section.isSeries) when (event) {
-                Lifecycle.Event.ON_PAUSE -> paused = true
-                Lifecycle.Event.ON_RESUME -> if (paused) {
-                    paused = false
-                    revision++
-                }
-                else -> Unit
-            }
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+    val resumePolicy = rememberShelfResumePolicy(client to section, force = { pager.error != null }) { reload ->
+        if (reload) pager.refresh()
     }
     val journal = remember(context) { ProgressJournal(context.applicationContext) }
-    var remoteBooks by remember { mutableStateOf<List<BookDto>>(emptyList()) }
-    val request = revision
-    val displayed = loadedRevision
-    val loading = displayed != request
-    LaunchedEffect(client, section, request) {
-        error = null
-        try {
-            // Keep the original rows separate. An offline turn may move backwards,
-            // and the next successful refresh can remove a finished book entirely.
-            suspend fun project(rows: List<BookDto>) = withContext(Dispatchers.IO) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(pager, revision, lifecycle) {
+        pager.load(fetch = { page ->
+            // Let the current page finish, but do not start another batch while
+            // the user is in the reader or has switched to another application.
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            if (revision != pager.revision) throw kotlinx.coroutines.CancellationException()
+            section.loadPage(client, SECTION_PAGE_SIZE, page)
+        }) { rows ->
+            withContext(Dispatchers.IO) {
                 val projected = projectSeriesProgress(rows, client::bookUrl, journal::read) { emptyMap() }
                 if (section == HomeSection.ContinueReading) projected.byReadingStatus(ReadFilter.InProgress)
                 else projected
             }
-            if (remoteBooks.isNotEmpty()) {
-                val local = project(remoteBooks)
-                if (revision != request) return@LaunchedEffect
-                books = local
-            }
-            val content = section.load(client, 200)
-            val updated = if (content.books.isEmpty()) emptyList() else project(content.books)
-            if (revision != request) return@LaunchedEffect
-            series = content.series
-            remoteBooks = content.books
-            books = updated
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            if (revision == request) error = listFailureMessage(e)
-        } finally {
-            if (revision == request) loadedRevision = request
         }
     }
 
@@ -170,6 +146,17 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
     val mode = LibraryDisplayMode.fromPref(prefs.bookDisplayMode)
     var displayOpen by remember { mutableStateOf(false) }
 
+    val visibleCount = books.size + series.size
+    if (pager.hasMore && !loading && error == null && !selection.active && hasContent) {
+        LaunchedEffect(pager, revision, mode) {
+            snapshotFlow {
+                if (mode == LibraryDisplayMode.List) listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                else gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+            }.first { it != null && it >= visibleCount - 12 }
+            if (revision == pager.revision && !selection.active) pager.more()
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -178,15 +165,24 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
                 title = {
                     Column {
                         Text(section.labelText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (loading && hasContent) {
-                            Text(composeStringResource(R.string.shelf_loading), style = MaterialTheme.typography.bodySmall)
+                        val subtitle = when {
+                            loading && hasContent -> composeStringResource(R.string.shelf_loading)
+                            pager.total > SECTION_PAGE_SIZE || pager.hasMore -> if (pager.total > 0) {
+                                "${pager.loadedCount} / ${pager.total}"
+                            } else pager.loadedCount.toString()
+                            else -> null
                         }
+                        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 actions = {
-                    if (error != null && hasContent && !loading) {
-                        TextButton(enabled = !selection.marking, onClick = { if (!selection.marking) revision++ }) {
-                            Text(stringResource(MR.strings.action_retry))
+                    if (!loading && hasContent && error != null) {
+                        TextButton(enabled = !selection.marking, onClick = { if (!selection.marking) pager.retry() }) {
+                            Text(if (pager.appendFailed) composeStringResource(R.string.shelf_retry_more) else stringResource(MR.strings.action_retry))
+                        }
+                    } else if (!loading && error == null && pager.hasMore) {
+                        TextButton(enabled = !selection.marking, onClick = { if (!selection.marking) pager.more() }) {
+                            Text(composeStringResource(R.string.shelf_more))
                         }
                     }
                     ShelfDisplayOptions { displayOpen = true }
@@ -201,15 +197,16 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
             }
             error != null && !hasContent -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    error?.let { Text(composeStringResource(it), color = MaterialTheme.colorScheme.error) }
+                    Text(composeStringResource(error), color = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.height(12.dp))
-                    TextButton(onClick = { revision++ }) { Text(stringResource(MR.strings.action_retry)) }
+                    TextButton(onClick = pager::retry) { Text(stringResource(MR.strings.action_retry)) }
                 }
             }
             !hasContent -> EmptySection(selection, Modifier.fillMaxSize().padding(padding))
             else -> Box(Modifier.fillMaxSize().padding(padding)) {
                 if (section.isSeries) {
-                    SeriesShelf(client, series, mode, columns) { s ->
+                    SeriesShelf(client, series, mode, columns, listState = listState, gridState = gridState) { s ->
+                        resumePolicy.childOpened()
                         context.startActivity(
                             android.content.Intent(context, KomgaSeriesActivity::class.java)
                                 .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
@@ -223,10 +220,14 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
                         selection = selection,
                         // A progress change can remove every row. Block a second write
                         // on the old rows immediately, even before recomposition.
-                        canEditSelection = { displayed == revision },
+                        canEditSelection = { revision == pager.revision && pager.canEdit },
+                        canSelectAll = pager.canSelectAll,
+                        listState = listState,
+                        gridState = gridState,
                         mode = mode,
                         columns = columns,
                         onBookClick = { b ->
+                            resumePolicy.childOpened()
                             scope.launch {
                                 runCatching {
                                     KomgaReaderLauncher.open(
@@ -240,7 +241,7 @@ private fun KomgaSectionListScreen(client: KomgaApiClient, section: HomeSection,
                                 }
                             }
                         },
-                        onDataChanged = { revision++ },
+                        onDataChanged = pager::refresh,
                     )
                 }
             }

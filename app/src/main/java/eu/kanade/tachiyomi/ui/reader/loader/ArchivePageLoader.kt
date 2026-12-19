@@ -196,7 +196,7 @@ internal class ArchivePageLoader(
         val bytes = input.buffered(64 * 1024).use { it.readAllBytesCompact(expected) }
         check(bytes.isNotEmpty()) { "条目读取为空（章节流已被回收关闭）：${entry.name}——重载即恢复" }
         if (bytes.size >= LARGE_PAGE_THRESHOLD) {
-            DiagLog.d("ArchivePageRead", "page=${bytes.size}B compact-read entry=${entry.name}")
+            DiagLog.d("ArchivePageRead", "page=${bytes.size}B compact-read")
         }
         return bytes
     }

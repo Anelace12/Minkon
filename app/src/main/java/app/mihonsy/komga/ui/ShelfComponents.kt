@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource as composeStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -354,6 +355,7 @@ internal fun BookShelf(
     markerFor: (String) -> String? = { null },
     selection: BatchSelection = rememberBatchSelection(client),
     canEditSelection: () -> Boolean = { true },
+    canSelectAll: Boolean = true,
 ) {
     val context = LocalContext.current
     val selectedIds = selection.ids
@@ -400,7 +402,7 @@ internal fun BookShelf(
     Column(Modifier.fillMaxSize()) {
         // ── Mihon-style selection top bar: 取消 / 已选 N 项 / 全选 ──
         if (inSelection) {
-            BatchSelectionBar(selection, selectedBooks.size) { books.map { it.id }.toSet() }
+            BatchSelectionBar(selection, selectedBooks.size, canSelectAll) { books.map { it.id }.toSet() }
         }
 
         val itemOnClick: (BookDto) -> Unit = { b ->
@@ -534,7 +536,9 @@ internal fun BookShelf(
                     )
                     if (onDownloadClick != null) {
                         val candidates = selectedBooks.filter { canStartDownload(downloadState(it.id)) }
-                        val downloadStartedText = composeStringResource(R.string.download_started, candidates.size)
+                        val downloadStartedText = pluralStringResource(
+                            R.plurals.download_started, candidates.size, candidates.size,
+                        )
                         SelectionActionItem(
                             enabled = !marking && candidates.isNotEmpty(),
                             icon = Icons.Filled.Download,
@@ -624,7 +628,7 @@ internal fun bookProgressLabel(book: BookDto): String {
         progress?.completed == true -> composeStringResource(R.string.book_status_read)
         progress == null || progress.page <= 0 -> composeStringResource(R.string.book_status_unread)
         book.media.pagesCount > 0 -> composeStringResource(R.string.ui_book_progress, progress.page, book.media.pagesCount)
-        else -> composeStringResource(R.string.book_status_read_pages, progress.page)
+        else -> pluralStringResource(R.plurals.book_status_read_pages, progress.page, progress.page)
     }
 }
 
@@ -797,7 +801,11 @@ fun DisplaySettingsDialog(
                         steps = 9,
                     )
                     Text(
-                        text = if (columnCount == 0) composeStringResource(R.string.auto) else composeStringResource(R.string.columns_count, columnCount),
+                        text = if (columnCount == 0) {
+                            composeStringResource(R.string.auto)
+                        } else {
+                            pluralStringResource(R.plurals.columns_count, columnCount, columnCount)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )

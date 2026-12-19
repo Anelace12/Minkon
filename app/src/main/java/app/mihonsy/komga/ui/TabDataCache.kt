@@ -41,8 +41,12 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
         var value: V? = null
         var progress: TabLoadProgress<V>? = null
         var revision: Any? = null
+        var snapshotTime: Long? = null
         var pendingRevision: Any? = null
         var pending: Deferred<Result<V>>? = null
+
+        fun matches(wanted: Any): Boolean =
+            pending == null && revision == wanted && snapshotTime?.let { isShelfSnapshotFresh(it) } != false
     }
 
     private val entries = LinkedHashMap<K, Entry<V>>(capacity, 0.75f, true)
@@ -52,7 +56,7 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
 
     @Synchronized
     fun current(key: K, revision: Any): V? =
-        entries[key]?.takeIf { it.pending == null && it.revision == revision }?.value
+        entries[key]?.takeIf { it.matches(revision) }?.value
 
     @Synchronized
     fun progress(key: K, revision: Any): TabLoadProgress<V> {
@@ -67,10 +71,11 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
     }
 
     @Synchronized
-    fun seed(key: K, value: V, revision: Any? = null) {
+    fun seed(key: K, value: V, revision: Any? = null, snapshotTime: Long? = null) {
         val entry = entryFor(key)
         if (entry.value == null) {
             entry.value = value
+            entry.snapshotTime = snapshotTime
             if (entry.pending == null) entry.revision = revision
         }
     }
@@ -89,7 +94,7 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
     suspend fun load(key: K, revision: Any, fetch: suspend () -> V): V {
         val request = synchronized(this) {
             val entry = entryFor(key)
-            if (entry.pending == null && entry.revision == revision) {
+            if (entry.matches(revision)) {
                 entry.value?.let { return it }
             }
             val pending = entry.pending
@@ -106,6 +111,7 @@ internal class TabDataCache<K : Any, V : Any>(private val scope: CoroutineScope,
                             if (job.isActive && entry.pending === job) {
                                 entry.value = value
                                 entry.revision = revision
+                                entry.snapshotTime = null
                             }
                         }
                         Result.success(value)

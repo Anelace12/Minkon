@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cloud115_partial">部分內容載入失敗。</string>
+    <string name="cloud115_limit">已達載入上限，更多內容可能未顯示。</string>
+    <string name="cloud115_unavailable">無法使用</string>
+    <string name="file_search_limit">只顯示前 %1$d 個結果，請縮小搜尋範圍。</string>
+    <string name="file_search_incomplete">部分資料夾無法搜尋，結果可能不完整。</string>
+</resources>

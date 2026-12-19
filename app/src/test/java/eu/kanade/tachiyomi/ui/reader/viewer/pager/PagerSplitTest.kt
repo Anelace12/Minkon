@@ -44,6 +44,62 @@ class PagerSplitTest {
         assertEquals(null, ReaderPage(2).apply { chapter = prev }.decodeAhead(false))
     }
 
+    @Test
+    fun largePortraitWindowStaysInsideOneEditionAndAvoidsKnownMixedSpreads() {
+        val pages = chapter(4, 12).pages!!
+        val center = pages[5]
+        assertEquals(false, center.hasScanNeighbours(2496, 3327, true))
+        assertEquals(true, center.hasScanNeighbours(2496, 3328, true))
+        assertEquals(false, center.hasScanNeighbours(1080, 4095, true))
+        assertEquals(true, center.hasScanNeighbours(1080, 4096, true))
+        assertEquals(false, center.hasScanNeighbours(1999, 4000, true))
+        assertEquals(true, center.hasScanNeighbours(2000, 4000, true))
+        assertEquals(true, center.hasScanNeighbours(3072, 4096, true))
+        assertEquals(false, pages[1].hasScanNeighbours(3072, 4096, false))
+        assertEquals(false, pages[10].hasScanNeighbours(3072, 4096, false))
+        val stale = ReaderPage(5).apply { chapter = center.chapter }
+        assertEquals(false, stale.isInteriorSingleScan())
+        assertEquals(false, pages[1].isInteriorSingleScan())
+        assertEquals(false, pages[10].isInteriorSingleScan())
+        assertEquals(false, stale.hasScanNeighbours(3072, 4096, false))
+        InsertPage(pages[7])
+        assertEquals(true, center.isInteriorSingleScan())
+        assertEquals(false, center.hasScanNeighbours(2496, 3328, true))
+        assertEquals(true, center.hasScanNeighbours(2496, 3328, false))
+        assertEquals(true, pages[4].hasScanNeighbours(2496, 3328, true))
+        val secondHalf = InsertPage(center)
+        assertEquals(false, center.isInteriorSingleScan())
+        assertEquals(false, secondHalf.isInteriorSingleScan())
+        assertEquals(false, secondHalf.hasScanNeighbours(3072, 4096, true))
+        assertEquals(false, center.hasScanNeighbours(3072, 4096, false))
+    }
+
+    @Test
+    fun aLateSplitOnlyAffectsTheCurrentPhysicalWindow() {
+        val book = chapter(4, 16)
+        val pages = book.pages!!
+        val selected = pages[7]
+        assertEquals(true, selected.hasScanNeighbours(2496, 3328, splitting = true))
+        assertEquals(false, selected.hasNearbySplit())
+        InsertPage(chapter(5, 16).pages!![9])
+        assertEquals(false, selected.hasNearbySplit())
+
+        val half = InsertPage(pages[9])
+        assertEquals(true, selected.hasNearbySplit())
+        assertEquals(true, half.hasNearbySplit())
+        assertEquals(true, pages[11].hasNearbySplit())
+        assertEquals(false, pages[6].hasNearbySplit())
+        assertEquals(false, pages[12].hasNearbySplit())
+        assertEquals(false, selected.hasScanNeighbours(2496, 3328, splitting = true))
+        assertEquals(true, selected.hasScanNeighbours(2496, 3328, splitting = false))
+
+        // If the edition changes before the posted check, neither old slot is live.
+        book.state = ReaderChapter.State.Loaded(List(16) { ReaderPage(it).apply { chapter = book } })
+        InsertPage(book.pages!![9])
+        assertEquals(false, selected.hasNearbySplit())
+        assertEquals(false, half.hasNearbySplit())
+    }
+
     private fun withAdapter(rtl: Boolean = false, block: PagerViewerAdapter.(PagerViewer) -> Unit) {
         mockkStatic("eu.kanade.tachiyomi.util.system.ContextExtensionsKt") {
             val viewer: PagerViewer = if (rtl) {

@@ -6,16 +6,22 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.mihonsy.komga.data.webdav.WebDavConnection
 import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.common.archive.WebDavRandomAccessSource
 import okhttp3.OkHttpClient
@@ -35,18 +41,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class SyncPlan(val restore: KomihoBackup.BackupPayload? = null, val problem: SyncProblem? = null)
 
 internal enum class SyncProblem {
-    NO_BACKUP, CONTENT_MISMATCH, ACCOUNT_CONFLICT, REMOTE_CHANGED, VERIFY_FAILED, UNSUPPORTED_FORMAT;
+    NO_BACKUP, CONTENT_MISMATCH, ACCOUNT_CONFLICT, REMOTE_CHANGED, VERIFY_FAILED, UNSUPPORTED_FORMAT, PUSH_FAILED;
 
-    fun message(context: Context): String = context.stringResource(
-        when (this) {
-            NO_BACKUP -> MR.strings.komiho_sync_no_backup
-            CONTENT_MISMATCH -> MR.strings.komiho_sync_content_mismatch
-            ACCOUNT_CONFLICT -> MR.strings.komiho_sync_account_conflict
-            REMOTE_CHANGED -> MR.strings.komiho_sync_remote_changed
-            VERIFY_FAILED -> MR.strings.komiho_sync_verify_failed
-            UNSUPPORTED_FORMAT -> MR.strings.komiho_sync_unsupported_format
-        },
-    )
+    fun detail(restored: Boolean) = if (restored) "merged/$name" else "sync/$name"
+
+    fun message(context: Context): String = when (this) {
+        NO_BACKUP -> context.stringResource(MR.strings.komiho_sync_no_backup)
+        CONTENT_MISMATCH -> context.stringResource(MR.strings.komiho_sync_content_mismatch)
+        ACCOUNT_CONFLICT -> context.stringResource(MR.strings.komiho_sync_account_conflict)
+        REMOTE_CHANGED -> context.stringResource(MR.strings.komiho_sync_remote_changed)
+        VERIFY_FAILED -> context.stringResource(MR.strings.komiho_sync_verify_failed)
+        UNSUPPORTED_FORMAT -> context.stringResource(MR.strings.komiho_sync_unsupported_format)
+        PUSH_FAILED -> context.getString(R.string.sync_push_unconfirmed)
+    }
 }
 
 // SY --> Komiho: WebDAV 同步引擎（设置 → 备份与同步 → 同步）。
@@ -155,8 +162,17 @@ object KomihoSync {
 
     @Volatile private var foregroundRegistered = false
 
-    /** 当前是否已有同步在跑（手动与自动共用一把锁）。 */
+    /** Manual restore and both sync triggers mutate the same local accounts and history. */
     val busy: Boolean get() = inFlight.get()
+
+    internal suspend fun <T : Any> tryExclusive(block: suspend () -> T): T? {
+        if (!inFlight.compareAndSet(false, true)) return null
+        return try {
+            block()
+        } finally {
+            inFlight.set(false)
+        }
+    }
 
     class SyncConfig(
         val conn: WebDavConnection,
@@ -169,10 +185,12 @@ object KomihoSync {
     private fun clientFor(insecure: Boolean): OkHttpClient =
         if (insecure) WebDavRandomAccessSource.insecureHttpClient() else WebDavRandomAccessSource.sharedHttpClient()
 
+    private fun configuredUrl(prefs: PreferenceStore) =
+        prefs.getString(KEY_URL, "").get().trim().trimEnd('/').takeIf { it.isNotBlank() }
+
     /** 读取同步中心配置；未配置返回 null。明文历史密码在此处解出。 */
     fun readConfig(prefs: PreferenceStore): SyncConfig? {
-        val url = prefs.getString(KEY_URL, "").get().trim().trimEnd('/')
-        if (url.isBlank()) return null
+        val url = configuredUrl(prefs) ?: return null
         val serverPass = WebDavCredentialCrypto.decryptStored(prefs.getString(KEY_SERVER_PASS, "").get())
         val conn = WebDavConnection(
             id = "sync",
@@ -189,7 +207,7 @@ object KomihoSync {
         return SyncConfig(conn, dir, backupPass, insecureTls)
     }
 
-    fun configured(prefs: PreferenceStore): Boolean = readConfig(prefs) != null
+    fun configured(prefs: PreferenceStore): Boolean = configuredUrl(prefs) != null
 
     /**
      * 触发条件是否启用。
@@ -201,24 +219,18 @@ object KomihoSync {
     fun triggerEnabled(prefs: PreferenceStore, trigger: String): Boolean =
         prefs.getStringSet(KEY_TRIGGERS, ALL_TRIGGERS.toSet()).get().contains(trigger)
 
-    data class Outcome(val ok: Boolean, val message: String)
+    data class Outcome(val ok: Boolean, val message: String, val restored: Boolean = false)
 
     /**
      * 统一同步入口。push=true：拉→合→推（完整同步）；push=false：只拉合不推。
-     * 不抛异常；任何失败写 last_result 后返回失败 Outcome。
+     * 本机合并完成时通知调用者。同步失败写 last_result，取消继续向上传播。
      */
-    suspend fun sync(context: Context, push: Boolean): Outcome {
-        if (!inFlight.compareAndSet(false, true)) {
-            return Outcome(false, context.stringResource(MR.strings.komiho_sync_busy))
-        }
-        try {
-            return doSync(context, push)
-        } finally {
-            inFlight.set(false)
-        }
+    suspend fun sync(context: Context, push: Boolean, onRestored: () -> Unit = {}): Outcome {
+        return tryExclusive { doSync(context, push, onRestored) }
+            ?: Outcome(false, context.stringResource(MR.strings.komiho_sync_busy))
     }
 
-    private suspend fun doSync(context: Context, push: Boolean): Outcome {
+    private suspend fun doSync(context: Context, push: Boolean, onRestored: () -> Unit): Outcome {
         val prefs = Injekt.get<PreferenceStore>()
         val action = if (push) ACTION_PUSH else ACTION_PULL
         val cfg = readConfig(prefs)
@@ -231,6 +243,8 @@ object KomihoSync {
         //    网络失败必须中止——不带合并直接推送等于盲传旧快照，会回退他机进度。
         val previous = try {
             snapshots.pull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: WebDavSnapshots.Changed) {
             return fail(context, prefs, action, SyncProblem.REMOTE_CHANGED)
         } catch (e: Exception) {
@@ -239,15 +253,21 @@ object KomihoSync {
         }
         val restored = try {
             val remote = previous.bytes?.let {
-                KomihoBackup.decodePayload(KomihoBackup.readBackupBytes(it, cfg.backupPass), syncing = true)
+                KomihoBackup.decodePayload(KomihoBackup.readBackupBytes(it, cfg.backupPass))
             }
             val plan = KomihoBackup.planWithLocalAccounts(remote, push, content)
             plan.problem?.let { return fail(context, prefs, action, it) }
-            plan.restore?.let {
-                KomihoBackup.restorePayload(
-                    context, it, KomihoBackup.isEncrypted(requireNotNull(previous.bytes)), content, syncing = true,
-                )
+            plan.restore?.let { payload ->
+                currentCoroutineContext().ensureActive()
+                // A language change can recreate Settings during the merge. Only finish the local writes.
+                withContext(NonCancellable) {
+                    KomihoBackup.restorePayload(
+                        context, payload, KomihoBackup.isEncrypted(requireNotNull(previous.bytes)), content, syncing = true,
+                    )
+                }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: KomihoBackup.UnsupportedFormat) {
             return fail(context, prefs, action, SyncProblem.UNSUPPORTED_FORMAT)
         } catch (e: Exception) {
@@ -255,38 +275,63 @@ object KomihoSync {
             return fail(context, prefs, action, context.stringResource(MR.strings.komiho_sync_merge_fail, e.message ?: ""))
         }
 
-        // 2. 需要时从合并后的本地库导出推送。
-        if (push) {
-            try {
-                val output = ByteArrayOutputStream()
-                KomihoBackup.writeBackupFile(context, cfg.backupPass, output, content)
-                snapshots.publish(previous, output.toByteArray(), !cfg.backupPass.isNullOrBlank())
-            } catch (_: WebDavSnapshots.Changed) {
-                return fail(context, prefs, action, SyncProblem.REMOTE_CHANGED)
-            } catch (_: WebDavSnapshots.VerificationFailed) {
-                return fail(context, prefs, action, SyncProblem.VERIFY_FAILED)
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN, e) { "WebDAV 同步推送失败" }
-                return fail(context, prefs, ACTION_PUSH, e.message ?: e.javaClass.simpleName)
+        // 2. 远端写入失败不会回滚已完成的本机合并。状态行和即时提示都要保留这两个结果。
+        return finishSync(restored != null, push, onRestored, publish = {
+            val output = ByteArrayOutputStream()
+            KomihoBackup.writeBackupFile(context, cfg.backupPass, output, content)
+            currentCoroutineContext().ensureActive()
+            snapshots.publish(previous, output.toByteArray(), !cfg.backupPass.isNullOrBlank())
+        }) { problem ->
+            record(prefs, action, ok = problem == null, detail = problem?.detail(restored != null).orEmpty())
+            when {
+                problem == null ->
+                    context.stringResource(if (push) MR.strings.komiho_sync_push_ok else MR.strings.komiho_sync_pull_ok)
+                restored != null -> context.getString(R.string.sync_local_merged, problem.message(context))
+                else -> context.stringResource(MR.strings.komiho_sync_fail_prefix, problem.message(context))
             }
         }
+    }
 
-        record(prefs, action, ok = true, detail = "")
-        if (restored != null) _progressSynced.tryEmit(Unit)
-        return Outcome(
-            true,
-            context.stringResource(if (push) MR.strings.komiho_sync_push_ok else MR.strings.komiho_sync_pull_ok),
-        )
+    internal suspend fun finishSync(
+        restored: Boolean,
+        push: Boolean,
+        onRestored: () -> Unit,
+        publish: suspend () -> Unit,
+        report: (SyncProblem?) -> String,
+    ): Outcome {
+        if (restored) {
+            _progressSynced.tryEmit(Unit)
+            onRestored()
+        }
+        val problem = try {
+            if (push) {
+                currentCoroutineContext().ensureActive()
+                publish()
+            }
+            null
+        } catch (cancelled: CancellationException) {
+            if (restored) report(SyncProblem.PUSH_FAILED)
+            throw cancelled
+        } catch (_: WebDavSnapshots.Changed) {
+            SyncProblem.REMOTE_CHANGED
+        } catch (_: WebDavSnapshots.VerificationFailed) {
+            SyncProblem.VERIFY_FAILED
+        } catch (_: Exception) {
+            // A lost response cannot establish whether the server accepted the backup.
+            SyncProblem.PUSH_FAILED
+        }
+        return Outcome(problem == null, report(problem), restored)
     }
 
     private fun record(prefs: PreferenceStore, action: String, ok: Boolean, detail: String) {
         prefs.getString(KEY_LAST_ACTION, "").set(action)
-        prefs.getLong(KEY_LAST_TIME, 0L).set(System.currentTimeMillis())
         prefs.getString(KEY_LAST_RESULT, "").set(if (ok) "ok:$detail" else "fail:$detail")
+        // Settings observes this timestamp. Write it after the result is available.
+        prefs.getLong(KEY_LAST_TIME, 0L).set(System.currentTimeMillis())
     }
 
     private fun fail(context: Context, prefs: PreferenceStore, action: String, problem: SyncProblem): Outcome {
-        record(prefs, action, ok = false, detail = "sync/${problem.name}")
+        record(prefs, action, ok = false, detail = problem.detail(restored = false))
         return Outcome(false, context.stringResource(MR.strings.komiho_sync_fail_prefix, problem.message(context)))
     }
 
@@ -296,7 +341,7 @@ object KomihoSync {
     }
 
     /**
-     * 成功合并远端备份且本次同步完成后发出一次。
+     * 成功合并远端备份后发出一次，无需等待推送或校验。
      *
      * 阅读器订阅它：若同步把**当前章节**的进度更新到更靠后，且用户这次还没翻过页，
      * 就跟着跳到新页（否则「B 机切回仍在阅读器里」会一直停在旧页，看着像没同步）。
@@ -397,9 +442,8 @@ object KomihoSync {
     }
 
     /** 主屏状态行摘要（本地化）；未配置返回 null。 */
-    fun statusSummary(context: Context, prefs: PreferenceStore): String? {
-        readConfig(prefs) ?: return null
-        val time = prefs.getLong(KEY_LAST_TIME, 0L).get()
+    fun statusSummary(context: Context, prefs: PreferenceStore, time: Long): String? {
+        if (!configured(prefs)) return null
         val action = prefs.getString(KEY_LAST_ACTION, "").get()
         val raw = prefs.getString(KEY_LAST_RESULT, "").get()
         if (time == 0L || action.isBlank()) {
@@ -418,8 +462,13 @@ object KomihoSync {
             ok && action == ACTION_TEST -> context.stringResource(MR.strings.komiho_sync_result_test_ok, detail)
             ok -> context.stringResource(MR.strings.komiho_sync_result_ok)
             else -> {
-                val problem = SyncProblem.entries.firstOrNull { detail == "sync/${it.name}" }
-                context.stringResource(MR.strings.komiho_sync_result_fail, problem?.message(context) ?: detail)
+                val merged = SyncProblem.entries.firstOrNull { detail == it.detail(restored = true) }
+                if (merged != null) {
+                    context.getString(R.string.sync_local_merged, merged.message(context))
+                } else {
+                    val problem = SyncProblem.entries.firstOrNull { detail == it.detail(restored = false) }
+                    context.stringResource(MR.strings.komiho_sync_result_fail, problem?.message(context) ?: detail)
+                }
             }
         }
         val timeText = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(time))

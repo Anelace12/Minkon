@@ -1,0 +1,11 @@
+<resources>
+    <string name="cloud115_root">根目錄 ID（0 為根目錄）</string>
+    <string name="cloud115_pair">請填寫同一次授權取得的兩個權杖。</string>
+    <string name="cloud115_edit">只改名稱或目錄時兩個權杖都留空。重新授權需同時填寫兩個權杖，換用其他帳號會另存為新來源。</string>
+    <string name="cloud115_both_required">請同時填寫 access_token 和 refresh_token。</string>
+    <string name="cloud115_get_grant">取得權杖（api.oplist.org）</string>
+    <string name="cloud115_help">在頁面中選擇 115，使用 OpenList 提供的參數掃碼授權。每個應用程式、每台裝置請分別授權，重複使用同一份更新權杖會導致授權失效。</string>
+    <string name="cloud115_browser_error">無法開啟瀏覽器，請手動前往 api.oplist.org。</string>
+    <string name="cloud115_save_failed">未儲存。請檢查網路、授權和目錄 ID 後重試。</string>
+    <string name="cloud115_separate">已另存為新來源，原來源和閱讀記錄已保留。</string>
+</resources>

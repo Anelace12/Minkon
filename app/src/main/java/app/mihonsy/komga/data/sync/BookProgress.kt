@@ -6,8 +6,10 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker.Result as WorkResult
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -92,7 +95,9 @@ data class BookProgress(
         pending.matchesProgress(baseline) && sending == null -> BookProgress(baseline = remote)
         baseline?.matchesProgress(remote) == true || (baseline == null && remote == Position()) ->
             copy(baseline = remote, conflict = null)
-        else -> copy(conflict = remote)
+        // A different server edit ends reconciliation of the old PATCH. If
+        // that page appears again later it is a new choice, not a receipt.
+        else -> copy(conflict = remote, sending = null)
     }
 
     // A read gives us evidence for a choice. It cannot replace a rendered local position,
@@ -113,6 +118,8 @@ data class BookProgress(
     }
 }
 
+internal const val PROGRESS_WORK_DELAY_MS = 2_000L
+
 class ProgressJournal(private val context: Context) {
     private val prefs = context.getSharedPreferences("komga_progress_v1", Context.MODE_PRIVATE)
 
@@ -121,15 +128,22 @@ class ProgressJournal(private val context: Context) {
         val raw = prefs.getString(key, null) ?: return@synchronized BookProgress()
         val entry = runCatching { json.decodeFromString<BookProgress>(raw) }.getOrNull()
             ?: return@synchronized BookProgress()
+        if (entry.conflict != null) {
+            // Earlier versions kept stale PATCH markers on conflicts, which
+            // suppressed the reader's next foreground check indefinitely.
+            val settled = entry.copy(sending = null).clearCompletedConflict()
+            if (entry.sending != null || prefs.contains(SENDING_PREFIX + key)) put(key, settled)
+            return@synchronized settled
+        }
         if (entry.sending != null) {
-            // Migrate the short-lived candidate format when encountered, including conflicted rows.
+            // Migrate the short-lived candidate format when encountered.
             put(key, entry)
-            return@synchronized entry.clearCompletedConflict()
+            return@synchronized entry
         }
         if (entry.pending == null) return@synchronized entry
         val marker = prefs.getString(SENDING_PREFIX + key, null)
         val sending = marker?.let { runCatching { json.decodeFromString<BookProgress>(it).baseline }.getOrNull() }
-        entry.copy(sending = sending).clearCompletedConflict()
+        entry.copy(sending = sending)
     }
 
     private fun changes(keys: Set<String>): Flow<Unit> =
@@ -145,6 +159,9 @@ class ProgressJournal(private val context: Context) {
     internal fun conflicts(key: String): Flow<BookProgress?> = changes(setOf(key)).map {
         read(key).takeIf { it.syncStatus == KomgaProgressSyncStatus.Conflict }
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    internal fun observeBook(key: String): Flow<BookProgress> = changes(setOf(key))
+        .map { read(key) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     internal fun observeSyncStatus(keys: Set<String>): Flow<Map<String, KomgaProgressSyncStatus>> {
         if (keys.isEmpty()) return flowOf(emptyMap())
@@ -172,6 +189,49 @@ class ProgressJournal(private val context: Context) {
 
     internal class CatalogueRead(val prefix: String) {
         val superseded = mutableSetOf<String>()
+        val deliveries = mutableMapOf<String, Delivery>()
+    }
+
+    internal class Delivery {
+        private val replaced = mutableSetOf<Int>()
+        private var latest: Position? = null
+
+        fun acknowledge(baseline: Position?, confirmed: Position) {
+            // A reader can upload multiple pages while a shelf GET resolves titles.
+            // Stop at a discontinuity (e.g. a remote edit or an explicit mark).
+            if (latest != baseline) replaced.clear()
+            baseline?.let { replaced.add(it.page) }
+            latest = confirmed
+        }
+
+        fun covers(baseline: Position?, remotePage: Int): Boolean =
+            baseline != null && baseline == latest && remotePage in replaced
+    }
+
+    // Keep confirmations only for overlapping reads, never for a later refresh.
+    private fun noteDelivery(key: String, baseline: Position?, confirmed: Position) {
+        for (request in catalogueReads) {
+            if (key.startsWith(request.prefix)) request.deliveries.getOrPut(key, ::Delivery).acknowledge(baseline, confirmed)
+        }
+    }
+
+    internal data class RecentSnapshot(
+        val opening: Position?,
+        val upload: Position?,
+        val checking: Position?,
+    )
+
+    internal fun recentSnapshot(key: String, request: CatalogueRead, remotePage: Int?): RecentSnapshot = synchronized(lock) {
+        val current = read(key)
+        val replaced = remotePage != null && (
+            current.pending != null && current.baseline?.page == remotePage ||
+                request.deliveries[key]?.covers(current.baseline, remotePage) == true
+            )
+        RecentSnapshot(
+            opening = current.localPosition,
+            upload = current.localPosition.takeIf { replaced },
+            checking = current.pending.takeIf { current.conflict == null },
+        )
     }
 
     /** The keys are unknown until pagination finishes. Track successful marks and fresher
@@ -245,7 +305,13 @@ class ProgressJournal(private val context: Context) {
             if (it.completed && !remote.completed && it.page == remote.page && it.page in 1 until pageCount) remote else it
         }
         val checked = expected.copy(pending = pending, sending = sending)
-        checked.review(remote).also { if (it != expected) put(key, it) }
+        checked.review(remote).also {
+            if (it != expected) put(key, it)
+            // A GET can confirm the previous PATCH while a later page is pending.
+            if ((sending?.matchesProgress(remote) == true && it.sending == null) ||
+                (pending?.matchesProgress(remote) == true && it.pending == null)
+            ) noteDelivery(key, checked.baseline, remote)
+        }
     }
 
     fun record(key: String, position: Position, scheduleNow: Boolean = true) = synchronized(lock) {
@@ -319,10 +385,10 @@ class ProgressJournal(private val context: Context) {
     }
 
     /** Schedule sync immediately for any un-synced pending edit on this book (e.g., on reader pause/exit). */
-    fun flushPending(key: String) = synchronized(lock) {
+    fun flushPending(key: String, afterIdle: Boolean = false) = synchronized(lock) {
         val entry = read(key)
         if (entry.pending != null && entry.conflict == null) {
-            schedule(key, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            schedule(key, delayMs = if (afterIdle) 0L else PROGRESS_WORK_DELAY_MS)
         }
     }
 
@@ -349,6 +415,7 @@ class ProgressJournal(private val context: Context) {
         val after = read(key)
         if (after.sending != position) return@synchronized
         put(key, after.copy(baseline = position, sending = null, pending = after.pending?.takeUnless { it.matchesProgress(position) }))
+        noteDelivery(key, after.baseline, position)
     }
 
     /** Recover from process termination between persisting an edit and enqueueing its worker. */
@@ -370,10 +437,14 @@ class ProgressJournal(private val context: Context) {
         }
     }
 
-    private fun schedule(key: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
+    private fun schedule(
+        key: String,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+        delayMs: Long = PROGRESS_WORK_DELAY_MS,
+    ) {
         val work = OneTimeWorkRequestBuilder<KomgaProgressWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInitialDelay(2, TimeUnit.SECONDS)
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2, TimeUnit.MINUTES)
             .setInputData(workDataOf("book" to key)).build()
         WorkManager.getInstance(context).enqueueUniqueWork(key, policy, work)
@@ -408,16 +479,39 @@ class KomgaProgressWorker(context: Context, params: WorkerParameters) : Coroutin
         val connection = KomgaPreferences(applicationContext).connections().firstOrNull { it.readerScope() == partition }
             ?: return Result.success()
         val client = KomgaApiClient(connection)
-        val journal = ProgressJournal(applicationContext)
-        return try {
-            // A busy reader may invalidate both GET snapshots. Yield and coalesce the next burst.
-            if (!syncKomgaProgress(key, journal, client)) journal.flushPending(key)
-            Result.success()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (shouldDropKomgaProgressRetry(e, runAttemptCount)) Result.failure() else Result.retry()
+        return syncQueuedProgress(key, ProgressJournal(applicationContext), client, runAttemptCount) {
+            WorkManager.getInstance(applicationContext).getWorkInfosForUniqueWorkFlow(key).first()
+                .any { it.state == WorkInfo.State.BLOCKED }
         }
+    }
+}
+
+internal suspend fun syncQueuedProgress(
+    key: String,
+    journal: ProgressJournal,
+    client: KomgaApiClient,
+    runAttemptCount: Int,
+    hasSuccessor: suspend () -> Boolean = { false },
+): WorkResult {
+    var attempted: Position? = null
+    return try {
+        // A busy reader may invalidate both GET snapshots. Yield and coalesce the next burst.
+        if (!syncKomgaProgress(key, journal, client, onAttempt = { attempted = it })) journal.flushPending(key)
+        WorkResult.success()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        if (!shouldDropKomgaProgressRetry(failure, runAttemptCount)) return WorkResult.retry()
+        // WorkManager propagates a terminal failure to an already appended successor.
+        // Retire only the obsolete attempt. The journal, including a possibly delivered
+        // PATCH, is untouched and the next worker must reconcile it with a fresh GET.
+        val now = journal.read(key)
+        if (attempted != null && now.syncStatus == KomgaProgressSyncStatus.Pending && now.pending != attempted) {
+            return WorkResult.success()
+        }
+        // A newer page may already have been picked up by the last retry of
+        // an older worker. Let the queued worker use its own retry budget.
+        if (!shouldDropKomgaProgressRetry(failure, 0) && hasSuccessor()) WorkResult.success() else WorkResult.failure()
     }
 }
 
@@ -429,6 +523,7 @@ internal suspend fun syncKomgaProgress(
     key: String,
     journal: ProgressJournal,
     client: KomgaApiClient,
+    onAttempt: (Position) -> Unit = {},
     stillCurrent: () -> Boolean = { true },
 ): Boolean = deliveryLocks[key.hashCode().and(Int.MAX_VALUE) % deliveryLocks.size].withLock {
     val id = key.substringAfterLast('/')
@@ -437,6 +532,7 @@ internal suspend fun syncKomgaProgress(
         if (!stillCurrent()) return@withLock false
         val before = journal.read(key)
         if (before.pending == null || before.conflict != null) return@withLock true
+        onAttempt(before.pending)
         val book = client.getBook(id, cancelThroughBody = true)
         currentCoroutineContext().ensureActive()
         if (!stillCurrent()) return@withLock false
@@ -445,6 +541,7 @@ internal suspend fun syncKomgaProgress(
         val merged = journal.review(key, before, Position.from(book), count) ?: continue
         val page = merged.pending ?: return@withLock true
         if (merged.conflict != null) return@withLock true
+        onAttempt(page)
         // Some servers implicitly complete a book on a PATCH of its last page, even when
         // completed=false. Never truncate a longer copy's progress onto that page.
         if (count > 0 && (page.page > count || page.page == count && !page.completed)) {

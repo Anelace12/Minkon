@@ -2,6 +2,7 @@ package app.mihonsy.komga.ui
 
 import app.mihonsy.komga.data.model.BookDto
 import app.mihonsy.komga.data.download.KomgaDownloadStore
+import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.Position
 import app.mihonsy.komga.data.KomgaAuthException
 import app.mihonsy.komga.data.KomgaException as ServerException
@@ -24,7 +25,22 @@ internal data class DashboardRecent(
     val openingPosition: Position? = null,
     /** One-based, only present when the live server disagrees with the page we will open. */
     val serverPage: Int? = null,
+    /** The local edit that can supersede this particular server response. */
+    val upload: Position? = null,
+    /** Watch for a new conflict only for the edit awaiting verification at load time. */
+    val checking: Position? = null,
 )
+
+// A different server page may be a newer edit on another device. Only retire the
+// old baseline of an overlapping upload after that exact edit is acknowledged.
+internal fun DashboardRecent.visibleServerPage(current: BookProgress?): Int? {
+    if (current == null) return serverPage
+    if (current.conflict != null && current.pending != null && current.pending == checking) {
+        return current.conflict.page.takeIf { it > 0 && it != page + 1 }
+    }
+    if (upload != null && current.pending == null && current.localPosition == upload && upload.page == page + 1) return null
+    return serverPage
+}
 
 internal data class DashboardLayout(
     val featured: Pair<String, DashboardRecent>?,

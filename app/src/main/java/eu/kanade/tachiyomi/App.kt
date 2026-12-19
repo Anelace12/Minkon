@@ -25,6 +25,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import app.mihonsy.komga.ui.traceStartup
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -132,6 +133,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @SuppressLint("LaunchActivityFromNotification")
     override fun onCreate() {
         super<Application>.onCreate()
+        traceStartup("application")
         try {
             FirebaseConfig.init(applicationContext)
         } catch (e: Exception) {
@@ -157,6 +159,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // SY -->
         Injekt.importModule(SYDomainModule())
         InjektKoinBridge.startKoin(this)
+        traceStartup("modules")
         initExpensiveComponents(this)
         // SY <--
 
@@ -381,6 +384,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         scope.launch(Dispatchers.IO) { ProgressJournal(this@App).resumePending() }
 
         initializeMigrator()
+        traceStartup("initialized")
     }
 
     private fun initializeMigrator() {

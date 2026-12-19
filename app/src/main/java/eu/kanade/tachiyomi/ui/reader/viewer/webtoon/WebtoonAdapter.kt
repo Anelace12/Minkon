@@ -124,6 +124,11 @@ class WebtoonAdapter(val viewer: WebtoonViewer) : RecyclerView.Adapter<RecyclerV
         }
     }
 
+    // RecyclerView can reattach a cached strip after Home without rebinding it.
+    override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
+        if (holder is WebtoonPageHolder) holder.resumeQueuedPage()
+    }
+
     /**
      * Recycles an existing view [holder] before adding it to the view pool.
      */

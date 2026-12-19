@@ -12,9 +12,31 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** A single writer waits without a timer. Keep queued lines visible to an explicit
+ * flush or clear until the writer has the disk lock. Producers never wait on IO. */
+internal class DiagnosticWriteQueue(private val capacity: Int) {
+    private val lock = ReentrantLock()
+    private val pending = lock.newCondition()
+    private val lines = ArrayDeque<String>()
+
+    fun offer(line: String) = lock.withLock {
+        if (lines.size == capacity) lines.removeFirst()
+        lines.addLast(line)
+        if (lines.size == 1) pending.signal()
+    }
+
+    fun awaitWork() = lock.withLock {
+        while (lines.isEmpty()) pending.await()
+    }
+
+    fun poll(): String? = lock.withLock { lines.pollFirst() }
+    fun isEmpty() = lock.withLock { lines.isEmpty() }
+    fun clear() = lock.withLock { lines.clear() }
+}
 
 /**
  * 诊断日志缓冲：从冷启动起记录所有 [logcat] 调用（不受 Release 包下 XLog 级别过滤影响，
@@ -51,7 +73,7 @@ object DiagnosticLogBuffer {
     private const val RING_CAPACITY = 512
 
     private val lock = Any()
-    private val queue = LinkedBlockingQueue<String>(QUEUE_CAPACITY)
+    private val queue = DiagnosticWriteQueue(QUEUE_CAPACITY)
     private val ringBuffer = ArrayDeque<String>(RING_CAPACITY)
     private val workerStarted = AtomicBoolean(false)
     @Volatile
@@ -63,7 +85,6 @@ object DiagnosticLogBuffer {
     fun install(context: Context) {
         logFile = File(context.filesDir, "komiho_diagnostic_log.txt")
         installed = true
-        ensureWorkerStarted()
         // 注册为 logcat 的 Logger —— 这是 logcat() 调用进入本缓冲的唯一入口
         // （DiagLog 走 record() 直接进来，不依赖这里）。漏注册会让导出整段为空。
         if (Logger !in LogcatLogger.loggers) {
@@ -73,40 +94,38 @@ object DiagnosticLogBuffer {
 
     private fun ensureWorkerStarted() {
         if (!workerStarted.compareAndSet(false, true)) return
-        Thread(
-            {
-                var lastFlushMs = System.currentTimeMillis()
-                while (true) {
-                    try {
-                        val first = queue.poll(1500, TimeUnit.MILLISECONDS)
-                        if (first != null) {
-                            synchronized(lock) {
-                                ensureWriterLocked()
-                                writeLineLocked(first)
-                                var batch = 1
-                                while (batch < 128) {
-                                    val next = queue.poll() ?: break
-                                    writeLineLocked(next)
-                                    batch++
-                                }
-                                val now = System.currentTimeMillis()
-                                if (queue.isEmpty() || now - lastFlushMs >= 1500L) {
-                                    writer?.flush()
-                                    lastFlushMs = now
-                                }
-                            }
-                        } else {
-                            synchronized(lock) {
-                                writer?.flush()
-                                lastFlushMs = System.currentTimeMillis()
-                            }
-                        }
-                    } catch (_: Throwable) {
+        try {
+            Thread(::writePending, "diagnostic-log-writer").apply { isDaemon = true }.start()
+        } catch (failure: Throwable) {
+            workerStarted.set(false)
+            throw failure
+        }
+    }
+
+    private fun writePending() {
+        var lastFlushMs = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            try {
+                queue.awaitWork()
+                synchronized(lock) {
+                    val first = queue.poll() ?: return@synchronized
+                    ensureWriterLocked()
+                    writeLineLocked(first)
+                    var batch = 1
+                    while (batch < 128) {
+                        val next = queue.poll() ?: break
+                        writeLineLocked(next)
+                        batch++
+                    }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (queue.isEmpty() || now - lastFlushMs >= 1500L) {
+                        writer?.flush()
+                        lastFlushMs = now
                     }
                 }
-            },
-            "diagnostic-log-writer",
-        ).apply { isDaemon = true }.start()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun ensureWriterLocked() {
@@ -144,9 +163,10 @@ object DiagnosticLogBuffer {
             try {
                 ensureWriterLocked()
                 if (includeMemoryRing) {
-                    while (ringBuffer.isNotEmpty()) {
-                        writeLineLocked(ringBuffer.removeFirst())
+                    val buffered = synchronized(ringBuffer) {
+                        ringBuffer.toList().also { ringBuffer.clear() }
                     }
+                    buffered.forEach(::writeLineLocked)
                 }
                 while (true) {
                     val line = queue.poll() ?: break
@@ -164,21 +184,24 @@ object DiagnosticLogBuffer {
      * 磁盘缓冲在进程死亡（闪退/自动重启）后依然存在，因此崩溃证据可跨重启导出。
      */
     fun getLogsMerged(nativeLogs: String?): String {
-        flushBlocking(includeMemoryRing = true)
-        val sb = StringBuilder()
-        if (this::logFile.isInitialized && logFile.exists()) {
-            sb.append(logFile.readText())
+        val disk = synchronized(lock) {
+            flushBlocking(includeMemoryRing = true)
+            if (this::logFile.isInitialized && logFile.exists()) logFile.readText() else ""
         }
-        if (!nativeLogs.isNullOrEmpty()) {
-            if (sb.isNotEmpty()) sb.append('\n')
-            sb.append(nativeLogs)
-        }
-        return formatParsed(parseLines(sb.toString()))
+        return formatSnapshot(disk, nativeLogs)
+    }
+
+    internal fun formatSnapshot(disk: String, nativeLogs: String?): String {
+        val entries = ArrayList<Entry>()
+        parseLines(disk, entries)
+        if (!nativeLogs.isNullOrEmpty()) parseLines(nativeLogs, entries)
+        // Earlier INFO lines may reach disk after WARN. Sorting is stable within a millisecond.
+        entries.sortBy { it.timeMillis }
+        return formatParsed(entries)
     }
 
     /** 合并前的解析：每行 `<epochMillis>|<level>|<tag>|<message>`（与原生环同格式）。 */
-    private fun parseLines(text: String): List<Entry> {
-        val out = ArrayList<Entry>()
+    private fun parseLines(text: String, out: MutableList<Entry>) {
         for (line in text.lineSequence()) {
             if (line.isEmpty()) continue
             val parts = line.split('|', limit = 4)
@@ -186,12 +209,12 @@ object DiagnosticLogBuffer {
             val time = parts[0].toLongOrNull() ?: continue
             out += Entry(time, priorityOf(parts[1]), parts[2], parts[3])
         }
-        return out
     }
 
     private fun formatParsed(list: List<Entry>): String = buildString {
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
         for (e in list) {
+            if (isNotEmpty()) append('\n')
             append(fmt.format(Date(e.timeMillis)))
             append(' ')
             append(e.priority.name.first())
@@ -200,24 +223,20 @@ object DiagnosticLogBuffer {
                 append(e.tag)
             }
             append(": ")
-            append(e.message)
-            append('\n')
+            append(DiagnosticPrivacy.forExport(e.message))
         }
     }
 
-    fun clear() {
+    fun clear(): Boolean = synchronized(lock) {
         queue.clear()
-        synchronized(lock) {
-            ringBuffer.clear()
-            try {
-                writer?.close()
-            } catch (_: Throwable) {
-            }
-            writer = null
-            linesSinceSizeCheck = 0
-            if (this::logFile.isInitialized && logFile.exists()) logFile.delete()
-            if (this::logFile.isInitialized) openWriterLocked()
+        synchronized(ringBuffer) { ringBuffer.clear() }
+        try {
+            writer?.close()
+        } catch (_: Throwable) {
         }
+        writer = null
+        linesSinceSizeCheck = 0
+        !this::logFile.isInitialized || !logFile.exists() || logFile.delete()
     }
 
     /** 原生侧的单字母级别 → [LogPriority]（首字母口径与落盘/输出那一列一致）。 */
@@ -252,12 +271,10 @@ object DiagnosticLogBuffer {
                     priority == LogPriority.ERROR ||
                     priority == LogPriority.ASSERT
                 if (persistImmediately) {
-                    if (!queue.offer(line)) {
-                        queue.poll()
-                        queue.offer(line)
-                    }
+                    queue.offer(line)
+                    ensureWorkerStarted()
                 } else {
-                    synchronized(lock) {
+                    synchronized(ringBuffer) {
                         if (ringBuffer.size >= RING_CAPACITY) ringBuffer.removeFirst()
                         ringBuffer.addLast(line)
                     }

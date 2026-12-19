@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_review">核對備份</string>
+    <string name="backup_preview_counts">來源 %1$d 個 · 章節 %2$d 章\n閱讀紀錄 %3$d 筆 · 書籤 %4$d 個 · 分類 %5$d 個</string>
+    <string name="backup_restore_merge">還原會合併閱讀紀錄和書籤，並可能變更本機的來源和設定。</string>
+    <string name="backup_replace_accounts">備份中有 %1$d 個 Komga 帳號。還原後會取代本機的 Komga 帳號清單。</string>
+    <string name="backup_review_action">核對內容</string>
+    <string name="backup_restore_action">還原</string>
+    <string name="backup_restore_complete">已還原。寫入閱讀紀錄 %1$d 筆、書籤 %2$d 個。</string>
+    <string name="backup_restore_progress">正在還原備份…</string>
+    <string name="backup_review_error">無法讀取此備份，請檢查檔案格式和密碼。</string>
+    <string name="backup_password_retry">無法解鎖此備份。請重新輸入密碼，或取消後檢查檔案。</string>
+</resources>

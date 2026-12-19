@@ -22,7 +22,6 @@ import eu.kanade.tachiyomi.util.pdf.PdfRenderFallback
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 // SY --> Komiho Phase7: SMB 历史/书签封面 —— 镜像 WebDavCoverCache，打开章节时「顺便」生成。
@@ -30,7 +29,7 @@ import kotlin.concurrent.thread
 // - 无「延迟 3s」：SMB 原生按偏移读，不存在 rar/7z 整本缓存下载的竞态窗口。
 // - 无回退缓存目录：SmbRandomAccessSource 不需要整本兜底文件。
 // - 密码来自 SmbConnectionStore.resolve（Keystore 解密），会话由 SmbSessionManager 池化。
-// 缓存键 = 章节 URL 的 sha256（connId + 路径天然唯一）；生成失败只影响本次，下次打开重试。
+// 封面和归档页使用同一账号及路径标识；生成失败只影响本次，下次打开重试。
 object SmbCoverCache {
 
     /** 封面缓存目录名（filesDir 下）。public 供设置页统计/清除，避免目录名漂移。 */
@@ -38,53 +37,52 @@ object SmbCoverCache {
     private const val MAX_PX = 450
     private const val JPEG_QUALITY = 80
 
-    /** 正在生成的章节 URL（同窗口去重：连开同一章/快速翻卷只触发一次）。 */
+    /** 正在生成的封面文件名。 */
     private val inFlight = mutableSetOf<String>()
 
     /** 是否 SMB 章节（`smb://<connId>/<relPath>`）。 */
     fun isSmbChapter(chapterUrl: String): Boolean = chapterUrl.startsWith(SmbConnectionStore.CONN_URL_PREFIX)
 
-    /** 封面缓存文件（不管存在与否）。 */
-    private fun coverFile(context: Context, chapterUrl: String): File {
-        val dir = File(context.filesDir, DIR).apply { mkdirs() }
-        // v2 前缀：封面选取规则改为 cover 优先（此前是自然序第一），旧缓存口径不同，作废重生成。
-        return File(dir, "v2-" + sha256(chapterUrl) + ".jpg")
-    }
+    private fun coverFile(context: Context, conn: SmbConnection, relPath: String): File =
+        File(File(context.filesDir, DIR), "v3-${conn.cacheKey(relPath)}.jpg")
 
     /** 已生成的封面文件（历史/书签行用；null = 显示占位图标，不发请求）。 */
-    fun existingCoverFile(context: Context, chapterUrl: String): File? {
-        if (!isSmbChapter(chapterUrl)) return null
-        return coverFile(context, chapterUrl).takeIf { it.isFile && it.length() > 0 }
+    fun existingCoverFile(context: Context, chapterUrl: String, conn: SmbConnection?): File? {
+        if (conn == null || conn.id.isBlank() || !isSmbChapter(chapterUrl) ||
+            SmbConnectionStore.extractConnId(chapterUrl) != conn.id
+        ) return null
+        return coverFile(context, conn, SmbConnectionStore.extractRelPath(chapterUrl))
+            .takeIf { it.isFile && it.length() > 0 }
     }
 
     /** 异步生成封面：缓存已有则跳过；同窗口去重；后台线程执行、失败静默（logcat）。 */
     fun generateAsync(context: Context, chapterUrl: String) {
-        if (!isSmbChapter(chapterUrl)) return
-        val target = coverFile(context, chapterUrl)
+        SmbConnectionStore.resolve(chapterUrl)?.let { generateFor(context, it) }
+    }
+
+    internal fun generateFor(context: Context, resolved: SmbConnectionStore.SmbTarget) {
+        val target = coverFile(context, resolved.conn, resolved.relPath)
         if (target.isFile && target.length() > 0) return
         synchronized(inFlight) {
-            if (!inFlight.add(chapterUrl)) return
+            if (!inFlight.add(target.name)) return
         }
         // SY: 散图目录章节（URL 尾斜杠）没有归档句柄，走「拉目录首图」分支；
         // 归档章节仍走原来的「拆包取首图」。
-        val isDirectory = chapterUrl.endsWith('/')
+        val isDirectory = resolved.relPath.endsWith('/') || resolved.relPath.isEmpty()
         val app = context.applicationContext
         thread(name = "smb-cover", isDaemon = true) {
-            // 先移出去：失败后下次打开还能重试。
-            synchronized(inFlight) { inFlight.remove(chapterUrl) }
-            if (isDirectory) {
-                runCatching { generateFromDirectory(chapterUrl, target) }
-                    .onFailure { logcat(LogPriority.INFO) { "[SmbCover] 目录封面生成失败：${it.message}" } }
-                return@thread
+            try {
+                target.parentFile?.mkdirs()
+                if (isDirectory) generateFromDirectory(resolved, target) else generate(app, resolved, target)
+            } catch (failure: Exception) {
+                logcat(LogPriority.INFO) { "[SmbCover] 封面生成失败：${failure.javaClass.simpleName}" }
+            } finally {
+                synchronized(inFlight) { inFlight.remove(target.name) }
             }
-            runCatching { generate(app, chapterUrl, target) }
-                .onFailure { logcat(LogPriority.INFO) { "[SmbCover] 封面生成失败：${it.message}" } }
         }
     }
 
-    private fun generate(context: Context, chapterUrl: String, target: File) {
-        val resolved = SmbConnectionStore.resolve(chapterUrl)
-            ?: throw IllegalStateException("SMB 连接不存在: $chapterUrl")
+    private fun generate(context: Context, resolved: SmbConnectionStore.SmbTarget, target: File) {
         val pdf = resolved.relPath.endsWith(".pdf", ignoreCase = true)
         if (pdf || resolved.relPath.substringAfterLast('.', "").lowercase() in Format.MOBI_EXTENSIONS) {
             val bmp = readDocumentCover(context, resolved.conn, resolved.password, resolved.relPath, pdf) ?: return
@@ -109,9 +107,7 @@ object SmbCoverCache {
                 root = File(context.cacheDir, "remote_pages"),
                 maxBytes = CacheLimits.maxBytes(context),
             ),
-            metaKey = {
-                source.remoteFingerprint?.let { fp -> "${source.normalizedUrl}|$fp" }
-            },
+            metaKey = { source.pageCacheKey },
         )
         handle.use { h ->
             // 加密包：无密码（null）或密码错误（true）时首图读不出来，直接放弃
@@ -155,10 +151,8 @@ object SmbCoverCache {
      * SY: 散图目录章节的封面 —— 列目录 → cover 优先/自然序取第一张图（与浏览封面同口径）→
      * 读该图字节 → 采样压缩落盘。目录章节没有归档句柄，故单独一条路径。
      */
-    private fun generateFromDirectory(chapterUrl: String, target: File) {
-        val resolved = SmbConnectionStore.resolve(chapterUrl)
-            ?: throw IllegalStateException("SMB 连接不存在（可能已删除）: $chapterUrl")
-        val dirRel = SmbConnectionStore.extractRelPath(chapterUrl).trim('/')
+    private fun generateFromDirectory(resolved: SmbConnectionStore.SmbTarget, target: File) {
+        val dirRel = resolved.relPath.trim('/')
         val firstPath = runBlocking {
             val imgs = SmbBrowse.list(resolved.conn, resolved.password, dirRel)
                 .filter { it.isImage }
@@ -197,9 +191,5 @@ object SmbCoverCache {
     private fun decodeSampled(open: () -> ByteArrayInputStream, maxPx: Int): Bitmap? =
         decodeCoverBitmap("smb cover", maxPx, open)
 
-    private fun sha256(s: String): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
 }
 // SY <--

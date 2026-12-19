@@ -250,10 +250,12 @@
     <string name="settings_reading">阅读</string>
     <string name="settings_advanced">高级</string>
     <string name="settings_export_diagnostic_logs">导出诊断日志</string>
+    <string name="settings_export_diagnostic_logs_summary">含设备型号和多次使用记录。分享前请检查内容。</string>
     <string name="settings_export_diagnostic_logs_failed">导出诊断日志失败</string>
     <string name="settings_clear_diagnostic_logs">清除诊断日志</string>
-    <string name="settings_clear_diagnostic_logs_summary">落盘缓冲会跨会话累积（上限 8MB）；清除后下次导出只含本次会话</string>
+    <string name="settings_clear_diagnostic_logs_summary">删除应用内日志缓冲和导出缓存。已分享的副本仍会保留。</string>
     <string name="settings_clear_diagnostic_logs_done">诊断日志已清除</string>
+    <string name="settings_clear_diagnostic_logs_failed">未能清除诊断日志，请重试</string>
     <string name="reader_progress_bubble">进度条缩略图</string>
     <string name="settings_reader">阅读设置</string>
     <string name="settings_reader_summary">翻页/方向/缩放/增强/导航…</string>
@@ -271,7 +273,9 @@
     <string name="mark_unread">标记未读</string>
     <string name="download">下载</string>
     <string name="download_selected">下载已选 %1$d 本</string>
-    <string name="download_started">已开始下载 %1$d 本</string>
+    <plurals name="download_started">
+        <item quantity="other">已开始下载 %1$d 本</item>
+    </plurals>
     <string name="download_started_single">开始下载：%1$s</string>
     <string name="download_complete">下载完成</string>
     <string name="download_failed">下载失败：%1$s</string>
@@ -291,14 +295,18 @@
     <string name="no_match_create_hint">无匹配，输入名字点「创建」</string>
     <string name="book_status_read">已读</string>
     <string name="book_status_unread">未读</string>
-    <string name="book_status_read_pages">已读 %1$d页</string>
+    <plurals name="book_status_read_pages">
+        <item quantity="other">已读 %1$d 页</item>
+    </plurals>
     <string name="display_settings_title">显示设置</string>
     <string name="display_mode">显示模式</string>
     <string name="columns_per_row">每行数量（%1$s）</string>
     <string name="orientation_landscape">横屏</string>
     <string name="orientation_portrait">竖屏</string>
     <string name="auto">自动</string>
-    <string name="columns_count">%1$d 列</string>
+    <plurals name="columns_count">
+        <item quantity="other">%1$d 列</item>
+    </plurals>
     <string name="done">完成</string>
     <string name="add_to_collection">添加到收藏</string>
     <string name="add_to_collection_title">添加到收藏</string>
@@ -335,6 +343,8 @@
     <string name="addsrc_account">账户</string>
     <string name="addsrc_username_anon">用户名（可空 = 匿名）</string>
     <string name="addsrc_password_new">密码（可空 = 匿名）</string>
+    <string name="addsrc_changed_account">服务器或账号已更改。将另存为新来源，保留原来源和阅读记录。若需密码，请重新输入。</string>
+    <string name="addsrc_save_separate">另存为新来源</string>
     <string name="addsrc_password_edit">密码（留空 = 不修改）</string>
     <string name="addsrc_password">密码</string>
     <string name="addsrc_show_password_cd">显示密码</string>
@@ -379,6 +389,7 @@
     <string name="source_unsupported">该来源暂未支持</string>
     <string name="source_webdav_missing">该 WebDAV 连接不存在，请从顶栏重新选择来源</string>
     <string name="source_smb_missing">该 SMB 连接不存在，请从顶栏重新选择来源</string>
+    <string name="source_file_invalid">文件地址无效，请从原来源重新打开</string>
     <string name="source_cloud115_missing">该 115 连接不存在，请从顶栏重新选择来源</string>
     <string name="cloud115_loading">加载中…</string>
     <string name="cloud115_refresh">刷新</string>
@@ -425,8 +436,11 @@
     <string name="storage_cache_limit_saved">已设为 %1$d MB</string>
     <string name="storage_cover_cache">清除封面缓存</string>
     <string name="label_webdav">WebDAV</string>
-    <string name="webdav_cover_concurrency">WebDAV封面拉取并发</string>
-    <string name="webdav_cover_concurrency_summary">并发太高可能触发风控，谨慎选择</string>
+    <string name="local_resolving_folder">正在读取本地文件夹…</string>
+    <string name="reader_page_cache">页面缓存</string>
+    <string name="reader_page_cache_hint">用于保留读过和预取的页面。调大可减少重复下载，会占用更多存储空间。Komga 自动预取邻页。</string>
+    <string name="webdav_cover_concurrency">封面并发请求数</string>
+    <string name="webdav_cover_concurrency_summary">WebDAV 和 115 同时加载的封面数量。过高可能触发服务器限流。</string>
     <string name="storage_cache_cleared">已清除缓存（%1$s）</string>
     <string name="storage_confirm">确认</string>
     <string name="storage_cancel">取消</string>
@@ -444,6 +458,7 @@
     <string name="webdav_parent_dir">上级目录</string>
     <string name="webdav_empty_dir">此目录没有压缩包（zip/cbz/rar/7z）</string>
     <string name="webdav_url_not_http">URL 须以 http:// 或 https:// 开头</string>
+    <string name="webdav_outside_root">请打开当前 WebDAV 来源根目录内的文件</string>
     <string name="webdav_url_no_filename">URL 缺少文件名</string>
     <string name="smb_path_no_filename">路径缺少文件名</string>
     <string name="addsrc_smb_user">用户名（留空 = guest 访客）</string>
@@ -459,7 +474,9 @@
     <string name="chapter_not_written">当前文件未写入章节：%1$s</string>
     <string name="open_failed">打开失败：%1$s</string>
     <string name="chapter_ordinal">第 %1$s 话</string>
-    <string name="bookmarks_count_subtitle">%1$s · %2$d 个书签</string>
+    <plurals name="bookmarks_count_subtitle">
+        <item quantity="other">%1$s · %2$d 个书签</item>
+    </plurals>
     <string name="reader_page_num">第 %1$d 页</string>
     <string name="loading_opening">正在打开</string>
     <string name="loading_caching">正在缓存…</string>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="sync_local_merged">Merged on this device. %1$s</string>
+    <string name="sync_push_unconfirmed">Upload unconfirmed. Check the WebDAV connection and available space.</string>
+</resources>

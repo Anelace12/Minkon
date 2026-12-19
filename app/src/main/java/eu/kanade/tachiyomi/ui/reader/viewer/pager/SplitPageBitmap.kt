@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -79,3 +80,29 @@ internal fun decodeSplitBitmap(context: Context, source: BufferedSource, region:
 // Keep at least a GiB over the system threshold on devices in the 4 GiB tier.
 internal fun allowExtraScanNeighbours(total: Long, available: Long, threshold: Long, lowMemory: Boolean): Boolean =
     !lowMemory && total >= 3584 * MIB && available > threshold && available - threshold >= 1024 * MIB
+
+/** After a trim, don't immediately spend the memory freed by dropping two holders.
+ * Two 2496 × 3328 ARGB images plus their display copies are about 128 MiB. */
+internal class ScanNeighbourBudget {
+    private var recovering = false
+
+    fun onPressure() {
+        recovering = true
+    }
+
+    fun canExpand(total: Long, available: Long, threshold: Long, lowMemory: Boolean): Boolean {
+        if (!allowExtraScanNeighbours(total, available, threshold, lowMemory)) {
+            onPressure()
+            return false
+        }
+        if (recovering && available - threshold < (1024 + 128) * MIB) return false
+        recovering = false
+        return true
+    }
+}
+
+/** UI_HIDDEN alone is a visibility change. Keep ready tiles for a quick return. */
+@Suppress("DEPRECATION")
+internal fun shouldTrimExtraScanNeighbours(level: Int): Boolean =
+    level in ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW until ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+        level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND

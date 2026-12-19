@@ -17,6 +17,7 @@ import app.mihonsy.komga.data.KomgaNameCache
 import app.mihonsy.komga.data.backup.KomihoSync
 import app.mihonsy.komga.data.KomgaPreferences
 import app.mihonsy.komga.data.webdav.ChapterPageCountMemo
+import app.mihonsy.komga.data.webdav.WebDavConnectionStore
 import app.mihonsy.komga.data.KomgaPageListException
 import app.mihonsy.komga.source.KomgaSource
 import eu.kanade.domain.base.BasePreferences
@@ -269,6 +270,9 @@ class ReaderViewModel @JvmOverloads constructor(
     private val closingReader get() = opening.closed
 
     private val komgaRecovery = KomgaRecovery()
+    // Opening, preloaded and replacement chapters can start image requests before
+    // the viewer selects them. All of them follow the same activity lifecycle.
+    private val readerPrefetchPaused = MutableStateFlow(false)
     private var komgaNetworkMonitor: Job? = null
     private var visibleKomgaLoader: KomgaPageLoader? = null
     private val visibleKomgaPages = mutableMapOf<ReaderPage, Job>()
@@ -305,7 +309,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     internal fun setReaderPrefetchPaused(paused: Boolean) {
-        visibleKomgaLoader?.setPrefetchPaused(paused)
+        readerPrefetchPaused.value = paused
         (state.value.viewer as? PagerViewer)?.setPrefetchPaused(paused)
     }
 
@@ -421,7 +425,16 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private val unfilteredChapterList by lazy {
         val manga = manga!!
-        runBlocking { getChaptersByMangaId.await(manga.id, applyScanlatorFilter = false) }
+        val chapters = runBlocking { getChaptersByMangaId.await(manga.id, applyScanlatorFilter = false) }
+        val selected = chapters.firstOrNull { it.id == chapterId }
+        if (selected == null) emptyList() else chapters.inReadingScope(selected)
+    }
+
+    // The same account boundary applies to navigation and marking duplicate volumes read.
+    private fun List<Chapter>.inReadingScope(selected: Chapter): List<Chapter> {
+        if (!selected.url.startsWith(RemoteScheme.WEBDAV)) return this
+        val accepts = WebDavConnectionStore.readerScope(selected.url)
+        return filter { accepts(it.url) }
     }
 
     /**
@@ -440,7 +453,7 @@ class ReaderViewModel @JvmOverloads constructor(
         // Komiho: 打开阅读器时列一次目录，用来剔除「DB 里还有、文件已被删/移走」的章节。
         val existingLocalChapters = localExistingChapterUrls(manga)
         // SY -->
-        val chapters = runBlocking {
+        val storedChapters = runBlocking {
             getChaptersByMangaId.await(manga.id, applyScanlatorFilter = true)
         }
         fun isChapterDownloaded(chapter: Chapter): Boolean {
@@ -455,8 +468,9 @@ class ReaderViewModel @JvmOverloads constructor(
         }
         // SY <--
 
-        val selectedChapter = chapters.find { it.id == selectedId }
+        val selectedChapter = storedChapters.find { it.id == selectedId }
             ?: error("Requested chapter of id $selectedId not found in chapter list")
+        val chapters = storedChapters.inReadingScope(selectedChapter)
 
         val chaptersForReader = when {
             (readerPreferences.skipRead.get() || readerPreferences.skipFiltered.get()) -> {
@@ -583,7 +597,7 @@ class ReaderViewModel @JvmOverloads constructor(
         syncReadingProgress()
     }
 
-    private fun flushKomgaProgress() {
+    private fun flushKomgaProgress(afterIdle: Boolean = false) {
         val pendingKomgaKey = lastPendingKomgaBookKey
         if (pendingKomgaKey != null) {
             komgaFlushTimer?.cancel()
@@ -591,7 +605,7 @@ class ReaderViewModel @JvmOverloads constructor(
             lastPendingKomgaBookKey = null
             komgaPagesSinceSync = 0
             lastKomgaSyncElapsedMs = SystemClock.elapsedRealtime()
-            runCatching { ProgressJournal(Injekt.get<Application>()).flushPending(pendingKomgaKey) }
+            runCatching { ProgressJournal(Injekt.get<Application>()).flushPending(pendingKomgaKey, afterIdle) }
         }
     }
 
@@ -644,8 +658,7 @@ class ReaderViewModel @JvmOverloads constructor(
             readerChapter.requestedPage = latest
             eventChannel.send(Event.JumpToPage(latest))
             logcat {
-                "[ReaderSync] 跟随远端进度：chapter=${readerChapter.chapter.name} " +
-                    "$chapterPageIndex -> $latest"
+                "[ReaderSync] 跟随远端进度：$chapterPageIndex -> $latest"
             }
         }
     }
@@ -739,6 +752,7 @@ class ReaderViewModel @JvmOverloads constructor(
                             _chapterCaching.value = true
                         },
                         komgaNetworkGeneration = { komgaRecovery.generation },
+                        komgaPrefetchPaused = readerPrefetchPaused,
                         // SY <--
                     )
 
@@ -1037,7 +1051,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private suspend fun activateChapter(loader: ChapterLoader, chapter: ReaderChapter) {
         withIOContext {
-            logcat { "Loading ${chapter.chapter.url}" }
+            logcat { "Loading chapter" }
 
             syncReadingProgress()
 
@@ -1050,10 +1064,8 @@ class ReaderViewModel @JvmOverloads constructor(
                 // Komiho: 章节打开失败要进导出日志 —— logcat 只在现场，用户导出的诊断日志里没有。
                 eu.kanade.tachiyomi.diagnostic.DiagLog.e(
                     "ReaderLoad",
-                    "打开章节失败 chapter=${chapter.chapter.url}",
-                    e,
+                    "打开章节失败 error=${e.javaClass.simpleName}",
                 )
-                logcat(LogPriority.ERROR, e)
             }
         }
     }
@@ -1086,7 +1098,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private suspend fun loadAdjacentLocked(chapter: ReaderChapter, fromDirectory: Boolean): ReaderChapter? {
         val loader = loader ?: return null
 
-        logcat { "Loading adjacent ${chapter.chapter.url}" }
+        logcat { "Loading adjacent chapter" }
 
         mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
         try {
@@ -1098,10 +1110,8 @@ class ReaderViewModel @JvmOverloads constructor(
             // Komiho: 上一卷/下一卷切换失败（续卷最常见的失败点）要进导出日志。
             eu.kanade.tachiyomi.diagnostic.DiagLog.e(
                 "ReaderAdjacent",
-                "切换相邻章节失败 chapter=${chapter.chapter.url}",
-                e,
+                "切换相邻章节失败 error=${e.javaClass.simpleName}",
             )
-            logcat(LogPriority.ERROR, e)
             // Komiho: 失败原因是「本地文件已被删除/移走」时，不把用户钉在报错页 ——
             // 沿同一方向继续找第一个仍存在的章节并打开（列表是打开阅读器时的快照，
             // 阅读期间被删的章节仍在里面）。
@@ -1136,14 +1146,13 @@ class ReaderViewModel @JvmOverloads constructor(
             if (chapterExistsLocally(candidate.chapter.url, existing)) {
                 return try {
                     withIOContext { loadChapter(loader, candidate) }
-                    logcat { "跳过已删除的本地章节 ${failed.chapter.url} → ${candidate.chapter.url}" }
+                    logcat { "跳过已删除的本地章节" }
                     candidate
                 } catch (e: Throwable) {
                     if (e is CancellationException) throw e
                     eu.kanade.tachiyomi.diagnostic.DiagLog.e(
                         "ReaderAdjacent",
-                        "跳过缺失章节后仍失败 chapter=${candidate.chapter.url}",
-                        e,
+                        "跳过缺失章节后仍失败 error=${e.javaClass.simpleName}",
                     )
                     null
                 }
@@ -1185,11 +1194,11 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val loader = loader ?: return
         try {
-            logcat { "Preloading ${chapter.chapter.url}" }
+            logcat { "Preloading chapter" }
             if (komga) {
                 withUIContext {
                     if (!closingReader) state.value.viewerChapters.preloadNeighbor(chapter) {
-                        loader.loadChapter(chapter)
+                        loader.loadChapter(chapter, preloading = true)
                     }
                 }
             } else {
@@ -1203,8 +1212,7 @@ class ReaderViewModel @JvmOverloads constructor(
             // 过渡页/报错页，导出的诊断日志里一个字都没有，无法判断是文件缺失还是连接断开。
             eu.kanade.tachiyomi.diagnostic.DiagLog.e(
                 "ReaderPreload",
-                "预载章节失败 chapter=${chapter.chapter.url}",
-                e,
+                "预载章节失败 error=${e.javaClass.simpleName}",
             )
             return
         }
@@ -1214,6 +1222,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     fun onViewerLoaded(viewer: Viewer?) {
+        (viewer as? PagerViewer)?.setPrefetchPaused(readerPrefetchPaused.value)
         mutableState.update {
             it.copy(viewer = viewer)
         }
@@ -1261,7 +1270,7 @@ class ReaderViewModel @JvmOverloads constructor(
         refreshVisibleKomgaPages(page, extraPage)
 
         if (selectedChapter != getCurrentChapter()) {
-            logcat { "Setting ${selectedChapter.chapter.url} as active" }
+            logcat { "Setting active chapter" }
             loadNewChapter(selectedChapter)
         }
 
@@ -1585,12 +1594,12 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun applyAutoWebtoonForCurrentChapter(chapterUrl: String) {
         val previousMode = getMangaReadingMode()
         if (!markAutoWebtoonForChapter(chapterUrl)) return
-        logcat { "MihonSY auto-webtoon: chapter $chapterUrl switches to webtoon (in-memory, not saved)" }
+        logcat { "MihonSY auto-webtoon: chapter switches to webtoon (in-memory, not saved)" }
         // Komiho 诊断：这条切换会让 Activity 重建 viewer ⇒ 所有可见页重新解码 + 增强。
         // 上面那句 logcat{} 走 XLog，不进 logcat，所以这里补一条 android.util.Log。
         eu.kanade.tachiyomi.diagnostic.DiagLog.d(
             KOMIHA_AUTOWEBTOON_TAG,
-            "auto-webtoon switch chapter=$chapterUrl mode=$previousMode->${getMangaReadingMode()} " +
+            "auto-webtoon switch mode=$previousMode->${getMangaReadingMode()} " +
                 "(viewer will be recreated)",
         )
         recreateViewerForAutoMode()
@@ -1628,7 +1637,7 @@ class ReaderViewModel @JvmOverloads constructor(
             val (width, height) = ImageUtil.readImageSize { page.stream?.invoke() } ?: return null
             height.toFloat() / width
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "MihonSY auto-webtoon aspect check failed" }
+            logcat(LogPriority.ERROR) { "Auto-webtoon aspect check failed error=${e.javaClass.simpleName}" }
             null
         }
     }
@@ -1652,7 +1661,6 @@ class ReaderViewModel @JvmOverloads constructor(
          * 剩下的交给 [maybeAutoWebtoonByAspectRatio] 兜底 —— 首屏不等慢源。
          */
         const val PRE_RESOLVE_BUDGET_MS = 150L
-        const val KOMGA_SYNC_PAGE_INTERVAL = 10
     }
     // MihonSY <--
 
@@ -1757,10 +1765,8 @@ class ReaderViewModel @JvmOverloads constructor(
                 if (lastPendingKomgaBookKey != null && lastPendingKomgaBookKey != bookUrl) flushKomgaProgress()
                 val now = SystemClock.elapsedRealtime()
                 val nextCount = komgaPagesSinceSync + 1
-                val elapsed = now - lastKomgaSyncElapsedMs
-                val shouldSyncNow = position.completed || lastKomgaSyncElapsedMs == 0L ||
-                    (nextCount >= KOMGA_SYNC_PAGE_INTERVAL && elapsed >= 10_000L) ||
-                    elapsed >= KOMGA_SYNC_TIME_INTERVAL_MS
+                val delay = komgaSyncDelayMs(now, lastKomgaSyncElapsedMs, nextCount, position.completed)
+                val shouldSyncNow = delay == 0L
                 journal.record(
                     bookUrl,
                     position,
@@ -1776,8 +1782,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     komgaPagesSinceSync = nextCount
                     lastPendingKomgaBookKey = bookUrl
                     komgaFlushTimer?.cancel()
-                    val remaining = minOf(KOMGA_IDLE_SYNC_MS, KOMGA_SYNC_TIME_INTERVAL_MS - elapsed)
-                    komgaFlushTimer = progressWrites.after(remaining) { flushKomgaProgress() }
+                    komgaFlushTimer = progressWrites.after(delay) { flushKomgaProgress(afterIdle = true) }
                 }
             }
 
@@ -1873,7 +1878,7 @@ class ReaderViewModel @JvmOverloads constructor(
         return try {
             source.getChapterUrl(sChapter)
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
+            logcat(LogPriority.ERROR) { "Reader error=${e.javaClass.simpleName}" }
             null
         }
     }
@@ -2279,7 +2284,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     mutableState.update { it.copy(dialog = Dialog.ArchivePassword(wrongPassword = e.wrongPassword)) }
                     return@launchIO
                 }
-                logcat(LogPriority.ERROR, e)
+                logcat(LogPriority.ERROR) { "Reader error=${e.javaClass.simpleName}" }
             }
         }
     }
@@ -2303,7 +2308,7 @@ class ReaderViewModel @JvmOverloads constructor(
                     mutableState.update { it.copy(dialog = Dialog.PdfPassword(wrongPassword = e.wrongPassword)) }
                     return@launchIO
                 }
-                logcat(LogPriority.ERROR, e)
+                logcat(LogPriority.ERROR) { "Reader error=${e.javaClass.simpleName}" }
             }
         }
     }
@@ -2472,7 +2477,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 eventChannel.send(if (copyToClipboard) Event.CopyImage(uri) else Event.ShareImage(uri, page))
             }
         } catch (e: Throwable) {
-            logcat(LogPriority.ERROR, e)
+            logcat(LogPriority.ERROR) { "Reader error=${e.javaClass.simpleName}" }
         }
     }
 
@@ -2504,7 +2509,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 eventChannel.send(if (copyToClipboard) Event.CopyImage(uri) else Event.ShareImage(uri, firstPage, secondPage))
             }
         } catch (e: Throwable) {
-            logcat(LogPriority.ERROR, e)
+            logcat(LogPriority.ERROR) { "Reader error=${e.javaClass.simpleName}" }
         }
     }
     // SY <--
@@ -2582,7 +2587,23 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
-    internal fun cancelServerPage() = renderedProgress.cancelServer()
+    internal fun waitingForServerSecond(second: ReaderPage?, decoded: ReaderPage?) =
+        renderedProgress.waitingForServerSecond(second, decoded)
+
+    internal fun cancelServerPage() {
+        val target = renderedProgress.cancelServer() ?: return
+        progressDraw?.removeListener()
+        progressDraw = null
+        waitingForDraw = null
+        // Reopening the choice abandons the previous jump. Return to the actual
+        // drawn page so a late image cannot become a normal turn under the dialog.
+        val current = state.value
+        val viewer = current.viewer ?: return
+        if (current.currentChapter !== target.chapter) return
+        val local = current.bookmarkPage?.takeIf { it.chapterId == target.chapter.chapter.id } ?: return
+        val page = target.chapter.pages?.getOrNull(local.index) ?: return
+        viewer.moveToPage(page)
+    }
 
     private fun commitRendered(page: ReaderPage, position: Position) {
         waitingForDraw = page to position

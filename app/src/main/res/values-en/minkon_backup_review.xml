@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_review">Review backup</string>
+    <string name="backup_preview_counts">Sources %1$d · Chapters %2$d\nHistory %3$d · Bookmarks %4$d · Categories %5$d</string>
+    <string name="backup_restore_merge">Restoring merges history and bookmarks and may change your sources and settings.</string>
+    <string name="backup_replace_accounts">Restoring will replace your Komga account list with the accounts in this backup (%1$d).</string>
+    <string name="backup_review_action">Review</string>
+    <string name="backup_restore_action">Restore</string>
+    <string name="backup_restore_complete">Restored. History entries saved (%1$d) · Bookmarks added (%2$d)</string>
+    <string name="backup_restore_progress">Restoring backup…</string>
+    <string name="backup_review_error">Cannot read this backup. Check the file format and password.</string>
+    <string name="backup_password_retry">Could not unlock the backup. Try the password again or cancel and check the file.</string>
+</resources>

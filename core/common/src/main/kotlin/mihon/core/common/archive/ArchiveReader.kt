@@ -115,7 +115,7 @@ class ArchiveReader : ArchiveHandle {
             // Komiho (2026-10-04): 缓存本次查找成本。每次都从头扫 → 整本书解析是
             // O(页数 × 条目数)，小样本无感、整卷在大屏低端机上可能几十秒。
             // [recordLookup] 只打日志、不改行为。
-            recordLookup(entryName, scanned, hit, SystemClock.elapsedRealtime() - startedAt)
+            recordLookup(scanned, hit, SystemClock.elapsedRealtime() - startedAt)
         }
         archive.close()
         return null
@@ -197,7 +197,7 @@ class ArchiveReader : ArchiveHandle {
      *
      * 未命中（扫全包）与单次慢查必记；常规查找每 [LOOKUP_LOG_EVERY] 次记一条累计。
      */
-    private fun recordLookup(entryName: String, scanned: Long, hit: Boolean, elapsedMs: Long) {
+    private fun recordLookup(scanned: Long, hit: Boolean, elapsedMs: Long) {
         val count = lookupCount.incrementAndGet()
         val totalScanned = lookupScanned.addAndGet(scanned)
         val totalMs = lookupMillis.addAndGet(elapsedMs)
@@ -206,7 +206,7 @@ class ArchiveReader : ArchiveHandle {
         if (slow) lookupSlow.incrementAndGet()
         if (hit && !slow && count % LOOKUP_LOG_EVERY != 0L) return
         logcat(priority = if (hit) LogPriority.DEBUG else LogPriority.WARN, tag = TAG) {
-            "条目查找 #$count ${if (hit) "命中" else "未命中(扫全包)"} entry=$entryName " +
+            "条目查找 #$count ${if (hit) "命中" else "未命中(扫全包)"} " +
                 "本次扫描=$scanned 条/耗时=${elapsedMs}ms | 累计: 查找=$count 次, 扫描=$totalScanned 条, " +
                 "耗时=${totalMs}ms, 慢查(≥${SLOW_LOOKUP_MS}ms)=${lookupSlow.get()}, 未命中=${lookupMiss.get()}"
         }
@@ -263,8 +263,6 @@ fun UniFile.indexedArchiveHandle(context: Context): ArchiveHandle {
         PfdRandomAccessSource(openFileDescriptor(context, "r"))
     }
     return source.closeUnlessOpened<ArchiveHandle> {
-        val label = path ?: uri?.toString().orEmpty()
-
         try {
             val indexed = RemoteZipReader(source)
             val count = indexed.useEntries { it.count() }
@@ -273,18 +271,18 @@ fun UniFile.indexedArchiveHandle(context: Context): ArchiveHandle {
             val badNames = count > 0 &&
                 indexed.useEntries { seq -> seq.any { it.name.contains('\uFFFD') } }
             if (count > 0 && !badNames) {
-                logcat(LogPriority.INFO) { "[Archive] 索引化打开 zip=$label 条目=$count" }
+                logcat(LogPriority.INFO) { "[Archive] 索引化打开 条目=$count" }
                 return@closeUnlessOpened indexed
             }
             // 非 ZIP 的尾部偶然命中 EOCD 时会解析出空索引 → 回落 libarchive。
             logcat(LogPriority.WARN) {
-                "[Archive] 索引不可用（空索引或文件名非 UTF-8），回落 libarchive: $label"
+                "[Archive] 索引不可用（空索引或文件名非 UTF-8），回落 libarchive"
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) {
-                "[Archive] RemoteZipReader 解析失败，回落 libarchive: ${e.message} path=$label"
+            logcat(LogPriority.WARN) {
+                "[Archive] RemoteZipReader 解析失败，回落 libarchive error=${e.javaClass.simpleName}"
             }
         }
 

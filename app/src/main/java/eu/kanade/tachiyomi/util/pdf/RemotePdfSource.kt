@@ -1,15 +1,14 @@
 package eu.kanade.tachiyomi.util.pdf
 
 import android.content.Context
-import app.mihonsy.komga.data.remote.CacheLimits
 import app.mihonsy.komga.data.smb.SmbConnectionStore
 import app.mihonsy.komga.data.smb.SmbRandomAccessSource
 import app.mihonsy.komga.data.webdav.WebDavConnectionStore
-import java.io.File
+import app.mihonsy.komga.data.webdav.archiveSource
+import app.mihonsy.komga.data.webdav.requireWebDavConnection
 import java.io.IOException
 import mihon.core.common.archive.RandomAccessSource
 import mihon.core.common.archive.RemoteScheme
-import mihon.core.common.archive.WebDavRandomAccessSource
 
 /**
  * 由远程章节 url（`webdav://<connId>/...` 或 `smb://<connId>/...`）构造随机访问源。
@@ -24,15 +23,7 @@ internal fun remotePdfSource(remoteUrl: String, context: Context): RandomAccessS
             ?: throw IOException("SMB 连接不存在（可能已删除）: $remoteUrl")
         SmbRandomAccessSource(target.conn, target.password, target.relPath)
     } else {
-        val credentials = WebDavConnectionStore.credentialsFor(remoteUrl)
-        WebDavRandomAccessSource(
-            url = WebDavConnectionStore.extractFullUrl(remoteUrl),
-            username = credentials?.first?.ifBlank { null },
-            password = credentials?.second?.ifBlank { null },
-            // 连接级「忽略 HTTPS 证书校验」。
-            insecureTls = WebDavConnectionStore.insecureTlsFor(remoteUrl),
-            fallbackCacheDir = File(context.cacheDir, "webdav_fallback"),
-            cacheMaxBytes = CacheLimits.maxBytes(context),
-        )
+        val conn = requireWebDavConnection(context, remoteUrl)
+        conn.archiveSource(context, WebDavConnectionStore.extractFullUrl(remoteUrl))
     }
 }

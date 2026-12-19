@@ -57,11 +57,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -201,21 +198,14 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
         }
     }
 
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(owner, client, seriesId) {
-        var wasPaused = false
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> wasPaused = true
-                Lifecycle.Event.ON_RESUME -> if (wasPaused) {
-                    wasPaused = false
-                    refresh()
-                }
-                else -> Unit
-            }
+    var storageRevision by remember(client, seriesId) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val resumePolicy = rememberShelfResumePolicy(client to seriesId, force = { error != null }) { reload ->
+        if (reload) {
+            refresh()
+        } else if (stored?.values?.any { it != DownloadUiState.NONE } == true) {
+            // A file may have changed outside the app without a catalogue visit.
+            storageRevision++
         }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
     val series = directory?.series
@@ -235,7 +225,7 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
     } == true
     val hasHeader = !split && (!pinCounts || hasDetails)
 
-    LaunchedEffect(allBooks, refreshRevision, client) {
+    LaunchedEffect(allBooks, refreshRevision, storageRevision, client) {
         if (directory == null) return@LaunchedEffect
         val before = stored
         val downloaded = withContext(Dispatchers.IO) {
@@ -261,6 +251,7 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
     fun openBook(bookId: String) {
         if (opening) return
         opening = true
+        resumePolicy.childOpened()
         loadScope.launch {
             try {
                 KomgaReaderLauncher.open(context, client, bookId, books.firstOrNull { it.id == bookId }, series)
@@ -420,6 +411,7 @@ private fun KomgaSeriesScreen(seriesId: String, client: KomgaApiClient, width: D
                         .putExtra(KomgaSeriesActivity.EXTRA_SEARCH_ACCOUNT, client.readerScope)
                         .putExtra("filterType", type)
                         .putExtra("filterValue", value)
+                    resumePolicy.childOpened()
                     context.startActivity(intent)
                 }
 

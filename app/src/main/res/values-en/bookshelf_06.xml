@@ -8,7 +8,10 @@
     <string name="shelf_loading">Loading…</string>
     <string name="shelf_retry_more">Load failed. Retry</string>
     <string name="shelf_retry_connection">Reconnect</string>
-    <string name="shelf_read_counts">%1$d books · %2$d read · %3$d in progress · %4$d unread</string>
+    <plurals name="shelf_read_counts">
+        <item quantity="one">%1$d book · %2$d read · %3$d in progress · %4$d unread</item>
+        <item quantity="other">%1$d books · %2$d read · %3$d in progress · %4$d unread</item>
+    </plurals>
     <string name="shelf_add_source">Add a source</string>
     <string name="tab_bookmarks_compact">Saved</string>
 </resources>

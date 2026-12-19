@@ -1,5 +1,6 @@
 package app.mihonsy.komga.ui
 
+import app.mihonsy.komga.data.sync.BookProgress
 import app.mihonsy.komga.data.sync.KomgaProgressSyncStatus
 import app.mihonsy.komga.data.sync.MarkOutcome
 import app.mihonsy.komga.data.sync.ProgressJournal
@@ -73,6 +74,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -109,7 +111,6 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Bookmark
@@ -141,7 +142,6 @@ import androidx.compose.material3.NavigationRailItem
 // SY <--
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -160,7 +160,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -168,11 +167,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -228,6 +222,7 @@ import app.mihonsy.komga.data.cloud115.Cloud115Connection
 import app.mihonsy.komga.data.cloud115.Cloud115ConnectionStore
 import app.mihonsy.komga.data.cloud115.Cloud115CoverCache
 import app.mihonsy.komga.data.cloud115.Cloud115Entry
+import app.mihonsy.komga.data.cloud115.Cloud115Page
 import app.mihonsy.komga.data.download.KomgaDownloadStore
 import mihon.core.common.archive.RemoteFallbackGate
 // SY --> Komiho Phase7: SMB 来源接入。
@@ -239,7 +234,6 @@ import app.mihonsy.komga.data.smb.SmbCoverCache
 import app.mihonsy.komga.data.smb.SMB_IMAGE_EXTS
 // SY <--
 import app.mihonsy.komga.data.smb.SmbEntry
-import app.mihonsy.komga.data.smb.SmbSessionManager
 // SY <--
 import app.mihonsy.komga.data.webdav.ChapterPageCountMemo
 import app.mihonsy.komga.data.webdav.WebDavConnection
@@ -256,6 +250,7 @@ import app.mihonsy.komga.data.webdav.WEBDAV_IMAGE_EXTS
 import app.mihonsy.komga.data.webdav.WebDavCredentialCrypto
 import app.mihonsy.komga.data.webdav.WebDavCoverCache
 import app.mihonsy.komga.data.webdav.WebDavEntry
+import app.mihonsy.komga.data.webdav.WebDavPaths
 import app.mihonsy.komga.data.webdav.WebDavPropfind
 import java.io.File
 import app.mihonsy.komga.data.KomgaNameCache
@@ -281,7 +276,7 @@ import uy.kohesive.injekt.api.get
 // SY <--
 // SY --> Komiho: 导出诊断日志
 import eu.kanade.tachiyomi.diagnostic.DiagnosticLogBuffer
-import eu.kanade.tachiyomi.util.system.createFileInCacheDir
+import eu.kanade.tachiyomi.diagnostic.DiagnosticExports
 import eu.kanade.tachiyomi.util.pdf.PdfRenderFallback
 import eu.kanade.tachiyomi.util.storage.FileIdentity
 import eu.kanade.tachiyomi.util.storage.getUriCompat
@@ -289,14 +284,15 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
 // SY <--
 import eu.kanade.presentation.util.LocalBackPress
 import androidx.annotation.StringRes
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource as composeStringResource
 import app.mihonsy.komga.applyAppLanguageToPlatform
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
 import uy.kohesive.injekt.api.get
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Storage
@@ -337,6 +333,7 @@ import tachiyomi.core.common.storage.nameWithoutExtension
 import eu.kanade.tachiyomi.util.lang.compareToNaturalPinyin
 // SY --> Komiho 本地浏览器：显示模式 + 排序 + 封面
 import androidx.compose.ui.text.style.TextAlign
+import androidx.core.view.doOnPreDraw
 import mihon.core.common.archive.archiveReader
 import java.text.SimpleDateFormat
 import java.util.Collections
@@ -376,6 +373,7 @@ class KomgaMainActivity : KomgaBaseActivity() {
     private val tabSignal = MutableStateFlow<Int?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        traceStartup("shelf")
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         splash.removeAtFirstContentFrame()
@@ -394,7 +392,15 @@ class KomgaMainActivity : KomgaBaseActivity() {
         }
         setContent {
             KomihoTheme {
-                KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal) { awaitingShelf = false }
+                KomgaMainScreen(refreshSignal, catalogueSignal, filterSignal, tabSignal) {
+                    if (awaitingShelf) {
+                        awaitingShelf = false
+                        if (BuildConfig.DEBUG && android.util.Log.isLoggable(KOMGA_STARTUP_TAG, android.util.Log.DEBUG)) {
+                            traceStartup("composed")
+                            window.decorView.doOnPreDraw { traceStartup("predraw") }
+                        }
+                    }
+                }
             }
         }
 
@@ -468,13 +474,6 @@ internal const val SOURCE_ID_SMB_PREFIX = SourceVisibilityStore.ID_SMB_PREFIX
 // SY <--
 // Komiho: 115 来源条目 id 前缀（章节 url 是 `115://<connId>/...`，来源 id 是 `115:<connId>`）。
 internal const val SOURCE_ID_CLOUD115_PREFIX = SourceVisibilityStore.ID_CLOUD115_PREFIX
-
-/**
- * Komiho: 冷启动落点（「开始」区设置）诊断 TAG。
- * 用 android.util.Log 而非 logcat()：release 包里 logcat() 的 DEBUG/INFO 会被 XLog 掐掉
- * （App.kt#setupExhLogging 非 DEBUG 时把级别设为 WARN），排查这种「静默不生效」只能靠它。
- */
-private const val KOMGA_STARTUP_TAG = "KomgaStartup"
 
 /**
  * Komga `/api/v1/series` 的单页条数。库网格、检索等「要取全量」的地方按此逐页拉取——
@@ -606,14 +605,6 @@ private fun KomgaMainScreen(
     // 所选文件夹即漫画根目录：写入独立的 localSourceRoot 偏好（不再走
     // StorageManager 的 <base>/local，否则用户得先把漫画搬进 local/ 才能看）。
     val pickLocalFolder = SettingsDataScreen.storageLocationPicker(storagePreferences.localSourceRoot)
-    // SY --> Komiho: 真实路径模式——持有 MANAGE_EXTERNAL_STORAGE 时用 UniFile.fromFile
-    // 走真实文件系统（列表/封面/CBZ 阅读全走 File，快且避开 SAF 的 OEM 坑）；
-    // 规则统一收口在 LocalSourceFileSystem.getBaseDirectory()（浏览根与打开/阅读锚点同源，
-    // 曾因两处基准不一致导致授权后全部「找不到文件」），这里只做委托。
-    fun computeLocalDir(): UniFile? {
-        return localSourceFs.getBaseDirectory()
-    }
-    var localDir by remember { mutableStateOf(computeLocalDir()) }
     // 授权状态翻转（去系统设置授予/撤销 MANAGE_EXTERNAL_STORAGE 后返回）→ 重新计算根目录，
     // LocalFileBrowser 的 base 随之变化、stack 重置，自动刷新到根目录（修「点授权必须重启」）。
     var permTick by remember { mutableStateOf(0) }
@@ -634,18 +625,6 @@ private fun KomgaMainScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.flow.combine(
-            storagePreferences.localSourceRoot.changes(),
-            storagePreferences.minkonRoot.changes(),
-        ) { local, root -> local to root }.collect { localDir = computeLocalDir() }
-    }
-    // 存储卷根（内部存储 / SD 卡）切换：只改「卷」，不改深层目录，切换后回到新卷的根。
-    LaunchedEffect(Unit) {
-        storagePreferences.localBrowseRootPath.changes().collect { localDir = computeLocalDir() }
-    }
-    LaunchedEffect(permTick) { localDir = computeLocalDir() }
-
     // Komiho (2026-09-19): in-app update prompt state. Four plain strings instead of
     // holding a `Release` so the dialog survives rotation (Release is not Parcelable),
     // and the pending update is not lost when the coroutine that found it has finished.
@@ -749,28 +728,32 @@ private fun KomgaMainScreen(
     // WebDAV 每连接一条；切换后底部导航变化（Komga 5 项 / 文件型 4 项），currentTab 必须
     // 重置为该来源第一个可见 tab。选中来源持久化到 browseSourceId，重启回到上次来源；
     // 连接被删等失效场景回落本地（唯一必然存在的来源）。
-    var sourceVersion by remember { mutableIntStateOf(0) }
+    val restoreRevision by SettingsKomihoBackupScreen.restoreRevision.collectAsState()
+    var sourceEdits by remember { mutableIntStateOf(0) }
+    val sourceVersion = sourceEdits to restoreRevision
     // Komga 是否已添加（有服务器连接）。onResume（refreshTick）时复查，覆盖从
     // KomgaConnectActivity 添加完连接返回的场景。
-    var komgaConns by remember { mutableStateOf(prefs.connections()) }
+    // Read accounts and their selection together, including a replacement with
+    // the same connection ID or a file-only import with no Komga changes.
+    var komgaConns by remember(restoreRevision) { mutableStateOf(prefs.connections()) }
     val komgaConnected = komgaConns.isNotEmpty()
     val localName = composeStringResource(R.string.source_local)
-    // Komga 每连接一条来源（与 WebDAV / SMB 同构）；连接增删后由 sourceVersion++ 触发重算。
+    // Komga 每连接一条来源（与 WebDAV / SMB 同构）。来源编辑或恢复成功后重算。
     val sourceEntries = remember(sourceVersion, komgaConns, localName) {
         buildSourceEntries(komgaConns, localName)
     }
-    // SY: 聚合页只展示「显示」开关为开的来源（管理页关闭后 sourceVersion++ 触发重算）。
+    // 来源名单相同时，备份里的显隐设置也可能有变化。
     val dashboardEntries = remember(sourceEntries, sourceVersion) {
         sourceEntries.filter { it.visibleOnDashboard() }
     }
     // 来源 id 迁移：旧版单一 Komga 来源（"komga"）→ 激活连接的 "komga:<connId>"；
     // 空值则默认落到 Komga 激活连接（已有连接时）或本地。
-    var currentSourceId by remember {
+    var currentSourceId by remember(restoreRevision) {
         val restored = restoredSourceId(storagePreferences.browseSourceId.get(), komgaConns, prefs.activeConnectionId)
         mutableStateOf(availableSource(restored, sourceEntries).id)
     }
     // 迁移结果落盘一次，避免每次启动重复判断（写失败也无害）。
-    LaunchedEffect(Unit) {
+    LaunchedEffect(restoreRevision) {
         if (storagePreferences.browseSourceId.get() != currentSourceId) {
             storagePreferences.browseSourceId.set(currentSourceId)
         }
@@ -833,17 +816,8 @@ private fun KomgaMainScreen(
             tabSignal.value = null
         }
     }
-    // Komiho: SMB 会话预热 —— 进入「目录」tab 时在后台把各 SMB 连接的会话（未配置共享时
-    // 连共享枚举）先建好，把首次浏览的建连成本提前做掉（NAS 慢时这段能有十几秒）。
-    // 失败静默：真正访问时会自己重连，不影响功能。
-    LaunchedEffect(currentTab, sourceVersion, startupApplied) {
-        if (!startupApplied || currentTab != MainTab.Browse.ordinal) return@LaunchedEffect
-        val conns = withContext(Dispatchers.IO) { SmbConnectionStore.all() }
-        conns.forEach { c ->
-            val pw = withContext(Dispatchers.IO) { WebDavCredentialCrypto.decryptStored(c.passEnc) }
-            withContext(Dispatchers.IO) { SmbSessionManager.prewarm(c, pw) }
-        }
-    }
+    // Local storage, WebDAV, SMB and 115 share Browse. Only the active SMB browser
+    // opens a session as part of listing its folder, never every configured server.
     // 搜索的展开状态随当前来源与 tab 保存。
     /**
      * Komga 来源切换时同步激活对应的服务器连接——Home / Library 等页面都读
@@ -1319,7 +1293,7 @@ private fun KomgaMainScreen(
     // 点 rail 先按 onDismiss 语义关闭来源管理，再执行 tab 跳转。
     fun closeAddSourceFlow() {
         showAddSource = false
-        sourceVersion++
+        sourceEdits++
         komgaConns = prefs.connections()
         // 用关闭后的最新来源列表校验（sourceEntries 还是旧快照）。
         if (buildSourceEntries(prefs.connections(), "").none { it.id == currentSourceId }) {
@@ -1739,103 +1713,107 @@ private fun KomgaMainScreen(
                             )
                         }
                         // SY --> Komiho Phase4: 浏览 tab 按当前来源分派（本地 / WebDAV；SMB 落地后接入）。
-                        MainTab.Browse -> when (currentSourceEntry.kind) {
-                            SourceKind.Local -> LocalSourceTab(
-                                localDir = localDir,
-                                onPickFolder = { requestLocalFolder() },
-                                onSelectRoot = { storagePreferences.localBrowseRootPath.set(it) },
-                                navRequest = localBrowseNavRequest,
-                                onNavConsumed = { localBrowseNavRequest = null },
-                            )
+                        // Two accounts of the same type must not share a search, selection or pending load.
+                        MainTab.Browse -> androidx.compose.runtime.key(currentSourceId, sourceVersion) {
+                            val browseScope = rememberCoroutineScope()
+                            when (currentSourceEntry.kind) {
+                                SourceKind.Local -> LocalSourceTab(
+                                    root = rememberLocalRoot(permTick),
+                                    onPickFolder = { requestLocalFolder() },
+                                    onSelectRoot = { storagePreferences.localBrowseRootPath.set(it) },
+                                    navRequest = localBrowseNavRequest,
+                                    onNavConsumed = { localBrowseNavRequest = null },
+                                )
 
-                            SourceKind.WebDav -> {
-                                // runBlocking 读 DataStore 较重，按（选中来源, 来源版本）记忆，不随滚动重组反复读。
-                                val conn = remember(currentSourceId, sourceVersion) {
-                                    WebDavConnectionStore.all()
-                                        .firstOrNull { it.id == currentSourceId.removePrefix(SOURCE_ID_WEBDAV_PREFIX) }
-                                }
-                                if (conn == null) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            composeStringResource(R.string.source_webdav_missing),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                SourceKind.WebDav -> {
+                                    // runBlocking 读 DataStore 较重，按（选中来源, 来源版本）记忆，不随滚动重组反复读。
+                                    val conn = remember(currentSourceId, sourceVersion) {
+                                        WebDavConnectionStore.all()
+                                            .firstOrNull { it.id == currentSourceId.removePrefix(SOURCE_ID_WEBDAV_PREFIX) }
+                                    }
+                                    if (conn == null) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                composeStringResource(R.string.source_webdav_missing),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else androidx.compose.runtime.key(conn.id, conn.baseUrl, conn.user, conn.passEnc, conn.insecureTls) {
+                                        WebDavBrowsePane(
+                                            conn = conn,
+                                            onOpenFile = { fileUrl ->
+                                                browseScope.launch { openWebDavTestFile(context, storagePreferences, conn, fileUrl) }
+                                            },
+                                            // SY: 历史/书签「打开文件位置」跳转请求（目录 URL）。
+                                            navRequest = webdavBrowseNavRequest,
+                                            onNavConsumed = { webdavBrowseNavRequest = null },
                                         )
                                     }
-                                } else {
-                                    WebDavBrowsePane(
-                                        conn = conn,
-                                        onOpenFile = { fileUrl ->
-                                            scope.launch { openWebDavTestFile(context, storagePreferences, conn, fileUrl) }
-                                        },
-                                        // SY: 历史/书签「打开文件位置」跳转请求（目录 URL）。
-                                        navRequest = webdavBrowseNavRequest,
-                                        onNavConsumed = { webdavBrowseNavRequest = null },
-                                    )
                                 }
-                            }
 
-                            // SY --> Komiho Phase7: SMB 浏览（镜像 WebDAV 分支；路径栈/记忆键由
-                            // SmbBrowsePane 内部按 `smb:` 前缀隔离）。
-                            SourceKind.Smb -> {
-                                val conn = remember(currentSourceId, sourceVersion) {
-                                    SmbConnectionStore.all()
-                                        .firstOrNull { it.id == currentSourceId.removePrefix(SOURCE_ID_SMB_PREFIX) }
-                                }
-                                if (conn == null) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            composeStringResource(R.string.source_smb_missing),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                // SY --> Komiho Phase7: SMB 浏览（镜像 WebDAV 分支；路径栈/记忆键由
+                                // SmbBrowsePane 内部按 `smb:` 前缀隔离）。
+                                SourceKind.Smb -> {
+                                    val conn = remember(currentSourceId, sourceVersion) {
+                                        SmbConnectionStore.all()
+                                            .firstOrNull { it.id == currentSourceId.removePrefix(SOURCE_ID_SMB_PREFIX) }
+                                    }
+                                    if (conn == null) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                composeStringResource(R.string.source_smb_missing),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else {
+                                        SmbBrowsePane(
+                                            conn = conn,
+                                            onOpenFile = { relPath ->
+                                                browseScope.launch {
+                                                    openSmbFile(
+                                                        context,
+                                                        conn,
+                                                        WebDavCredentialCrypto.decryptStored(conn.passEnc),
+                                                        relPath,
+                                                    )
+                                                }
+                                            },
+                                            navRequest = smbBrowseNavRequest,
+                                            onNavConsumed = { smbBrowseNavRequest = null },
                                         )
                                     }
-                                } else {
-                                    SmbBrowsePane(
-                                        conn = conn,
-                                        onOpenFile = { relPath ->
-                                            scope.launch {
-                                                openSmbFile(
-                                                    context,
-                                                    conn,
-                                                    WebDavCredentialCrypto.decryptStored(conn.passEnc),
-                                                    relPath,
-                                                )
-                                            }
-                                        },
-                                        navRequest = smbBrowseNavRequest,
-                                        onNavConsumed = { smbBrowseNavRequest = null },
-                                    )
                                 }
-                            }
-                            // SY <--
+                                // SY <--
 
-                            // Komiho: 115 原生来源浏览（OpenAPI 直连，结构镜像 SMB 分支）。
-                            SourceKind.Cloud115 -> {
-                                val conn = remember(currentSourceId, sourceVersion) {
-                                    Cloud115ConnectionStore.all()
-                                        .firstOrNull { it.id == currentSourceId.removePrefix(SOURCE_ID_CLOUD115_PREFIX) }
-                                }
-                                if (conn == null) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            composeStringResource(R.string.source_cloud115_missing),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                // Komiho: 115 原生来源浏览（OpenAPI 直连，结构镜像 SMB 分支）。
+                                SourceKind.Cloud115 -> {
+                                    val conn = remember(currentSourceId, sourceVersion) {
+                                        Cloud115ConnectionStore.all()
+                                            .firstOrNull { it.id == currentSourceId.removePrefix(SOURCE_ID_CLOUD115_PREFIX) }
+                                    }
+                                    if (conn == null) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                composeStringResource(R.string.source_cloud115_missing),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else {
+                                        Cloud115BrowsePane(
+                                            conn = conn,
+                                            onOpenFile = { entry, dirLabel ->
+                                                browseScope.launch { openCloud115File(context, conn, entry, dirLabel) }
+                                            },
+                                            navRequest = cloud115BrowseNavRequest,
+                                            onNavConsumed = { cloud115BrowseNavRequest = null },
                                         )
                                     }
-                                } else {
-                                    Cloud115BrowsePane(
-                                        conn = conn,
-                                        onOpenFile = { entry, dirLabel ->
-                                            scope.launch { openCloud115File(context, conn, entry, dirLabel) }
-                                        },
-                                        navRequest = cloud115BrowseNavRequest,
-                                        onNavConsumed = { cloud115BrowseNavRequest = null },
-                                    )
                                 }
-                            }
 
-                            // Komga 不会出现（Browse 仅文件型来源可见）。
-                            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(composeStringResource(R.string.source_unsupported), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // Komga 不会出现（Browse 仅文件型来源可见）。
+                                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(composeStringResource(R.string.source_unsupported), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                         // SY --> Komiho: 本地模式历史 / 书签 tab。
@@ -1867,13 +1845,12 @@ private fun KomgaMainScreen(
                     }
                 }
                 // SY --> Komiho Phase4: 「来源管理」全屏流程（类型选择 / 表单 / 删除确认全在内）。
-                // 关闭后重建来源菜单（sourceVersion++）、复查 Komga 连接状态；
+                // 关闭后重建来源菜单、复查 Komga 连接状态；
                 // 当前选中的来源被删等失效场景回落本地。
                 if (showAddSource) {
                     AddSourceFlow(
                         prefs = prefs,
                         manageTick = permTick,
-                        localDir = localDir,
                         onPickLocalFolder = { pickLocalFolder.launch(null) },
                         onManageAccess = { launchManageAllFilesAccess(context) },
                         onDismiss = {
@@ -1986,7 +1963,7 @@ private suspend fun restoreHomeSnapshot(
 ): HomeSectionContent? {
     cache.peek(query)?.let { return it }
     val saved = disk.read(query.connection, query.diskKey, HomeShelfSnapshot.serializer()) ?: return null
-    cache.seed(query, saved.staleContent(), revision)
+    cache.seed(query, saved.staleContent(), revision, saved.requestedAt)
     return cache.peek(query)
 }
 
@@ -2350,7 +2327,19 @@ private fun HomeContinueReadingRow(
                 val window = LocalWindowInfo.current.containerDpSize
                 val horizontal = mode != "COMPACT_GRID" && window.height < 480.dp && window.width >= 480.dp
                 val itemWidth = (window.width * 0.48f).coerceIn(244.dp, 320.dp)
+                val carousel = rememberLazyListState()
+                // Stable item keys preserve a scrolled reader's position, but when at
+                // the beginning they otherwise push a newly inserted first book off screen.
+                androidx.compose.runtime.SideEffect {
+                    val oldHead = carousel.layoutInfo.visibleItemsInfo.firstOrNull()?.key
+                    if (oldHead != null && oldHead != books.firstOrNull()?.id &&
+                        !carousel.isScrollInProgress && !carousel.canScrollBackward
+                    ) {
+                        carousel.requestScrollToItem(0)
+                    }
+                }
                 LazyRow(
+                    state = carousel,
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -3575,7 +3564,7 @@ private fun SettingsTab(
         ) { padding ->
             val scope = rememberCoroutineScope()
             var bubbleEnabled by remember { mutableStateOf(prefs.readerProgressBubbleEnabled) }
-            Column(Modifier.padding(padding).fillMaxSize()) {
+            Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
                 SwitchPreferenceWidget(
                     title = composeStringResource(R.string.reader_progress_bubble),
                     subtitle = null,
@@ -3611,38 +3600,45 @@ private fun SettingsTab(
                         onDismissRequest = { showCoverConcurrencyDialog = false },
                         title = { Text(composeStringResource(R.string.webdav_cover_concurrency)) },
                         text = {
-                            Column {
+                            val compact = LocalWindowInfo.current.containerDpSize.height < 480.dp
+                            val columns = if (compact && LocalDensity.current.fontScale <= 1.4f) 4 else 2
+                            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                                (1..8).chunked(columns).forEach { options ->
+                                    Row(Modifier.fillMaxWidth()) {
+                                        options.forEach { option ->
+                                            val selected = option == webdavCoverConcurrency
+                                            Row(
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                                    .selectable(
+                                                        selected = selected,
+                                                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                                                        onClick = {
+                                                            webdavCoverConcurrency = option
+                                                            webdavCoverPrefs
+                                                                .getInt(WebDavCoverCache.KEY_COVER_CONCURRENCY, 3)
+                                                                .set(option)
+                                                            showCoverConcurrencyDialog = false
+                                                        },
+                                                    ),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                            ) {
+                                                RadioButton(selected = selected, onClick = null)
+                                                Text(
+                                                    text = option.toString(),
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    modifier = Modifier.padding(start = 6.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = composeStringResource(R.string.webdav_cover_concurrency_summary),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 8.dp),
+                                    modifier = Modifier.padding(top = 8.dp),
                                 )
-                                (1..8).forEach { option ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                webdavCoverConcurrency = option
-                                                webdavCoverPrefs
-                                                    .getInt(WebDavCoverCache.KEY_COVER_CONCURRENCY, 3)
-                                                    .set(option)
-                                                showCoverConcurrencyDialog = false
-                                            }
-                                            .padding(vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        RadioButton(
-                                            selected = option == webdavCoverConcurrency,
-                                            onClick = null,
-                                        )
-                                        Text(
-                                            text = option.toString(),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            modifier = Modifier.padding(start = 16.dp),
-                                        )
-                                    }
-                                }
                             }
                         },
                         confirmButton = {
@@ -3653,96 +3649,99 @@ private fun SettingsTab(
                     )
                 }
                 // SY <--
-                // SY --> Komiho: 导出诊断日志——把落盘的诊断缓冲（含崩溃自动重启前的上一会话）导出为 txt 供分析
+                var diagnosticBusy by remember { mutableStateOf(false) }
                 TextPreferenceWidget(
                     title = composeStringResource(R.string.settings_export_diagnostic_logs),
-                    onPreferenceClick = {
-                        scope.launch(Dispatchers.IO) {
-                            val uri = runCatching {
-                                // Komiho (2026-10-01): 合并原生日志环 —— 原生日志（Waifu2xNative /
-                                // Waifu2xJNI）只进系统 logcat，进程内缓冲读不到它；鸿蒙这类设备装不了
-                                // adb，导出文件是唯一能看到批次调度与纯耗时的地方。三方都按 epoch
-                                // 毫秒排序合并，所以「Gray mask → 原生调度 → pure=」能对齐。
-                                val logs = DiagnosticLogBuffer.getLogsMerged(
-                                    eu.kanade.tachiyomi.util.waifu2x.Waifu2x.nativeLogs(),
-                                )
-                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
-                                    .format(java.util.Date())
-                                val file = context.createFileInCacheDir("komiho_debug_$stamp.txt")
-                                val header = buildString {
-                                    append("Komiho diagnostic log\n")
-                                    append("Exported at: ${java.util.Date()}\n")
-                                    append("App version: ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}, ${BuildConfig.VERSION_CODE})\n")
-                                    append("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
-                                    append("Device: ${Build.MANUFACTURER} ${Build.MODEL}\n")
-                                    // Komiho (2026-10-04): 导出瞬间的内存状态。判断「是否被系统内存回收」
-                                    // 先看这里的 total（机型物理内存）；死亡瞬间的 pss/rss 见日志里的
-                                    // ProcessExit 行。
-                                    val memInfo = ActivityManager.MemoryInfo()
-                                    (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
-                                        ?.getMemoryInfo(memInfo)
-                                    append(
-                                        "Memory: total=${memInfo.totalMem / 1048576}MB, " +
-                                            "avail=${memInfo.availMem / 1048576}MB, " +
-                                            "lowMemory=${memInfo.lowMemory}, " +
-                                            "threshold=${memInfo.threshold / 1048576}MB\n",
-                                    )
-                                    // Komiho (2026-11-06): 落盘缓冲是 8MB 环形，会跨多次会话累积。
-                                    // 这里直接标出时间跨度与体积 —— 否则要确认「这段日志从哪天开始」
-                                    // 得翻到第一行看时间戳（30 天没写满时，开头可能是几周前的）。
-                                    val lineCount = logs.lineSequence().count()
-                                    val firstTs = logs.lineSequence().firstOrNull()?.take(23)
-                                    val lastTs = logs.lineSequence().lastOrNull()?.take(23)
-                                    val spanMs = runCatching {
-                                        val parser = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                                        (parser.parse(lastTs!!).time - parser.parse(firstTs!!).time)
-                                    }.getOrDefault(-1L)
-                                    val spanText = when {
-                                        spanMs < 0 -> null
-                                        spanMs < 60_000 -> "${spanMs / 1000}s"
-                                        spanMs < 3_600_000 -> "${spanMs / 60_000}min"
-                                        spanMs < 86_400_000 ->
-                                            "${spanMs / 3_600_000}h${(spanMs % 3_600_000) / 60_000}min"
-                                        else -> "${spanMs / 86_400_000}d${(spanMs % 86_400_000) / 3_600_000}h"
-                                    }
-                                    append(
-                                        "Log span: ${firstTs ?: "?"} ~ ${lastTs ?: "?"}" +
-                                            (if (spanText != null) " ($spanText)" else "") +
-                                            ", ~${logs.length / 1024}KB, $lineCount lines\n\n",
-                                    )
+                    subtitle = composeStringResource(R.string.settings_export_diagnostic_logs_summary),
+                    onPreferenceClick = if (diagnosticBusy) null else ({
+                        diagnosticBusy = true
+                        scope.launch {
+                            try {
+                                val uri = withContext(Dispatchers.IO) {
+                                    DiagnosticExports.write(context.cacheDir) {
+                                        val logs = DiagnosticLogBuffer.getLogsMerged(
+                                            eu.kanade.tachiyomi.util.waifu2x.Waifu2x.nativeLogs(),
+                                        )
+                                        val header = buildString {
+                                            append("App version: ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}, ${BuildConfig.VERSION_CODE})\n")
+                                            append("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
+                                            append("Device: ${Build.MANUFACTURER} ${Build.MODEL}\n")
+                                            // Komiho (2026-10-04): 导出瞬间的内存状态。判断「是否被系统内存回收」
+                                            // 先看这里的 total（机型物理内存）；死亡瞬间的 pss/rss 见日志里的
+                                            // ProcessExit 行。
+                                            val memInfo = ActivityManager.MemoryInfo()
+                                            (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+                                                ?.getMemoryInfo(memInfo)
+                                            append(
+                                                "Memory: total=${memInfo.totalMem / 1048576}MB, " +
+                                                    "avail=${memInfo.availMem / 1048576}MB, " +
+                                                    "lowMemory=${memInfo.lowMemory}, " +
+                                                    "threshold=${memInfo.threshold / 1048576}MB\n",
+                                            )
+                                            // Komiho (2026-11-06): 落盘缓冲是 8MB 环形，会跨多次会话累积。
+                                            // 这里直接标出时间跨度与体积 —— 否则要确认「这段日志从哪天开始」
+                                            // 得翻到第一行看时间戳（30 天没写满时，开头可能是几周前的）。
+                                            val lineCount = if (logs.isEmpty()) 0 else logs.count { it == '\n' } + 1
+                                            val firstTs = logs.takeIf { it.isNotEmpty() }?.take(23)
+                                            val lastTs = logs.takeIf { it.isNotEmpty() }?.substringAfterLast('\n')?.take(23)
+                                            val spanMs = runCatching {
+                                                val parser = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+                                                val first = firstTs?.let(parser::parse) ?: return@runCatching -1L
+                                                val last = lastTs?.let(parser::parse) ?: return@runCatching -1L
+                                                last.time - first.time
+                                            }.getOrDefault(-1L)
+                                            val spanText = when {
+                                                spanMs < 0 -> null
+                                                spanMs < 60_000 -> "${spanMs / 1000}s"
+                                                spanMs < 3_600_000 -> "${spanMs / 60_000}min"
+                                                spanMs < 86_400_000 ->
+                                                    "${spanMs / 3_600_000}h${(spanMs % 3_600_000) / 60_000}min"
+                                                else -> "${spanMs / 86_400_000}d${(spanMs % 86_400_000) / 3_600_000}h"
+                                            }
+                                            append(
+                                                "Log span: ${firstTs ?: "?"} ~ ${lastTs ?: "?"}" +
+                                                    (if (spanText != null) " ($spanText)" else "") +
+                                                    ", ~${logs.length / 1024}KB, $lineCount lines\n\n",
+                                            )
+                                        }
+                                        header to logs
+                                    }.getUriCompat(context)
                                 }
-                                file.writeText(header + logs)
-                                file.getUriCompat(context)
-                            }.onFailure { e ->
-                                android.util.Log.e("DiagnosticLog", "导出诊断日志失败", e)
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(
-                                        context.applicationContext,
-                                        context.getString(R.string.settings_export_diagnostic_logs_failed),
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                                }
-                                return@launch
-                            }.getOrThrow()
-                            withContext(Dispatchers.Main) {
                                 context.startActivity(uri.toShareIntent(context, "text/plain"))
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                Toast.makeText(
+                                    context.applicationContext,
+                                    context.getString(R.string.settings_export_diagnostic_logs_failed),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            } finally {
+                                diagnosticBusy = false
                             }
                         }
-                    },
+                    }),
                 )
-                // Komiho (2026-11-06): 与导出一组 —— 落盘缓冲是 8MB 环形、跨会话累积。
-                // 排查完清一次，下次导出的就只剩本次会话，不用人工从旧 dump 里挑。
                 TextPreferenceWidget(
                     title = composeStringResource(R.string.settings_clear_diagnostic_logs),
                     subtitle = composeStringResource(R.string.settings_clear_diagnostic_logs_summary),
-                    onPreferenceClick = {
-                        eu.kanade.tachiyomi.diagnostic.DiagnosticLogBuffer.clear()
-                        Toast.makeText(
-                            context.applicationContext,
-                            context.getString(R.string.settings_clear_diagnostic_logs_done),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
+                    onPreferenceClick = if (diagnosticBusy) null else ({
+                        diagnosticBusy = true
+                        scope.launch {
+                            try {
+                                val cleared = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        DiagnosticExports.clear(context.cacheDir, context.externalCacheDir)
+                                    }.getOrDefault(false)
+                                }
+                                val message = if (cleared) R.string.settings_clear_diagnostic_logs_done
+                                else R.string.settings_clear_diagnostic_logs_failed
+                                Toast.makeText(context.applicationContext, context.getString(message), Toast.LENGTH_SHORT).show()
+                            } finally {
+                                diagnosticBusy = false
+                            }
+                        }
+                    }),
                 )
                 // SY <--
             }
@@ -4840,12 +4839,19 @@ private fun SourceSwitchButton(
  */
 @Composable
 private fun LocalSourceTab(
-    localDir: UniFile?,
+    root: LocalRoot?,
     onPickFolder: () -> Unit,
     onSelectRoot: (String) -> Unit,
     navRequest: String?,
     onNavConsumed: () -> Unit,
 ) {
+    if (root == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(composeStringResource(R.string.local_resolving_folder))
+        }
+        return
+    }
+    val localDir = root.directory
     if (localDir == null) {
         Column(
             modifier = Modifier
@@ -4942,15 +4948,6 @@ private data class LocalEntry(
 private val LOCAL_ARCHIVE_EXTS = setOf("zip", "cbz", "rar", "cbr", "7z", "cb7", "tar", "cbt", "epub", "pdf", "mobi", "azw3", "azw")
 
 /**
- * Komiho: 从远程（WebDAV/SMB）文件 URL/路径里取文件名，用于自然序比较与章节号兜底
- * —— 服务器返回的顺序不保证，章节顺序必须自己按文件名定。
- */
-private fun siblingName(raw: String): String {
-    val tail = raw.substringAfterLast('/')
-    return runCatching { java.net.URLDecoder.decode(tail, "UTF-8") }.getOrDefault(tail)
-}
-
-/**
  * Komiho: 章节已存在时把章节号纠正为按自然序算出的值。
  *
  * 只插入不纠正的话，老库里那些「解析丢了季标记」的旧编号（s1_01/s2_01 都是 1.0）会一直保持错序
@@ -4999,13 +4996,16 @@ private fun currentDocumentId(uri: android.net.Uri): String =
 /**
  * 一次性用 DocumentsContract 子文档游标把整目录的 名称/类型/大小/修改时间 全部取回（1 次 IPC），
  * 构建带缓存元数据的 [LocalEntry]；之后排序/图标/判断归档全走内存，零 SAF。
- * 失败（如 URI 形态异常）则回退到 UniFile.listFiles()（慢但稳，不崩溃）。
+ * 非文档树或不支持子文档查询时走 UniFile。目录读取失败必须传给调用方，不能当作空目录。
  */
 private fun listLocalEntries(
     context: android.content.Context,
     base: UniFile,
     current: UniFile,
-): List<LocalEntry> = runCatching {
+): List<LocalEntry> = localDirectoryEntries(
+    tree = base.uri.scheme == "content" && DocumentsContract.isTreeUri(base.uri),
+    direct = { fallbackList(current) },
+) {
     val treeUri = base.uri
     // A nested local/ shares its parent's grant, but has its own document ID.
     val docId = currentDocumentId(current.uri)
@@ -5017,22 +5017,24 @@ private fun listLocalEntries(
         DocumentsContract.Document.COLUMN_SIZE,
         DocumentsContract.Document.COLUMN_LAST_MODIFIED,
     )
-    val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
-        ?: return@runCatching fallbackList(current)
-    cursor.use { c ->
+    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+        val extras = c.extras
+        if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) || extras.containsKey(DocumentsContract.EXTRA_ERROR)) {
+            return@use null
+        }
         val idIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
         val nameIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
         val mimeIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-        val sizeIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
-        val modIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+        val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
         buildList {
             while (c.moveToNext()) {
                 val childDocId = c.getString(idIdx) ?: continue
                 val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
                 val name = c.getString(nameIdx) ?: ""
                 val mime = c.getString(mimeIdx) ?: ""
-                val size = if (c.isNull(sizeIdx)) 0L else c.getLong(sizeIdx)
-                val lastMod = if (c.isNull(modIdx)) 0L else c.getLong(modIdx)
+                val size = if (sizeIdx < 0 || c.isNull(sizeIdx)) 0L else c.getLong(sizeIdx)
+                val lastMod = if (modIdx < 0 || c.isNull(modIdx)) 0L else c.getLong(modIdx)
                 val uni = UniFile.fromUri(context, childUri) ?: continue
                 add(
                     LocalEntry(
@@ -5046,11 +5048,11 @@ private fun listLocalEntries(
             }
         }
     }
-}.getOrElse { fallbackList(current) }
+}
 
 /** 回退路径：逐个 UniFile 取元数据（会触发 SAF，慢，但保证可用）。 */
-private fun fallbackList(current: UniFile): List<LocalEntry> =
-    current.listFiles().orEmpty().map { f ->
+private fun fallbackList(current: UniFile): List<LocalEntry>? =
+    if (!current.canRead()) null else current.listFiles()?.map { f ->
         LocalEntry(
             uni = f,
             name = f.name.orEmpty(),
@@ -5059,122 +5061,6 @@ private fun fallbackList(current: UniFile): List<LocalEntry> =
             lastModified = f.lastModified(),
         )
     }
-
-/**
- * Komiho: 递归搜索——从根目录起**广度优先**遍历整棵子树，命中项通过 [sink] 即时回传（不等到全部
- * 扫完），收集名称包含 [query]（不区分大小写）的条目（目录 + 归档 + 图片，与浏览过滤口径一致）。
- * 供「搜索下级目录」开关开启时使用。
- * - [collected] 共享计数器，达 [maxResults] 即提前终止，避免超大目录无限扫描。
- * - 单目录列举失败（权限/断线）仅跳过该层，不中断整棵扫描。
- * - BFS 命中项按「近层优先」流式出现，体感更快。
- */
-private const val RECURSIVE_MAX_RESULTS = 500
-
-private suspend fun searchLocalRecursive(
-    context: android.content.Context,
-    base: UniFile,
-    rootDir: UniFile,
-    hasAllFilesAccess: Boolean,
-    query: String,
-    sink: suspend (LocalEntry) -> Unit,
-    collected: AtomicInteger,
-    maxResults: Int = RECURSIVE_MAX_RESULTS,
-) {
-    val queue: ArrayDeque<Pair<UniFile, Int>> = ArrayDeque()
-    queue.addLast(rootDir to 0)
-    while (queue.isNotEmpty()) {
-        if (collected.get() >= maxResults) return
-        val (dir, d) = queue.removeFirst()
-        if (d > 20) continue
-        val direct = runCatching {
-            withContext(Dispatchers.IO) {
-                if (hasAllFilesAccess) fallbackList(dir) else listLocalEntries(context, base, dir)
-            }
-        }.getOrDefault(emptyList())
-        val dirs = mutableListOf<UniFile>()
-        for (e in direct) {
-            if (e.name.contains(query, ignoreCase = true)) {
-                sink(e)
-                if (collected.incrementAndGet() >= maxResults) return
-            }
-            if (e.isDirectory) dirs.add(e.uni)
-        }
-        for (dd in dirs) queue.addLast(dd to d + 1)
-    }
-}
-
-/** 从浏览根 [base] 与递归命中的条目 [uni] 反推其相对路径段，供点击后跳转到该条目所在位置。 */
-private fun localRelSegments(base: UniFile, uni: UniFile, hasAllFilesAccess: Boolean): List<String>? =
-    runCatching {
-        if (hasAllFilesAccess) {
-            val basePath = File(base.uri.path ?: return@runCatching null).canonicalPath
-            val childPath = File(uni.uri.path ?: return@runCatching null).canonicalPath
-            val rel = childPath.removePrefix(basePath).trim('/')
-            if (rel.isBlank()) emptyList() else rel.split('/')
-        } else {
-            val baseDoc = currentDocumentId(base.uri)
-            val childDoc = DocumentsContract.getDocumentId(uni.uri)
-            val rel = childDoc.removePrefix(baseDoc).trim('/')
-            if (rel.isBlank()) emptyList() else rel.split('/')
-        }
-    }.getOrNull()
-
-/** SMB 递归搜索（[rootRelPath] 为共享内相对路径），BFS 流式收集名称匹配项。 */
-private suspend fun searchSmbRecursive(
-    conn: SmbConnection,
-    password: String,
-    rootRelPath: String,
-    query: String,
-    sink: suspend (SmbEntry) -> Unit,
-    collected: AtomicInteger,
-    maxResults: Int = RECURSIVE_MAX_RESULTS,
-) {
-    val queue: ArrayDeque<Pair<String, Int>> = ArrayDeque()
-    queue.addLast(rootRelPath to 0)
-    while (queue.isNotEmpty()) {
-        if (collected.get() >= maxResults) return
-        val (relPath, d) = queue.removeFirst()
-        if (d > 20) continue
-        val direct = runCatching { SmbBrowse.list(conn, password, relPath) }.getOrDefault(emptyList())
-        val dirs = mutableListOf<String>()
-        for (e in direct) {
-            if (e.name.contains(query, ignoreCase = true)) {
-                sink(e)
-                if (collected.incrementAndGet() >= maxResults) return
-            }
-            if (e.isDir) dirs.add(e.path)
-        }
-        for (dd in dirs) queue.addLast(dd to d + 1)
-    }
-}
-
-/** WebDAV 递归搜索（[rootUrl] 为目录完整 URL），BFS 流式收集名称匹配项。 */
-private suspend fun searchWebDavRecursive(
-    conn: WebDavConnection,
-    rootUrl: String,
-    query: String,
-    sink: suspend (WebDavEntry) -> Unit,
-    collected: AtomicInteger,
-    maxResults: Int = RECURSIVE_MAX_RESULTS,
-) {
-    val queue: ArrayDeque<Pair<String, Int>> = ArrayDeque()
-    queue.addLast(rootUrl to 0)
-    while (queue.isNotEmpty()) {
-        if (collected.get() >= maxResults) return
-        val (url, d) = queue.removeFirst()
-        if (d > 20) continue
-        val direct = runCatching { WebDavPropfind.list(conn, url) }.getOrDefault(emptyList())
-        val dirs = mutableListOf<String>()
-        for (e in direct) {
-            if (e.name.contains(query, ignoreCase = true)) {
-                sink(e)
-                if (collected.incrementAndGet() >= maxResults) return
-            }
-            if (e.isDir) dirs.add(e.url)
-        }
-        for (dd in dirs) queue.addLast(dd to d + 1)
-    }
-}
 
 private fun UniFile.isLocalArchive(): Boolean =
     !isDirectory && (Archive.isSupported(this) || extension.equals("epub", true))
@@ -5283,17 +5169,14 @@ private fun LocalFileBrowser(
     var columnCount by remember { mutableStateOf(prefs.localBrowseColumns.get()) }
     var showOptions by remember { mutableStateOf(false) }
     // SY --> Komiho: 文件浏览器顶部搜索（范围 = 当前目录，便于在数百子目录中快速定位）。
-    var searchQuery by remember { mutableStateOf("") }
-    var searchActive by remember { mutableStateOf(false) }
-    var searchRecursive by remember { mutableStateOf(false) }
-    val searchResults = remember { mutableStateListOf<LocalEntry>() }
-    var searchScanning by remember { mutableStateOf(false) }
-    val searchFocus = remember { FocusRequester() }
+    val search = remember { FileBrowserSearch() }
     // SY <--
 
     // SY --> Komiho: 真实路径模式标记（持有 MANAGE_EXTERNAL_STORAGE 时列目录走 UniFile 直读）。
-    val hasAllFilesAccess = prefs.minkonRoot.get().isBlank() &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+    val hasAllFilesAccess = remember(base) {
+        prefs.minkonRoot.get().isBlank() &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+    }
     // 存储卷根列表（内部存储 + SD 卡…）：仅全权限模式下列得出；多于 1 个时面包屑根旁出现切换箭头。
     val storageRoots = remember(hasAllFilesAccess) {
         if (hasAllFilesAccess) fs.getStorageRoots() else emptyList()
@@ -5422,7 +5305,8 @@ private fun LocalFileBrowser(
         }
     }
     val progressReadLabel = composeStringResource(R.string.book_status_read)
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember(current) { mutableStateOf(true) }
+    var loadFailed by remember(current) { mutableStateOf(false) }
 
     // Komiho (2026-11-06): 长按多选（照 Komga 书架那套）。
     // 标识用 URI 而不是条目名：递归搜索的命中项来自子目录，靠名字回查
@@ -5467,12 +5351,14 @@ private fun LocalFileBrowser(
             onDismissRequest = { showNewFolderDialog = false },
             title = { Text(composeStringResource(R.string.ui_create_folder)) },
             text = {
-                OutlinedTextField(
-                    value = newFolderName,
-                    onValueChange = { newFolderName = it },
-                    label = { Text(composeStringResource(R.string.ui_folder_name)) },
-                    singleLine = true,
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it },
+                        label = { Text(composeStringResource(R.string.ui_folder_name)) },
+                        singleLine = true,
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -5510,17 +5396,25 @@ private fun LocalFileBrowser(
             },
         )
     }
-    // Komiho (2026-11-06): 批量删除确认 —— 列出前 3 个名字，避免误删。
+    // Keep every target reviewable, including in landscape with large text.
     if (showDeleteConfirm) {
         val deleteTargets = operationTargets
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("删除 ${deleteTargets.size} 项") },
+            title = {
+                Text(pluralStringResource(R.plurals.local_delete_confirm, deleteTargets.size, deleteTargets.size))
+            },
             text = {
-                Text(
-                    deleteTargets.take(3).joinToString("\n") { it.name } +
-                        if (deleteTargets.size > 3) "\n…" else "",
-                )
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item { Text(composeStringResource(R.string.local_delete_impact)) }
+                    if (deleteTargets.any { it.isDirectory }) {
+                        item { Text(composeStringResource(R.string.local_delete_folders)) }
+                    }
+                    items(deleteTargets) { entry -> Text(entry.name) }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -5551,21 +5445,18 @@ private fun LocalFileBrowser(
                             exitFileSelection()
                             Toast.makeText(
                                 context,
-                                if (failed.isEmpty()) {
-                                    "已删除 ${deleteTargets.size} 项" +
-                                        (if (clearedHistory > 0) "，清理历史 $clearedHistory 条" else "")
-                                } else {
-                                    "删除完成，失败 ${failed.size} 项（只读或无写入权限）"
+                                localDeleteMessage(deleteTargets.size, failed.size, clearedHistory) { id, count ->
+                                    resources.getQuantityString(id, count, count)
                                 },
-                                Toast.LENGTH_SHORT,
+                                if (failed.isEmpty() && clearedHistory == 0) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                             ).show()
                             refreshTick++
                         }
                     },
-                ) { Text("删除") }
+                ) { Text(composeStringResource(R.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(composeStringResource(R.string.cancel)) }
             },
         )
     }
@@ -5573,14 +5464,21 @@ private fun LocalFileBrowser(
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            title = { Text("重命名") },
+            title = { Text(composeStringResource(R.string.local_rename)) },
             text = {
-                OutlinedTextField(
-                    value = renameNewName,
-                    onValueChange = { renameNewName = it },
-                    label = { Text("新名称（含扩展名）") },
-                    singleLine = true,
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val label = if (operationTargets.singleOrNull()?.isDirectory == true) {
+                        R.string.local_new_name
+                    } else {
+                        R.string.local_new_file_name
+                    }
+                    OutlinedTextField(
+                        value = renameNewName,
+                        onValueChange = { renameNewName = it },
+                        label = { Text(composeStringResource(label)) },
+                        singleLine = true,
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -5611,8 +5509,9 @@ private fun LocalFileBrowser(
                                 }
                                 Toast.makeText(
                                     context,
-                                    if (ok) "已重命名为「$newName」" else "重命名失败：同名已存在或无写入权限",
-                                    Toast.LENGTH_SHORT,
+                                    if (ok) resources.getString(R.string.local_renamed, newName)
+                                    else resources.getString(R.string.local_rename_failed),
+                                    if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                                 ).show()
                                 if (ok) {
                                     exitFileSelection()
@@ -5621,10 +5520,10 @@ private fun LocalFileBrowser(
                             }
                         }
                     },
-                ) { Text("确定") }
+                ) { Text(composeStringResource(R.string.local_rename)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+                TextButton(onClick = { showRenameDialog = false }) { Text(composeStringResource(R.string.cancel)) }
             },
         )
     }
@@ -5652,33 +5551,39 @@ private fun LocalFileBrowser(
         }
         AlertDialog(
             onDismissRequest = { showMoveDialog = false },
-            title = { Text("移动到…") },
+            title = { Text(composeStringResource(R.string.local_move_to)) },
             text = {
-                Column {
-                    Text(
-                        "/" + (listOf(base.name ?: "") + movePickStack)
-                            .filter { it.isNotBlank() }
-                            .joinToString("/"),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                    )
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 320.dp),
+                    state = androidx.compose.runtime.key(movePickStack) { rememberLazyListState() },
+                ) {
+                    item {
+                        Text(
+                            "/" + (listOf(base.name ?: "") + movePickStack)
+                                .filter { it.isNotBlank() }
+                                .joinToString("/"),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     if (movePickStack.isNotEmpty()) {
-                        TextButton(onClick = { movePickStack = movePickStack.dropLast(1) }) {
-                            Text(".. 上级")
+                        item {
+                            TextButton(onClick = { movePickStack = movePickStack.dropLast(1) }) {
+                                Text(composeStringResource(R.string.local_move_parent))
+                            }
                         }
                     }
                     if (invalidTarget) {
-                        Text(
-                            "不能移动到自身或子目录",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        item {
+                            Text(
+                                composeStringResource(R.string.local_move_invalid),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
-                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
-                        items(movePickDirs, key = { it.uri.toString() }) { d ->
-                            TextButton(onClick = { d.name?.let { movePickStack = movePickStack + it } }) {
-                                Text(d.name ?: "", maxLines = 1)
-                            }
+                    items(movePickDirs, key = { it.uri.toString() }) { d ->
+                        TextButton(onClick = { d.name?.let { movePickStack = movePickStack + it } }) {
+                            Text(d.name ?: "")
                         }
                     }
                 }
@@ -5733,18 +5638,20 @@ private fun LocalFileBrowser(
                             Toast.makeText(
                                 context,
                                 if (failed.isEmpty()) {
-                                    "已移动 ${sources.size} 项"
+                                    resources.getQuantityString(R.plurals.local_moved, sources.size, sources.size)
                                 } else {
-                                    "移动完成，失败 ${failed.size} 项（同名/无权限/复制失败）"
+                                    resources.getQuantityString(R.plurals.local_move_failed, failed.size, failed.size)
                                 },
-                                Toast.LENGTH_SHORT,
+                                if (failed.isEmpty()) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                             ).show()
                             refreshTick++
                         }
                     },
-                ) { Text("移到这里") }
+                ) { Text(composeStringResource(R.string.local_move_here)) }
             },
-            dismissButton = { TextButton(onClick = { showMoveDialog = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { showMoveDialog = false }) { Text(composeStringResource(R.string.cancel)) }
+            },
         )
     }
 
@@ -5762,15 +5669,18 @@ private fun LocalFileBrowser(
             }
         }
         loading = true
-        val list = withContext(Dispatchers.IO) {
-            // 真实路径模式：base.uri 是 file:// 而非 SAF tree URI，走 DocumentsContract
-            // 必定抛异常再回退，白白多一次失败 IPC；直接列 UniFile 元数据。
-            val raw = if (hasAllFilesAccess) {
-                fallbackList(current)
-            } else {
-                listLocalEntries(context, base, current)
+        loadFailed = false
+        val list = try {
+            withContext(Dispatchers.IO) {
+                listLocalEntries(context, base, current).sortedWith(localEntryComparator(sort))
             }
-            raw.sortedWith(localEntryComparator(sort))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            entries = emptyList()
+            loadFailed = true
+            loading = false
+            return@LaunchedEffect
         }
         entries = list
         loading = false
@@ -5782,7 +5692,7 @@ private fun LocalFileBrowser(
     // Komiho: 目录加载完成后恢复该目录上次的滚动位置。必须等 loading 结束 —— 空列表上
     // scrollToItem 不会生效，滚了也白滚。
     LaunchedEffect(scrollKey, loading, displayMode) {
-        if (loading) return@LaunchedEffect
+        if (loading || loadFailed) return@LaunchedEffect
         // 没有记忆（第一次进这个目录）= 回到顶部；两个状态对象跨目录复用，不显式归零会
         // 停在上一个目录的索引上。
         val index = localBrowseScrollMemory[scrollKey]?.first ?: 0
@@ -5794,38 +5704,13 @@ private fun LocalFileBrowser(
         }
     }
 
-    // SY --> Komiho: 「搜索下级目录」开启时，按关键词 BFS 递归遍历当前目录整棵子树，命中项流式回传。
-    // 防抖 300ms（连续输入不立即重扫）；命中项边扫边显（近层优先）；上限 RECURSIVE_MAX_RESULTS。
-    // 输入变化即重启（旧 job 被取消），退出搜索或关掉递归则清空结果。
-    // refreshTick 也进 key：在递归结果里删/改名/移动成功后必须重扫，否则已删条目
-    // 还留在搜索列表上（点它才失败）。
-    LaunchedEffect(searchActive, searchRecursive, searchQuery, refreshTick) {
-        if (searchActive && searchRecursive && searchQuery.isNotBlank()) {
-            delay(300)
-            if (!(searchActive && searchRecursive && searchQuery.isNotBlank())) return@LaunchedEffect
-            searchResults.clear()
-            searchScanning = true
-            try {
-                val collected = AtomicInteger(0)
-                val sink: suspend (LocalEntry) -> Unit = { e ->
-                    withContext(Dispatchers.Main.immediate) { searchResults.add(e) }
-                }
-                withContext(Dispatchers.IO) {
-                    searchLocalRecursive(context, base, current, hasAllFilesAccess, searchQuery, sink, collected)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "[Local搜索] 递归扫描中断: ${e.message}" }
-            } finally {
-                searchScanning = false
-            }
-        } else {
-            searchResults.clear()
-            searchScanning = false
-        }
-    }
-    // SY <--
+    val matches = rememberFileMatches(
+        search, current, refreshTick,
+        list = { listLocalEntries(context, base, it) },
+        name = { if (it.isDirectory || it.isArchive || it.isImage) it.name else null },
+        directory = { if (it.isDirectory) it.uni else null },
+        identity = { it.uni.uri.toString() },
+    )
 
     // 封面改为网格格子「可见时懒加载」（见 LocalFileGridItem）：进入目录不再批量预取全部
     // 封面，避免点目录/滚动突发卡顿；列表模式仅在开启「显示封面」时按需解码（替代 icon）。
@@ -5869,67 +5754,82 @@ private fun LocalFileBrowser(
     val isItemClickable: (LocalEntry) -> Boolean =
         { it.isDirectory || it.isArchive || it.isImage }
 
-    // SY --> Komiho: 递归搜索结果点击：目录→跳进该子目录；归档→直接打开；图片→跳到所在目录。
-    // 命中项按真实相对路径定位（不再是「当前目录的子项」），点完即退出搜索回到目标位置。
+    // Provider document IDs may be opaque. Use the walked path and actual parent,
+    // including when a loose image opens its folder at the selected page.
     val onSearchItemOpen: (LocalEntry) -> Unit = { e ->
-        val segs = localRelSegments(base, e.uni, hasAllFilesAccess)
-        when {
-            e.isDirectory -> segs?.let { navigateTo(it) }
-            e.isArchive -> scope.launch {
-                openLocalFile(context, e.uni, segs?.joinToString("/").orEmpty())
+        matches.folder(e)?.let { folder ->
+            val relative = stack + folder.segments
+            when {
+                e.isDirectory -> {
+                    navigateTo(relative + e.name)
+                    search.close()
+                }
+                e.isArchive -> scope.launch {
+                    openLocalFile(context, e.uni, (relative + e.name).joinToString("/"))
+                }
+                e.isImage -> scope.launch {
+                    openLocalFile(context, folder.directory, relative.joinToString("/"), e.name)
+                }
             }
-            else -> segs?.dropLast(1)?.let { navigateTo(it) }
         }
-        searchActive = false
-        searchQuery = ""
-        searchRecursive = false
     }
 
     // 只显示「可读文件（图片）+ 压缩包 + 目录」：其余文件（txt/apk/pdf 等）对漫画阅读器无意义，
     // 直接过滤掉，避免列表塞满不可读条目。目录始终保留以便下钻导航。
     // SY --> Komiho: 顶部搜索激活时，在当前目录范围内按名称（不区分大小写）进一步过滤。
-    val visibleEntries = entries
-        .filter { it.isDirectory || it.isArchive || it.isImage }
-        .let { list ->
-            if (searchQuery.isBlank()) list
-            else list.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    val visibleEntries = remember(entries, search.query) {
+        entries.filter {
+            (it.isDirectory || it.isArchive || it.isImage) &&
+                (search.query.isBlank() || it.name.contains(search.query, ignoreCase = true))
         }
+    }
     // SY <--
 
     // SY --> Komiho: 递归搜索开启且有关键词时，列表改为展示递归命中结果；否则维持当前目录视图。
-    val showRecursive = searchActive && searchRecursive && searchQuery.isNotBlank()
-    val displayList = if (showRecursive) searchResults else visibleEntries
+    val showRecursive = search.scanningTree
+    val displayList = if (showRecursive) matches.items else visibleEntries
     val onOpenItem: (LocalEntry) -> Unit =
         if (showRecursive) {
             onSearchItemOpen
         } else { e ->
             onItemOpen(e)
-            if (searchActive) {
-                searchActive = false
-                searchQuery = ""
-                searchRecursive = false
-            }
+            if (search.active && e.isDirectory) search.close()
         }
     // SY <--
 
-    // 多选底栏叠在内容之上：内容仍是一个 Column（多选时给它让出底栏实测高度，
-    // 否则最后一行会被底栏永久盖住），底栏不参与 Column 排布。
-    // 高度实测而不是写死 64dp：系统字体放大后「图标 + 文案」会超过 64dp，
-    // 固定留白就会让底栏压住列表（或把文案裁掉）。
+    val fileActions = if (!selectionMode) emptyList() else listOf(
+        LocalFileAction(Icons.Filled.DriveFileRenameOutline, R.string.local_rename, selectedEntries.size == 1) {
+            operationTargets = selectedEntries.values.toList()
+            renameTargetName = operationTargets.singleOrNull()?.name.orEmpty()
+            renameNewName = renameTargetName
+            showRenameDialog = true
+        },
+        LocalFileAction(Icons.AutoMirrored.Filled.DriveFileMove, R.string.local_move, selectedEntries.isNotEmpty()) {
+            operationTargets = selectedEntries.values.toList()
+            movePickStack = emptyList()
+            showMoveDialog = true
+        },
+        LocalFileAction(Icons.Filled.Delete, R.string.delete, selectedEntries.isNotEmpty()) {
+            operationTargets = selectedEntries.values.toList()
+            showDeleteConfirm = true
+        },
+    )
     var selectionBarHeight by remember { mutableStateOf(FileSelectionBarHeight) }
     val density = LocalDensity.current
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Leave at least one identifiable row between the two toolbars. In a short
+    // pane the commands share the selection row instead of covering the files.
+    val compactSelection = maxHeight < 52.dp + selectionBarHeight + 96.dp
+    val actionsFit = maxWidth >= 460.dp * density.fontScale.coerceAtLeast(1f)
+    val bottomActions = selectionMode && !compactSelection
     Column(
         Modifier
             .fillMaxSize()
-            .then(if (selectionMode) Modifier.padding(bottom = selectionBarHeight) else Modifier),
+            .then(if (bottomActions) Modifier.padding(bottom = selectionBarHeight) else Modifier),
     ) {
         // SY --> Komiho: 多选优先于搜索框 —— 长按递归结果进入多选时，顶栏必须显示
         // 「已选 N 项」，不能还挂着搜索框让人误以为没进入多选。
         if (selectionMode) {
-            // 多选态顶栏：退出 + 已选 N 项 + 全选/反选（照 Komga 书架那套）。
-            // 动作全下放到底栏 —— 挤在面包屑右边既看不清也点不准（原来三个 TextButton
-            // 像附属小字）；全选/反选属于「选择范围」操作，留在顶栏。
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -5937,18 +5837,23 @@ private fun LocalFileBrowser(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { exitFileSelection() }) {
-                    Icon(Icons.Filled.Close, contentDescription = "退出多选")
+                    Icon(Icons.Filled.Close, contentDescription = composeStringResource(R.string.local_exit_selection))
                 }
                 Text(
-                    text = "已选 ${selectedEntries.size} 项",
+                    text = composeStringResource(R.string.selected_count, selectedEntries.size),
                     style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { selectedEntries = displayList.associateBy { it.uni.uri.toString() } }) {
+                val complete = if (showRecursive) matches.complete else !loading && !loadFailed
+                IconButton(
+                    enabled = complete,
+                    onClick = { selectedEntries = displayList.associateBy { it.uni.uri.toString() } },
+                ) {
                     Icon(Icons.Filled.SelectAll, contentDescription = composeStringResource(R.string.select_all))
                 }
-                IconButton(onClick = {
+                IconButton(enabled = complete, onClick = {
                     // 反选 = 当前可见全集 - 已选。直接赋值而不走 toggleSelected：全选后
                     // 反选会得到空集，此时不能自动退出多选，否则用户没法继续重新选。
                     val current = selectedEntries
@@ -5958,61 +5863,10 @@ private fun LocalFileBrowser(
                 }) {
                     Icon(Icons.Outlined.FlipToBack, contentDescription = composeStringResource(R.string.select_inverse))
                 }
+                if (compactSelection) CompactFileActions(fileActions, actionsFit)
             }
-        } else if (searchActive) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowBack,
-                        contentDescription = composeStringResource(R.string.cd_close_search),
-                    )
-                }
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(searchFocus),
-                    placeholder = { Text(composeStringResource(R.string.search_current_dir_hint)) },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp))
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = composeStringResource(R.string.cd_close_search),
-                                )
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = searchRecursive,
-                    onCheckedChange = { searchRecursive = it },
-                )
-                Text(
-                    text = composeStringResource(R.string.search_subdir),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.clickable(onClick = { searchRecursive = !searchRecursive }),
-                )
-            }
-            LaunchedEffect(searchActive) { if (searchActive) searchFocus.requestFocus() }
+        } else if (search.active) {
+            FileSearchField(search)
         } else {
         // 顶栏：面包屑（可点跳层）+ 显示选项 Tune 按钮。
         Row(
@@ -6108,7 +5962,7 @@ private fun LocalFileBrowser(
                     contentDescription = composeStringResource(R.string.ui_create_folder),
                 )
             }
-            IconButton(onClick = { searchActive = true }) {
+            IconButton(onClick = { search.active = true }) {
                 Icon(
                     imageVector = Icons.Filled.Search,
                     contentDescription = composeStringResource(R.string.cd_search),
@@ -6125,8 +5979,12 @@ private fun LocalFileBrowser(
 
         }
 
+        FileSearchNotice(matches.outcome) {
+            exitFileSelection()
+            search.retry()
+        }
         // 递归搜索进行中：顶部细进度条（不遮挡已流式出现的命中项）。
-        if (showRecursive && searchScanning) {
+        if (showRecursive && matches.loading) {
             if (EinkMotion.isAnimationOff) {
                 LinearProgressIndicator(progress = { 0.25f }, modifier = Modifier.fillMaxWidth())
             } else {
@@ -6137,7 +5995,7 @@ private fun LocalFileBrowser(
         // 列目录内容。
         when {
             // 递归搜索进行中：优先于 loading 展示，避免误显「正在连接」。
-            showRecursive && searchScanning && displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            showRecursive && matches.loading && displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
                     Spacer(Modifier.height(12.dp))
@@ -6148,21 +6006,38 @@ private fun LocalFileBrowser(
                     )
                 }
             }
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff) }
-            displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            !showRecursive && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff) }
+            !showRecursive && loadFailed -> Column(
+                Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text(
-                    text = composeStringResource(if (showRecursive) R.string.no_match_results else R.string.local_empty_dir),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    composeStringResource(R.string.dir_browse_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
                 )
+                TextButton(onClick = { refreshTick++ }) { Text(composeStringResource(R.string.retry)) }
+            }
+            displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (matches.outcome == ScanOutcome.Complete) {
+                    Text(
+                        text = composeStringResource(if (search.filtering) R.string.no_match_results else R.string.local_empty_dir),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             displayMode == LibraryDisplayMode.List -> {
-                LazyColumn(state = browseListState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = if (search.filtering) search.listState() else browseListState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     items(displayList, key = { it.uni.uri.toString() }) { file ->
                         FileRow(
                             entry = file,
                             showCover = showCover,
                             clickable = selectionMode || isItemClickable(file),
-                            progressText = listProgressLabel(fileProgress[file.name], progressReadLabel),
+                            folder = matches.folder(file)?.label,
+                            progressText = listProgressLabel(if (showRecursive) null else fileProgress[file.name], progressReadLabel),
                             selected = selectedEntries.containsKey(file.uni.uri.toString()),
                             onLongClick = {
                                 selectionMode = true
@@ -6185,7 +6060,7 @@ private fun LocalFileBrowser(
                 val vSpace = if (isCompact) 6.dp else 12.dp
                 val cells = if (columnCount > 0) GridCells.Fixed(columnCount) else GridCells.Adaptive(minSize = adaptiveMin)
                 LazyVerticalGrid(
-                    state = browseGridState,
+                    state = if (search.filtering) search.gridState() else browseGridState,
                     columns = cells,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(hSpace),
@@ -6198,7 +6073,8 @@ private fun LocalFileBrowser(
                             showCover = showCover,
                             titleInside = isCompact,
                             clickable = selectionMode || isItemClickable(file),
-                            progressText = gridProgressLabel(fileProgress[file.name], progressReadLabel),
+                            folder = matches.folder(file)?.label,
+                            progressText = gridProgressLabel(if (showRecursive) null else fileProgress[file.name], progressReadLabel),
                             selected = selectedEntries.containsKey(file.uni.uri.toString()),
                             onLongClick = {
                                 selectionMode = true
@@ -6215,25 +6091,9 @@ private fun LocalFileBrowser(
     }
 
         // 底部操作栏：重命名（仅单选可用）/ 移动 / 删除。
-        if (selectionMode) {
+        if (bottomActions) {
             FileSelectionBar(
-                selectedCount = selectedEntries.size,
-                onRename = {
-                    val targets = selectedEntries.values.toList()
-                    operationTargets = targets
-                    renameTargetName = targets.firstOrNull()?.name.orEmpty()
-                    renameNewName = renameTargetName
-                    showRenameDialog = true
-                },
-                onMove = {
-                    operationTargets = selectedEntries.values.toList()
-                    movePickStack = emptyList()
-                    showMoveDialog = true
-                },
-                onDelete = {
-                    operationTargets = selectedEntries.values.toList()
-                    showDeleteConfirm = true
-                },
+                actions = fileActions,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .onSizeChanged { selectionBarHeight = with(density) { it.height.toDp() } },
@@ -6298,17 +6158,51 @@ private suspend fun clearLocalHistoryForPaths(paths: List<String>): Int {
  */
 private val FileSelectionBarHeight = 64.dp
 
-/**
- * Komiho (2026-11-06): 文件浏览器多选底栏 —— 视觉照抄 Komga 书架多选底栏
- * （surfaceContainerHigh + 均分三格「图标 + 文案」），但组件独立复制一份，
- * 避免后续给文件浏览器加动作时连带改到书架那套 [SelectionActionItem]。
- */
+/** A partial deletion can still clear history for the entries that were removed. */
+internal fun localDeleteMessage(
+    selected: Int,
+    failed: Int,
+    clearedHistory: Int,
+    label: (Int, Int) -> String,
+): String = buildList {
+    if (failed > 0) add(label(R.plurals.local_delete_failed, failed))
+    if (selected > failed) add(label(R.plurals.local_deleted, selected - failed))
+    if (clearedHistory > 0) add(label(R.plurals.local_history_cleared, clearedHistory))
+}.joinToString(" · ")
+
+private class LocalFileAction(val icon: ImageVector, val label: Int, val enabled: Boolean, val run: () -> Unit)
+
+@Composable
+private fun CompactFileActions(actions: List<LocalFileAction>, actionsFit: Boolean) {
+    if (actionsFit) {
+        actions.forEach { action ->
+            TextButton(onClick = action.run, enabled = action.enabled) {
+                Text(composeStringResource(action.label), maxLines = 1)
+            }
+        }
+    } else {
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            IconButton(onClick = { expanded = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = composeStringResource(R.string.local_file_actions))
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                actions.forEach { action ->
+                    DropdownMenuItem(
+                        text = { Text(composeStringResource(action.label)) },
+                        leadingIcon = { Icon(action.icon, contentDescription = null) },
+                        enabled = action.enabled,
+                        onClick = { expanded = false; action.run() },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FileSelectionBar(
-    selectedCount: Int,
-    onRename: () -> Unit,
-    onMove: () -> Unit,
-    onDelete: () -> Unit,
+    actions: List<LocalFileAction>,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -6324,24 +6218,9 @@ private fun FileSelectionBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FileSelectionAction(
-                icon = Icons.Filled.DriveFileRenameOutline,
-                label = "重命名",
-                enabled = selectedCount == 1,
-                onClick = onRename,
-            )
-            FileSelectionAction(
-                icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                label = "移动",
-                enabled = selectedCount > 0,
-                onClick = onMove,
-            )
-            FileSelectionAction(
-                icon = Icons.Filled.Delete,
-                label = "删除",
-                enabled = selectedCount > 0,
-                onClick = onDelete,
-            )
+            actions.forEach { action ->
+                FileSelectionAction(action.icon, composeStringResource(action.label), action.enabled, action.run)
+            }
         }
     }
 }
@@ -6363,9 +6242,9 @@ private fun RowScope.FileSelectionAction(
             .padding(vertical = 4.dp)
             .alpha(if (enabled) 1f else 0.38f),
     ) {
-        Icon(icon, contentDescription = label)
+        Icon(icon, contentDescription = null)
         Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -6377,12 +6256,14 @@ private fun FileRow(
     showCover: Boolean,
     clickable: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onOpen: () -> Unit,
 ) {
     FileListRow(
         name = entry.name,
+        folder = folder,
         clickable = clickable,
         progressText = progressText,
         selected = selected,
@@ -6409,6 +6290,7 @@ private fun FileListRow(
     name: String,
     clickable: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onOpen: () -> Unit,
@@ -6438,13 +6320,15 @@ private fun FileListRow(
         ) {
             leading()
             Spacer(Modifier.width(12.dp))
-            Text(
-                text = name,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (folder == null) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                FileSearchLocation(folder)
+            }
             if (progressText != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -6692,6 +6576,7 @@ private fun FileGridCell(
     iconSize: Dp,
     clickable: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -6754,6 +6639,7 @@ private fun FileGridCell(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+        FileSearchLocation(folder)
     }
 }
 
@@ -6767,6 +6653,7 @@ private fun LocalFileGridItem(
     showCover: Boolean,
     clickable: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     selected: Boolean = false,
     /** 紧凑网格：标题叠在封面底部（照 Komga LibrarySeriesCard），宽松网格仍显示在封面下方。 */
     titleInside: Boolean = false,
@@ -6783,6 +6670,7 @@ private fun LocalFileGridItem(
     if (!showCover) {
         FileGridCell(
             name = entry.name,
+            folder = folder,
             icon = fileIcon(entry),
             iconTint = fileTint(entry),
             iconSize = iconSize,
@@ -6875,6 +6763,7 @@ private fun LocalFileGridItem(
                 textAlign = TextAlign.Center,
             )
         }
+        FileSearchLocation(folder)
     }
 }
 
@@ -6998,7 +6887,7 @@ private suspend fun openLocalFile(
     // SY --> Komiho: 诊断——本地打开入口日志（与 [openWebDavTestFile]/[openSmbFile] 同口径）。
     eu.kanade.tachiyomi.diagnostic.DiagLog.i(
         "LocalOpen",
-        "打开文件 relPath=$relPath uri=${file.uri} startImage=$startImageName",
+        "打开本地文件 isImage=${startImageName != null}",
     )
     // SY <--
     try {
@@ -7072,7 +6961,7 @@ private suspend fun openLocalFile(
             }
             eu.kanade.tachiyomi.diagnostic.DiagLog.i(
                 "LocalOpen",
-                "身份 size=${file.length()} mtime=${file.lastModified()} key=$contentKey",
+                "大小=${file.length()} hasIdentity=${contentKey != null}",
             )
             if (contentKey != null) {
                 val existing = runCatching { chapterRepo.getChapterByContentKey(contentKey, FileIdentity.LOCAL) }.getOrNull()
@@ -7088,7 +6977,7 @@ private suspend fun openLocalFile(
                         )
                         eu.kanade.tachiyomi.diagnostic.DiagLog.i(
                             "LocalOpen",
-                            "按文件身份复用章节 id=${existing.id} from=${existing.url} key=$contentKey",
+                            "按文件身份复用章节",
                         )
                     }
                 }
@@ -7201,9 +7090,12 @@ private suspend fun openLocalFile(
             "LocalOpen",
             "启动阅读器 manga=$mangaId chapter=$chapterId page=$initialPage",
         )
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId, initialPage))
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (e: Throwable) {
-        eu.kanade.tachiyomi.diagnostic.DiagLog.e("LocalOpen", "打开文件失败 relPath=$relPath", e)
+        eu.kanade.tachiyomi.diagnostic.DiagLog.e("LocalOpen", "打开文件失败 error=${e.javaClass.simpleName}")
         android.widget.Toast.makeText(
             context,
             context.getString(R.string.open_failed, e.message),
@@ -7220,7 +7112,7 @@ private suspend fun openLocalFile(
 private fun webDavCrumbName(url: String): String {
     val trimmed = url.trimEnd('/')
     val raw = trimmed.substringAfterLast('/')
-    val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull()
+    val decoded = WebDavPaths.parse(trimmed)?.pathSegments?.lastOrNull()
     return decoded?.takeIf { it.isNotBlank() } ?: raw.takeIf { it.isNotBlank() } ?: trimmed
 }
 // SY <--
@@ -7257,22 +7149,17 @@ private fun WebDavBrowsePane(
     // SY <--
     var showOptions by remember { mutableStateOf(false) }
     // SY --> Komiho: 文件浏览器顶部搜索（范围 = 当前目录，便于在数百子目录中快速定位）。
-    var searchQuery by remember { mutableStateOf("") }
-    var searchActive by remember { mutableStateOf(false) }
-    var searchRecursive by remember { mutableStateOf(false) }
-    val searchResults = remember { mutableStateListOf<WebDavEntry>() }
-    var searchScanning by remember { mutableStateOf(false) }
-    val searchFocus = remember { FocusRequester() }
+    val search = remember { FileBrowserSearch() }
     // SY <--
 
     // 面包屑栈：(显示名, 目录 URL)，首元素恒为根（连接名 / host）。与本地浏览的 stack 同构，
     // 但存 URL 而非段名——WebDAV 路径带 % 编码，按段名重拼会有编码往返问题。
-    val rootLabel = remember(conn.id) {
+    val rootLabel = remember(conn.id, conn.baseUrl, conn.name) {
         conn.name.ifBlank {
             runCatching { java.net.URI(conn.baseUrl).host }.getOrNull() ?: "WebDAV"
         }
     }
-    var trail by remember(conn.id) {
+    var trail by remember(conn.id, conn.baseUrl, rootLabel) {
         // SY: 恢复该连接最后访问的目录（切来源/切 tab/重启后不重置到根目录）。
         // 只存 URL 栈（显示名从 URL 尾段解码重建）；不匹配当前连接 baseUrl 的记录丢弃。
         val savedUrls = prefs.webdavBrowseLastPaths.get()
@@ -7280,7 +7167,8 @@ private fun WebDavBrowsePane(
             .firstOrNull { it.substringBefore(' ') == conn.id }
             ?.substringAfter(' ', "")
             ?.split('\u001F')
-            ?.filter { it.startsWith(conn.baseUrl) && it.length > conn.baseUrl.length }
+            ?.lastOrNull()
+            ?.let { WebDavPaths.trail(conn.baseUrl, it) }
             .orEmpty()
         mutableStateOf(
             listOf(rootLabel to conn.baseUrl) + savedUrls.map { url -> webDavCrumbName(url) to url },
@@ -7314,11 +7202,7 @@ private fun WebDavBrowsePane(
     LaunchedEffect(navRequest) {
         val target = navRequest ?: return@LaunchedEffect
         onNavConsumed()
-        if (!target.startsWith(conn.baseUrl)) return@LaunchedEffect
-        var acc = conn.baseUrl.trimEnd('/')
-        val urls = target.removePrefix(conn.baseUrl).trim('/').split('/')
-            .filter { it.isNotBlank() }
-            .map { seg -> acc = "$acc/$seg"; acc }
+        val urls = WebDavPaths.trail(conn.baseUrl, target) ?: return@LaunchedEffect
         navigateTo(listOf(rootLabel to conn.baseUrl) + urls.map { url -> webDavCrumbName(url) to url })
     }
 
@@ -7410,34 +7294,13 @@ private fun WebDavBrowsePane(
         }
     }
 
-    // SY --> Komiho: 「搜索下级目录」开启时，BFS 递归遍历当前目录子树，命中项流式回传。防抖 300ms。
-    LaunchedEffect(searchActive, searchRecursive, searchQuery) {
-        if (searchActive && searchRecursive && searchQuery.isNotBlank()) {
-            delay(300)
-            if (!(searchActive && searchRecursive && searchQuery.isNotBlank())) return@LaunchedEffect
-            searchResults.clear()
-            searchScanning = true
-            try {
-                val collected = AtomicInteger(0)
-                val sink: suspend (WebDavEntry) -> Unit = { e ->
-                    withContext(Dispatchers.Main.immediate) { searchResults.add(e) }
-                }
-                withContext(Dispatchers.IO) {
-                    searchWebDavRecursive(conn, dirUrl, searchQuery, sink, collected)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "[WebDav搜索] 递归扫描中断: ${e.message}" }
-            } finally {
-                searchScanning = false
-            }
-        } else {
-            searchResults.clear()
-            searchScanning = false
-        }
-    }
-    // SY <--
+    val matches = rememberFileMatches(
+        search, dirUrl,
+        list = { WebDavPropfind.list(conn, it) },
+        name = { if (it.isDir || it.isArchive || it.isImage) it.name else null },
+        directory = { if (it.isDir) it.url else null },
+        identity = { it.url },
+    )
 
     // 返回键回上一层；已在根目录时不拦截（交还外层）。
     BackHandler(enabled = trail.size > 1) {
@@ -7452,32 +7315,28 @@ private fun WebDavBrowsePane(
     // SY --> Komiho: 递归搜索结果点击：目录→跳进该子目录；归档/图片→直接打开（按真实 URL 定位）。
     val onSearchItemOpen: (WebDavEntry) -> Unit = { e ->
         if (e.isDir) {
-            var acc = conn.baseUrl.trimEnd('/')
-            val urls = e.url.removePrefix(conn.baseUrl).trim('/').split('/')
-                .filter { it.isNotBlank() }
-                .map { seg -> acc = "$acc/$seg"; acc }
-            navigateTo(listOf(rootLabel to conn.baseUrl) + urls.map { url -> webDavCrumbName(url) to url })
+            WebDavPaths.trail(conn.baseUrl, e.url)?.let { urls ->
+                navigateTo(listOf(rootLabel to conn.baseUrl) + urls.map { url -> webDavCrumbName(url) to url })
+                search.close()
+            }
         } else {
             onOpenFile(e.url)
         }
-        searchActive = false
-        searchQuery = ""
-        searchRecursive = false
     }
 
     // 只显示目录 + 可读归档（与本地浏览「过滤不可读文件」口径一致），排序走本地同款排序器。
     // SY --> Komiho: 顶部搜索激活时，在当前目录范围内按名称（不区分大小写）进一步过滤。
-    val visible = remember(entries, sort, searchQuery) {
+    val visible = remember(entries, sort, search.query) {
         entries
             .filter { it.isDir || it.isArchive || it.isImage }
-            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
+            .filter { search.query.isBlank() || it.name.contains(search.query, ignoreCase = true) }
             .sortedWith(webDavEntryComparator(sort))
     }
     // SY <--
 
     // SY --> Komiho: 递归搜索开启且有关键词时，列表改为展示递归命中结果；否则维持当前目录视图。
-    val showRecursive = searchActive && searchRecursive && searchQuery.isNotBlank()
-    val displayList = if (showRecursive) searchResults else visible
+    val showRecursive = search.scanningTree
+    val displayList = if (showRecursive) matches.items else visible
     // SY --> Komiho: 进入目录即对当前目录的 目录/归档 条目启动封面生成——不再只依赖逐行可见时才触发
     // （用户反馈「进目录没启动封面生成」）。是否发请求由「显示封面」开关决定（关则整个 effect 直接
     // 返回，浏览器侧零请求）；并发上限/最小间隔由「封面拉取并发」档位与限流队列决定（打开章节的
@@ -7485,7 +7344,7 @@ private fun WebDavBrowsePane(
     val coverContext = LocalContext.current
     // 进入目录先自增「目录代号」——remember 在本次组合中先于 LazyColumn 子项执行，保证行组合
     // （coverForDisplay）拿到的就是新代号；于是上一目录尚未执行的任务作废（最新目录优先）。
-    val dirEpoch = remember(displayList, showRecursive) {
+    val dirEpoch = remember(conn.id, conn.user, displayList, showRecursive) {
         if (showRecursive) WebDavCoverCache.currentEpoch() else WebDavCoverCache.beginDirectory()
     }
     LaunchedEffect(displayList, showRecursive, dirEpoch, showCover) {
@@ -7499,7 +7358,7 @@ private fun WebDavBrowsePane(
             if (e.isDir || e.isArchive) {
                 val base = if (e.isDir) e.url.trimEnd('/') else e.url
                 val chapterUrl = WebDavConnectionStore.toChapterUrl(conn.id, base) + if (e.isDir) "/" else ""
-                WebDavCoverCache.generateAsync(coverContext, chapterUrl, startDelayMs = 0L, epoch = dirEpoch)
+                WebDavCoverCache.generateAsync(coverContext, chapterUrl, startDelayMs = 0L, epoch = dirEpoch, conn = conn)
                 enqueued++
             }
         }
@@ -7510,70 +7369,14 @@ private fun WebDavBrowsePane(
             onSearchItemOpen
         } else { e ->
             onItemOpen(e)
-            if (searchActive) {
-                searchActive = false
-                searchQuery = ""
-                searchRecursive = false
-            }
+            if (search.active && e.isDir) search.close()
         }
     // SY <--
 
     Column(Modifier.fillMaxSize()) {
         // SY --> Komiho: 顶部搜索激活时显示搜索框（范围=当前目录），否则显示面包屑 + 搜索/Tune 按钮。
-        if (searchActive) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowBack,
-                        contentDescription = composeStringResource(R.string.cd_close_search),
-                    )
-                }
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(searchFocus),
-                    placeholder = { Text(composeStringResource(R.string.search_current_dir_hint)) },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp))
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = composeStringResource(R.string.cd_close_search),
-                                )
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = searchRecursive,
-                    onCheckedChange = { searchRecursive = it },
-                )
-                Text(
-                    text = composeStringResource(R.string.search_subdir),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.clickable(onClick = { searchRecursive = !searchRecursive }),
-                )
-            }
-            LaunchedEffect(searchActive) { if (searchActive) searchFocus.requestFocus() }
+        if (search.active) {
+            FileSearchField(search)
         } else {
         // 顶栏：面包屑（可点跳层）+ 显示选项 Tune 按钮（与本地浏览一致）。
         Row(
@@ -7610,7 +7413,7 @@ private fun WebDavBrowsePane(
                     }
                 }
             }
-            IconButton(onClick = { searchActive = true }) {
+            IconButton(onClick = { search.active = true }) {
                 Icon(
                     imageVector = Icons.Filled.Search,
                     contentDescription = composeStringResource(R.string.cd_search),
@@ -7628,8 +7431,9 @@ private fun WebDavBrowsePane(
         }
 
         // 列目录内容（空目录提示已按要求去掉：非加载、无错误且无条目时留白）。
+        FileSearchNotice(matches.outcome, search::retry)
         // 递归搜索进行中：顶部细进度条（不遮挡已流式出现的命中项）。
-        if (showRecursive && searchScanning) {
+        if (showRecursive && matches.loading) {
             if (EinkMotion.isAnimationOff) {
                 LinearProgressIndicator(progress = { 0.25f }, modifier = Modifier.fillMaxWidth())
             } else {
@@ -7639,7 +7443,7 @@ private fun WebDavBrowsePane(
 
         when {
             // 递归搜索进行中：优先于 loading 展示，避免误显「正在连接」。
-            showRecursive && searchScanning && displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            showRecursive && matches.loading && displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
                     Spacer(Modifier.height(12.dp))
@@ -7650,8 +7454,8 @@ private fun WebDavBrowsePane(
                     )
                 }
             }
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff) }
-            errorText != null -> Column(
+            !showRecursive && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff) }
+            !showRecursive && errorText != null -> Column(
                 Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -7663,21 +7467,25 @@ private fun WebDavBrowsePane(
                 TextButton(onClick = { retryTick++ }) { Text(composeStringResource(R.string.retry)) }
             }
             displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (showRecursive) {
+                if (matches.outcome == ScanOutcome.Complete) {
                     Text(
-                        text = composeStringResource(R.string.no_match_results),
+                        text = composeStringResource(if (search.filtering) R.string.no_match_results else R.string.local_empty_dir),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             displayMode == LibraryDisplayMode.List -> {
-                LazyColumn(state = browseListState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = if (search.filtering) search.listState() else browseListState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     items(displayList, key = { it.url }) { e ->
                         WebDavFileRow(
                         conn = conn,
                         entry = e,
                         showCover = showCover,
-                        progressText = listProgressLabel(fileProgress[e.name], progressReadLabel),
+                        folder = matches.folder(e)?.label,
+                        progressText = listProgressLabel(if (showRecursive) null else fileProgress[e.name], progressReadLabel),
                         onOpen = { onOpenItem(e) },
                     )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -7692,7 +7500,7 @@ private fun WebDavBrowsePane(
                 val vSpace = if (isCompact) 6.dp else 12.dp
                 val cells = if (columnCount > 0) GridCells.Fixed(columnCount) else GridCells.Adaptive(minSize = adaptiveMin)
                 LazyVerticalGrid(
-                    state = browseGridState,
+                    state = if (search.filtering) search.gridState() else browseGridState,
                     columns = cells,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(hSpace),
@@ -7705,7 +7513,8 @@ private fun WebDavBrowsePane(
                         entry = e,
                         showCover = showCover,
                         titleInside = isCompact,
-                        progressText = gridProgressLabel(fileProgress[e.name], progressReadLabel),
+                        folder = matches.folder(e)?.label,
+                        progressText = gridProgressLabel(if (showRecursive) null else fileProgress[e.name], progressReadLabel),
                         onClick = { onOpenItem(e) },
                     )
                     }
@@ -7736,9 +7545,16 @@ private fun WebDavFileRow(
     entry: WebDavEntry,
     showCover: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     onOpen: () -> Unit,
 ) {
-    FileListRow(name = entry.name, clickable = true, progressText = progressText, onOpen = onOpen) {
+    FileListRow(
+        name = entry.name,
+        folder = folder,
+        clickable = true,
+        progressText = progressText,
+        onOpen = onOpen,
+    ) {
         WebDavCoverThumb(
             conn = conn,
             entry = entry,
@@ -7756,6 +7572,7 @@ private fun WebDavGridItem(
     entry: WebDavEntry,
     showCover: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     /** 紧凑网格：标题叠在封面底部（照 Komga LibrarySeriesCard）。 */
     titleInside: Boolean = false,
     onClick: () -> Unit,
@@ -7763,6 +7580,7 @@ private fun WebDavGridItem(
     if (!showCover) {
         FileGridCell(
             name = entry.name,
+            folder = folder,
             icon = fileKindIcon(entry.isDir, entry.isArchive, entry.isImage),
             iconTint = fileKindTint(entry.isDir, entry.isArchive),
             iconSize = 56.dp,
@@ -7806,6 +7624,7 @@ private fun WebDavGridItem(
                 textAlign = TextAlign.Center,
             )
         }
+        FileSearchLocation(folder)
     }
 }
 
@@ -7841,15 +7660,15 @@ private fun WebDavCoverThumb(
     }
     val context = LocalContext.current
     val coverTick by WebDavCoverCache.coverTick.collectAsState()
-    val chapterUrl = remember(entry.url, entry.isDir) {
+    val chapterUrl = remember(conn.id, entry.url, entry.isDir) {
         // 目录章节以尾斜杠标识；先剥掉 PROPFIND href 可能自带的尾斜杠再补一个，避免「//」。
         val base = if (entry.isDir) entry.url.trimEnd('/') else entry.url
         WebDavConnectionStore.toChapterUrl(conn.id, base) + if (entry.isDir) "/" else ""
     }
-    val cover = remember(chapterUrl, coverTick) {
+    val cover = remember(chapterUrl, conn.user, coverTick, showCover) {
         // 展示用封面：命中缓存直接显示；缺失时按「当前目录代号」入队生成（过期任务作废）。
         // 归档与目录条目都由同一个「显示封面」开关控制（本地/SMB 同语义）。
-        WebDavCoverCache.coverForDisplay(context, chapterUrl, showCover)
+        WebDavCoverCache.coverForDisplay(context, chapterUrl, showCover, conn = conn)
     }
     if (cover == null) {
         fallbackBox()
@@ -7929,24 +7748,22 @@ private suspend fun openWebDavTestFile(
         if (!httpUrl.startsWith("http://") && !httpUrl.startsWith("https://")) {
             throw Exception(context.getString(R.string.webdav_url_not_http))
         }
+        if (!WebDavPaths.contains(conn.baseUrl, httpUrl)) {
+            throw Exception(context.getString(R.string.webdav_outside_root))
+        }
         val fileName = httpUrl.substringAfterLast('/')
         if (fileName.isBlank()) throw Exception(context.getString(R.string.webdav_url_no_filename))
-        val decodedName = runCatching { java.net.URLDecoder.decode(fileName, "UTF-8") }.getOrDefault(fileName)
+        val decodedName = webDavCrumbName(httpUrl)
         // SY --> Komiho Phase7: 散图——点图片文件 = 所在目录当漫画（manga.url=当前目录），
         // 章节 URL 尾斜杠标识目录章节（与 SMB 同约定）；归档不变。
-        val isImageFile = fileName.substringAfterLast('.', "").lowercase() in WEBDAV_IMAGE_EXTS
+        val isImageFile = decodedName.substringAfterLast('.', "").lowercase() in WEBDAV_IMAGE_EXTS
         val dirUrl = httpUrl.substringBeforeLast('/') + "/"
         // SY <--
         // manga.url = 系列目录（同一目录下的多个归档 / 多个卷目录同属一个系列）
         val dirBase = dirUrl.trimEnd('/')
-        // 散图：当前目录 = 一卷，系列取**其父目录** —— 父目录下的兄弟目录是其它卷，
-        // 读完当前卷才能自动续到下一卷（issue #2）。父目录取不到（已在共享根）时退回当前目录。
-        val parentBase = dirBase.substringBeforeLast('/', "")
-            .takeIf { it.startsWith("http") && it.substringAfter("://", "").contains('/') }
-        val mangaUrl = if (isImageFile && parentBase != null) parentBase else dirBase
-        val seriesTitle = runCatching {
-            java.net.URLDecoder.decode(mangaUrl.substringAfterLast('/'), "UTF-8")
-        }.getOrDefault(mangaUrl.substringAfterLast('/')).ifBlank { decodedName }
+        val imageSeries = if (isImageFile) WebDavPaths.imageSeries(conn.baseUrl, dirBase) else null
+        val mangaUrl = imageSeries?.databaseUrl ?: dirBase
+        val seriesTitle = webDavCrumbName(mangaUrl).ifBlank { decodedName }
         val chapterUrl = if (isImageFile) {
             WebDavConnectionStore.toChapterUrl(conn.id, dirUrl)
         } else {
@@ -7956,7 +7773,7 @@ private suspend fun openWebDavTestFile(
         // 无法排查「打开 EPUB 闪退回浏览器」这类问题。用 DiagLog 双写 logcat 与导出缓冲。
         eu.kanade.tachiyomi.diagnostic.DiagLog.i(
             "WebDavOpen",
-            "打开文件 raw=$rawUrl fileName=$decodedName isImage=$isImageFile mangaUrl=$mangaUrl chapterUrl=$chapterUrl",
+            "打开文件 isImage=$isImageFile",
         )
         // SY <--
         prefs.webdavTestUrl.set(httpUrl)
@@ -7989,7 +7806,7 @@ private suspend fun openWebDavTestFile(
             } else {
                 // 从文件列表点开时，列表刚 PROPFIND 过 → 缓存命中，零额外请求；
                 // 历史/书签/手输 URL 进来缓存里没有，才回退列一次父目录。
-                val meta = WebDavPropfind.cachedEntry(httpUrl)
+                val meta = WebDavPropfind.cachedEntry(conn, httpUrl)
                     ?: runCatching {
                         WebDavPropfind.list(conn, dirUrl)
                             .firstOrNull { it.url == httpUrl || it.name == decodedName }
@@ -8009,7 +7826,7 @@ private suspend fun openWebDavTestFile(
                         )
                         eu.kanade.tachiyomi.diagnostic.DiagLog.i(
                             "WebDavOpen",
-                            "按文件身份复用章节 id=${existing.id} from=${existing.url} key=$contentKey",
+                            "按文件身份复用章节",
                         )
                     }
                 }
@@ -8025,7 +7842,7 @@ private suspend fun openWebDavTestFile(
                         .takeIf { it >= 0 }
                 }.onFailure {
                     logcat(LogPriority.WARN) {
-                        "[WebDav] 定位点开图片失败，改从第 1 页开始: ${it.message}"
+                        "[WebDav] 定位点开图片失败，改从第 1 页开始: ${it.javaClass.simpleName}"
                     }
                 }.getOrNull()
             } else {
@@ -8036,9 +7853,10 @@ private suspend fun openWebDavTestFile(
             // 归档 = 同目录归档全部成章（原有）。
             if (isImageFile) {
                 val siblingDirs = runCatching {
-                    WebDavPropfind.list(conn, mangaUrl).filter { it.isDir }
+                    val directory = imageSeries?.siblingsUrl ?: return@runCatching emptyList()
+                    WebDavPropfind.list(conn, directory).filter { it.isDir }
                 }.onFailure {
-                    logcat(LogPriority.WARN) { "[WebDav] 卷目录扫描失败: ${it.message}" }
+                    logcat(LogPriority.WARN) { "[WebDav] 卷目录扫描失败: ${it.javaClass.simpleName}" }
                 }.getOrDefault(emptyList())
                     .sortedWith { a, b -> a.name.compareToNaturalPinyin(b.name) }
                 // Komiho: 章节号按自然序兜底（s1_01/s2_01 会被抹掉季标记撞成同一个 1.0），见 ChapterNumbering。
@@ -8066,9 +7884,7 @@ private suspend fun openWebDavTestFile(
                 // 保底：扫描失败 / 当前目录不在列表里（如目录就是 WebDAV 根）→ 仍建当前目录单章，
                 // 保证这次点开的图一定读得到。
                 if (chapterRepo.getChapterByUrlAndMangaId(chapterUrl, manga.id!!) == null) {
-                    val dirName = runCatching {
-                        java.net.URLDecoder.decode(dirBase.substringAfterLast('/'), "UTF-8")
-                    }.getOrDefault(dirBase.substringAfterLast('/'))
+                    val dirName = webDavCrumbName(dirBase)
                     chapterRepo.addAll(
                         listOf(
                             Chapter.create().copy(
@@ -8089,18 +7905,18 @@ private suspend fun openWebDavTestFile(
             val siblings = runCatching {
                 WebDavPropfind.list(conn, mangaUrl).filter { it.isArchive }
             }.onFailure {
-                logcat(LogPriority.WARN) { "[WebDav] 章节扫描失败，仅打开当前文件: ${it.message}" }
+                logcat(LogPriority.WARN) { "[WebDav] 章节扫描失败，仅打开当前文件: ${it.javaClass.simpleName}" }
             }.getOrDefault(emptyList())
             // 当前文件可能不在扫描结果里（扫描失败 / 刚上传），补一条带元信息的占位，保证它也在循环内。
             val currentSibling = siblings.firstOrNull { it.url == httpUrl }
-                ?: WebDavPropfind.cachedEntry(httpUrl)
+                ?: WebDavPropfind.cachedEntry(conn, httpUrl)
                 ?: WebDavEntry(name = decodedName, isDir = false, url = httpUrl, size = 0L, lastModified = 0L)
             val orderedSiblings = (siblings.filterNot { it.url == httpUrl } + currentSibling)
                 .sortedWith { a, b ->
                     a.name.compareToNaturalPinyin(b.name)
                 }
             // Komiho: 章节号按自然序兜底（见 ChapterNumbering）。
-            val siblingNumbers = ChapterNumbering.assign(orderedSiblings.map { siblingName(it.url) }, seriesTitle)
+            val siblingNumbers = ChapterNumbering.assign(orderedSiblings.map { it.name }, seriesTitle)
             orderedSiblings.forEachIndexed { idx, sib ->
                 val url = WebDavConnectionStore.toChapterUrl(conn.id, sib.url)
                 // Komiho (2026-11-07): 建章节时就写文件身份 —— 续卷是阅读器内部切章，
@@ -8147,9 +7963,12 @@ private suspend fun openWebDavTestFile(
             "WebDavOpen",
             "启动阅读器 manga=$mangaId chapter=$chapterId page=$initialPage",
         )
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId, initialPage))
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (e: Throwable) {
-        eu.kanade.tachiyomi.diagnostic.DiagLog.e("WebDavOpen", "打开文件失败 raw=$rawUrl", e)
+        eu.kanade.tachiyomi.diagnostic.DiagLog.e("WebDavOpen", "打开文件失败 error=${e.javaClass.simpleName}")
         android.widget.Toast.makeText(
             context,
             context.getString(R.string.open_failed, e.message),
@@ -8163,7 +7982,7 @@ private suspend fun openWebDavTestFile(
  * Komiho: 打开 115 压缩包 —— manga = 所在目录（系列），同目录压缩包全部建为章节
  * （翻完自动续卷，与 [openSmbFile] 同构）。
  *
- * 差异只有「兄弟归档来自 [Cloud115Api.listBlocking]」：打开时列一次目录拿同目录其余归档，
+ * 差异只有「兄弟归档来自 [Cloud115Api.listDirectory]」：打开时列一次目录拿同目录其余归档，
  * 失败只影响续卷，不影响本次阅读。文件身份用列表接口给的 `size + 修改时间`，
  * 与 WebDAV/SMB 同一套 `content_key` 机制，进度能跨入口恢复。
  */
@@ -8173,6 +7992,7 @@ private suspend fun openCloud115File(
     entry: Cloud115Entry,
     dirLabel: String,
 ) {
+    if (!entry.isArchive || entry.missingTarget) return
     try {
         val parentCid = entry.parentCid.ifBlank { conn.rootCid }
         // URL 主键用账号级 userId（不是本机 connId）：多设备各自授权时也能对上同一份历史/进度。
@@ -8186,7 +8006,7 @@ private suspend fun openCloud115File(
         val chapterUrl = Cloud115ConnectionStore.toChapterUrl(owner, parentCid, entry.pickCode, entry.name)
         eu.kanade.tachiyomi.diagnostic.DiagLog.i(
             "Cloud115Open",
-            "打开文件 name=${entry.name} pick=${entry.pickCode} mangaUrl=$mangaUrl chapterUrl=$chapterUrl",
+            "打开文件",
         )
         val (mangaId, chapterId, initialPage) = withContext(Dispatchers.IO) {
             val mangaRepo = Injekt.get<MangaRepository>()
@@ -8207,10 +8027,18 @@ private suspend fun openCloud115File(
                 mangaRepo.update(MangaUpdate(id = manga.id!!, title = seriesTitle))
             }
             // 同目录压缩包全部成章（排序 = 文件名自然序，翻完自动续卷）。
-            val siblings = runCatching { Cloud115Api.listBlocking(conn.id, parentCid).entries }
-                .onFailure { logcat(LogPriority.WARN) { "[Cloud115] 章节扫描失败: ${it.message}" } }
-                .getOrDefault(emptyList())
-                .filter { it.isArchive }
+            val listing = try {
+                Cloud115Api.listDirectory(conn.id, parentCid)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                logcat(LogPriority.WARN) { "[Cloud115] 章节扫描失败: ${failure.javaClass.simpleName}" }
+                null
+            }
+            // 缺页时只打开当前卷，不用残缺的目录覆盖已有章节顺序。
+            val completeDirectory = listing?.takeIf { it.status == Cloud115Page.Status.Complete }
+            val siblings = completeDirectory?.entries.orEmpty()
+                .filter { it.isArchive && !it.missingTarget }
                 .let { list -> list.filterNot { it.pickCode == entry.pickCode } + entry }
                 .sortedWith { a, b -> a.name.compareToNaturalPinyin(b.name) }
             val numbers = ChapterNumbering.assign(
@@ -8239,7 +8067,7 @@ private suspend fun openCloud115File(
                         ),
                     )
                 } else {
-                    syncChapterNumber(chapterRepo, url, manga.id!!, numbers[idx])
+                    if (completeDirectory != null) syncChapterNumber(chapterRepo, url, manga.id!!, numbers[idx])
                     if (key != null && existing.contentKey != key) {
                         existing.id?.let { chapterRepo.updateChapterContentKey(it, key) }
                     }
@@ -8253,9 +8081,12 @@ private suspend fun openCloud115File(
             }
             Triple(manga.id!!, chapter.id!!.toLong(), chapter.lastPageRead.toInt())
         }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId, initialPage))
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (e: Throwable) {
-        eu.kanade.tachiyomi.diagnostic.DiagLog.e("Cloud115Open", "打开文件失败 name=${entry.name}", e)
+        eu.kanade.tachiyomi.diagnostic.DiagLog.e("Cloud115Open", "打开文件失败 error=${e.javaClass.simpleName}")
         android.widget.Toast.makeText(
             context,
             context.getString(R.string.open_failed, e.message),
@@ -8295,12 +8126,7 @@ private fun SmbBrowsePane(
     val smbConnectingMsg = composeStringResource(R.string.smb_connecting)
     var showOptions by remember { mutableStateOf(false) }
     // SY --> Komiho: 文件浏览器顶部搜索（范围 = 当前目录，便于在数百子目录中快速定位）。
-    var searchQuery by remember { mutableStateOf("") }
-    var searchActive by remember { mutableStateOf(false) }
-    var searchRecursive by remember { mutableStateOf(false) }
-    val searchResults = remember { mutableStateListOf<SmbEntry>() }
-    var searchScanning by remember { mutableStateOf(false) }
-    val searchFocus = remember { FocusRequester() }
+    val search = remember { FileBrowserSearch() }
     // SY <--
 
     val rootLabel = remember(conn.id) { conn.name.ifBlank { conn.host } }
@@ -8468,34 +8294,13 @@ private fun SmbBrowsePane(
         }
     }
 
-    // SY --> Komiho: 「搜索下级目录」开启时，BFS 递归遍历当前目录子树，命中项流式回传。防抖 300ms。
-    LaunchedEffect(searchActive, searchRecursive, searchQuery) {
-        if (searchActive && searchRecursive && searchQuery.isNotBlank()) {
-            delay(300)
-            if (!(searchActive && searchRecursive && searchQuery.isNotBlank())) return@LaunchedEffect
-            searchResults.clear()
-            searchScanning = true
-            try {
-                val collected = AtomicInteger(0)
-                val sink: suspend (SmbEntry) -> Unit = { e ->
-                    withContext(Dispatchers.Main.immediate) { searchResults.add(e) }
-                }
-                withContext(Dispatchers.IO) {
-                    searchSmbRecursive(conn, password, dirPath, searchQuery, sink, collected)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logcat(LogPriority.WARN) { "[Smb搜索] 递归扫描中断: ${e.message}" }
-            } finally {
-                searchScanning = false
-            }
-        } else {
-            searchResults.clear()
-            searchScanning = false
-        }
-    }
-    // SY <--
+    val matches = rememberFileMatches(
+        search, dirPath,
+        list = { SmbBrowse.list(conn, password, it) },
+        name = { if (it.isDir || it.isArchive || it.isImage) it.name else null },
+        directory = { if (it.isDir) it.path else null },
+        identity = { it.path },
+    )
 
     BackHandler(enabled = trail.size > 1) {
         navigateTo(trail.dropLast(1))
@@ -8513,92 +8318,34 @@ private fun SmbBrowsePane(
         } else {
             onOpenFile(e.path)
         }
-        searchActive = false
-        searchQuery = ""
-        searchRecursive = false
+        if (e.isDir) search.close()
     }
 
     // SY --> Komiho: 顶部搜索激活时，在当前目录范围内按名称（不区分大小写）进一步过滤。
-    val visible = remember(entries, sort, searchQuery) {
+    val visible = remember(entries, sort, search.query) {
         entries
             .filter { it.isDir || it.isArchive || it.isImage }
-            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
+            .filter { search.query.isBlank() || it.name.contains(search.query, ignoreCase = true) }
             .sortedWith(smbEntryComparator(sort))
     }
     // SY <--
 
     // SY --> Komiho: 递归搜索开启且有关键词时，列表改为展示递归命中结果；否则维持当前目录视图。
-    val showRecursive = searchActive && searchRecursive && searchQuery.isNotBlank()
-    val displayList = if (showRecursive) searchResults else visible
+    val showRecursive = search.scanningTree
+    val displayList = if (showRecursive) matches.items else visible
     val onOpenItem: (SmbEntry) -> Unit =
         if (showRecursive) {
             onSearchItemOpen
         } else { e ->
             onItemOpen(e)
-            if (searchActive) {
-                searchActive = false
-                searchQuery = ""
-                searchRecursive = false
-            }
+            if (search.active && e.isDir) search.close()
         }
     // SY <--
 
     Column(Modifier.fillMaxSize()) {
         // SY --> Komiho: 顶部搜索激活时显示搜索框（范围=当前目录），否则显示面包屑 + 搜索/Tune 按钮。
-        if (searchActive) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowBack,
-                        contentDescription = composeStringResource(R.string.cd_close_search),
-                    )
-                }
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(searchFocus),
-                    placeholder = { Text(composeStringResource(R.string.search_current_dir_hint)) },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp))
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = composeStringResource(R.string.cd_close_search),
-                                )
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = searchRecursive,
-                    onCheckedChange = { searchRecursive = it },
-                )
-                Text(
-                    text = composeStringResource(R.string.search_subdir),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.clickable(onClick = { searchRecursive = !searchRecursive }),
-                )
-            }
-            LaunchedEffect(searchActive) { if (searchActive) searchFocus.requestFocus() }
+        if (search.active) {
+            FileSearchField(search)
         } else {
         Row(
             modifier = Modifier
@@ -8629,7 +8376,7 @@ private fun SmbBrowsePane(
                     }
                 }
             }
-            IconButton(onClick = { searchActive = true }) {
+            IconButton(onClick = { search.active = true }) {
                 Icon(
                     imageVector = Icons.Filled.Search,
                     contentDescription = composeStringResource(R.string.cd_search),
@@ -8646,8 +8393,9 @@ private fun SmbBrowsePane(
 
         }
 
+        FileSearchNotice(matches.outcome, search::retry)
         // 递归搜索进行中：顶部细进度条（不遮挡已流式出现的命中项）。
-        if (showRecursive && searchScanning) {
+        if (showRecursive && matches.loading) {
             if (EinkMotion.isAnimationOff) {
                 LinearProgressIndicator(progress = { 0.25f }, modifier = Modifier.fillMaxWidth())
             } else {
@@ -8657,7 +8405,7 @@ private fun SmbBrowsePane(
 
         when {
             // 递归搜索进行中：优先于 loading 展示，避免与「正在连接 NAS…」混淆。
-            showRecursive && searchScanning && displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            showRecursive && matches.loading && displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
                     Spacer(Modifier.height(12.dp))
@@ -8668,7 +8416,7 @@ private fun SmbBrowsePane(
                     )
                 }
             }
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            !showRecursive && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
                     Spacer(Modifier.height(12.dp))
@@ -8679,7 +8427,7 @@ private fun SmbBrowsePane(
                     )
                 }
             }
-            errorText != null -> Column(
+            !showRecursive && errorText != null -> Column(
                 Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -8691,21 +8439,25 @@ private fun SmbBrowsePane(
                 TextButton(onClick = { retryTick++ }) { Text(composeStringResource(R.string.retry)) }
             }
             displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (showRecursive) {
+                if (matches.outcome == ScanOutcome.Complete) {
                     Text(
-                        text = composeStringResource(R.string.no_match_results),
+                        text = composeStringResource(if (search.filtering) R.string.no_match_results else R.string.local_empty_dir),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             displayMode == LibraryDisplayMode.List -> {
-                LazyColumn(state = browseListState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = if (search.filtering) search.listState() else browseListState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     items(displayList, key = { it.path }) { e ->
                         SmbFileRow(
                         conn = conn,
                         entry = e,
                         showCover = showCover,
-                        progressText = listProgressLabel(fileProgress[e.name], progressReadLabel),
+                        folder = matches.folder(e)?.label,
+                        progressText = listProgressLabel(if (showRecursive) null else fileProgress[e.name], progressReadLabel),
                         onOpen = { onOpenItem(e) },
                     )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -8720,7 +8472,7 @@ private fun SmbBrowsePane(
                 val vSpace = if (isCompact) 6.dp else 12.dp
                 val cells = if (columnCount > 0) GridCells.Fixed(columnCount) else GridCells.Adaptive(minSize = adaptiveMin)
                 LazyVerticalGrid(
-                    state = browseGridState,
+                    state = if (search.filtering) search.gridState() else browseGridState,
                     columns = cells,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(hSpace),
@@ -8733,7 +8485,8 @@ private fun SmbBrowsePane(
                         entry = e,
                         showCover = showCover,
                         titleInside = isCompact,
-                        progressText = gridProgressLabel(fileProgress[e.name], progressReadLabel),
+                        folder = matches.folder(e)?.label,
+                        progressText = gridProgressLabel(if (showRecursive) null else fileProgress[e.name], progressReadLabel),
                         onClick = { onOpenItem(e) },
                     )
                     }
@@ -8774,9 +8527,16 @@ private fun SmbFileRow(
     entry: SmbEntry,
     showCover: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     onOpen: () -> Unit,
 ) {
-    FileListRow(name = entry.name, clickable = true, progressText = progressText, onOpen = onOpen) {
+    FileListRow(
+        name = entry.name,
+        folder = folder,
+        clickable = true,
+        progressText = progressText,
+        onOpen = onOpen,
+    ) {
         SmbCoverThumb(
             conn = conn,
             entry = entry,
@@ -8795,6 +8555,7 @@ private fun SmbGridItem(
     entry: SmbEntry,
     showCover: Boolean,
     progressText: String? = null,
+    folder: String? = null,
     /** 紧凑网格：标题叠在封面底部（照 Komga LibrarySeriesCard）。 */
     titleInside: Boolean = false,
     onClick: () -> Unit,
@@ -8804,6 +8565,7 @@ private fun SmbGridItem(
     if (!showCover) {
         FileGridCell(
             name = entry.name,
+            folder = folder,
             icon = fileKindIcon(entry.isDir, entry.isArchive, entry.isImage),
             iconTint = fileKindTint(entry.isDir, entry.isArchive),
             // 与本地/WebDAV 网格同档位：所有类型 56dp。
@@ -8845,6 +8607,7 @@ private fun SmbGridItem(
                 textAlign = TextAlign.Center,
             )
         }
+        FileSearchLocation(folder)
     }
 }
 
@@ -8948,7 +8711,7 @@ private suspend fun openSmbFile(
         // SY --> Komiho: 诊断——SMB 打开入口日志（与 [openWebDavTestFile] 同口径）。
         eu.kanade.tachiyomi.diagnostic.DiagLog.i(
             "SmbOpen",
-            "打开文件 relPath=$relPath isImage=$isImageFile mangaUrl=$mangaUrl chapterUrl=$chapterUrl",
+            "打开文件 isImage=$isImageFile",
         )
         // SY <--
         val (mangaId, chapterId, initialPage) = withContext(Dispatchers.IO) {
@@ -8995,7 +8758,7 @@ private suspend fun openSmbFile(
                         )
                         eu.kanade.tachiyomi.diagnostic.DiagLog.i(
                             "SmbOpen",
-                            "按文件身份复用章节 id=${existing.id} from=${existing.url} key=$contentKey",
+                            "按文件身份复用章节",
                         )
                     }
                 }
@@ -9012,7 +8775,7 @@ private suspend fun openSmbFile(
                         .takeIf { it >= 0 }
                 }.onFailure {
                     logcat(LogPriority.WARN) {
-                        "[Smb] 定位点开图片失败，改从第 1 页开始: ${it.message}"
+                        "[Smb] 定位点开图片失败，改从第 1 页开始: ${it.javaClass.simpleName}"
                     }
                 }.getOrNull()
             } else {
@@ -9025,7 +8788,7 @@ private suspend fun openSmbFile(
                 val siblingDirs = runCatching {
                     SmbBrowse.list(conn, password, seriesRel).filter { it.isDir }
                 }.onFailure {
-                    logcat(LogPriority.WARN) { "[Smb] 卷目录扫描失败: ${it.message}" }
+                    logcat(LogPriority.WARN) { "[Smb] 卷目录扫描失败: ${it.javaClass.simpleName}" }
                 }.getOrDefault(emptyList())
                     .sortedWith { a, b -> a.name.compareToNaturalPinyin(b.name) }
                 // Komiho: 章节号按自然序兜底（s1_01/s2_01 会被抹掉季标记撞成同一个 1.0），见 ChapterNumbering。
@@ -9071,7 +8834,7 @@ private suspend fun openSmbFile(
                 val siblings = runCatching {
                     SmbBrowse.list(conn, password, dirRel).filter { it.isArchive }
                 }.onFailure {
-                    logcat(LogPriority.WARN) { "[Smb] 章节扫描失败，仅打开当前文件: ${it.message}" }
+                    logcat(LogPriority.WARN) { "[Smb] 章节扫描失败，仅打开当前文件: ${it.javaClass.simpleName}" }
                 }.getOrDefault(emptyList())
                 // 当前文件可能不在扫描结果里（扫描失败 / 刚上传），补一条带元信息的占位。
                 val currentSibling = siblings.firstOrNull { it.path == relPath }
@@ -9137,9 +8900,12 @@ private suspend fun openSmbFile(
             "SmbOpen",
             "启动阅读器 manga=$mangaId chapter=$chapterId page=$initialPage",
         )
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId, initialPage))
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (e: Throwable) {
-        eu.kanade.tachiyomi.diagnostic.DiagLog.e("SmbOpen", "打开文件失败 relPath=$relPath", e)
+        eu.kanade.tachiyomi.diagnostic.DiagLog.e("SmbOpen", "打开文件失败 error=${e.javaClass.simpleName}")
         // SY: broken pipe 等服务器断连翻成人话，其余原样。
         val msg = if (smbIsConnectionReset(e)) context.getString(R.string.smb_conn_reset) else e.message
         android.widget.Toast.makeText(
@@ -9539,49 +9305,20 @@ private suspend fun dashboardLocal(
                 .sortedByDescending { it.readAt?.time ?: 0L }
                 .take(limit)
     }
-    val local = Agg()
+    val fileHistory = mutableMapOf(SOURCE_ID_LOCAL to Agg())
     val komgaHistory = mutableMapOf<String, Agg>()
-    val webdav = mutableMapOf<String, Agg>()
-    // SY --> Komiho Phase7: SMB 摘要分桶（smb://<connId>/<relPath> → smb:<connId>）。
-    val smb = mutableMapOf<String, Agg>()
-    // SY <--
-    // Komiho: 115 摘要分桶（115://<connId>/... → 115:<connId>）。
-    val cloud115 = mutableMapOf<String, Agg>()
     val repo = Injekt.get<HistoryRepository>()
-    val conns = WebDavConnectionStore.all()
-    // 本地/WebDAV：同一来源 ID，按 chapterUrl 前缀归类。
+    val sources = DashboardHistorySources(
+        komgaConns, WebDavConnectionStore::all, SmbConnectionStore::all, Cloud115ConnectionStore::all,
+    )
     repo.getHistoryBySourceDetailed(LocalSource.ID).first().forEach { item ->
-        val url = item.chapterUrl
-        when {
-            // 分桶键必须是**当前连接 id**：URL 里可能是合并前的旧 connId，直接用会让
-            // 这批历史落进永不匹配的桶（聚合页/仪表盘看不到）。
-            url.startsWith("smb://") ->
-                SmbConnectionStore.matchConnection(url)?.let {
-                    smb.getOrPut(SOURCE_ID_SMB_PREFIX + it.id) { Agg() }.add(item)
-                }
-            url.startsWith("webdav://") ->
-                WebDavConnectionStore.match(url)?.let {
-                    webdav.getOrPut("webdav:" + it.id) { Agg() }.add(item)
-                }
-            url.startsWith("115://") ->
-                Cloud115ConnectionStore.match(url)?.let {
-                    cloud115.getOrPut(SOURCE_ID_CLOUD115_PREFIX + it.id) { Agg() }.add(item)
-                }
-            url.startsWith("webdav:") -> {
-                // 旧格式 webdav:<URL>（Phase3）：baseUrl 最长前缀匹配连接。
-                val full = WebDavConnectionStore.extractFullUrl(url)
-                conns.filter { full.startsWith(it.baseUrl) }
-                    .maxByOrNull { it.baseUrl.length }
-                    ?.let { webdav.getOrPut("webdav:" + it.id) { Agg() }.add(item) }
-            }
-            else -> local.add(item)
-        }
+        val source = sources.fileSource(item.chapterUrl) ?: return@forEach
+        if (source in query.limits) fileHistory.getOrPut(source) { Agg() }.add(item)
     }
-    // Komga：历史统一挂在 KomgaSource.ID 下（无记录时卡片回落引导语）。
     repo.getHistoryBySourceDetailed(KomgaSource.ID).first().forEach { item ->
         val key = item.chapterUrl.removePrefix(KomgaSource.BOOK_URL_PREFIX)
-        val scope = if ('/' in key) key.substringBefore('/') else komgaConns.singleOrNull()?.readerScope()
-        if (scope != null) komgaHistory.getOrPut(scope) { Agg() }.add(item)
+        val scope = sources.komgaScope(key) ?: return@forEach
+        komgaHistory.getOrPut(scope) { Agg() }.add(item)
     }
     // SY: 封面回退链与历史/书签行同口径（本地文件 → WebDAV 缓存 → SMB 缓存）。
     // 注意：Komga 封面不走 coverOf（需挂起解析 Manga + 鉴权 fetcher），单独在下方 suspend 块处理。
@@ -9598,7 +9335,7 @@ private suspend fun dashboardLocal(
             resolveLocalFile(url)?.let { LocalCoverData(it, runCatching { it.lastModified() }.getOrDefault(0L)) }
                 ?: item.thumbnailUrl?.takeIf { it.isNotBlank() }
                 ?: WebDavCoverCache.coverCachedOnly(context, url)
-                ?: SmbCoverCache.existingCoverFile(context, url)
+                ?: SmbCoverCache.existingCoverFile(context, url, sources.smbOwner(url))
                 // Komiho: 115 只读缓存（不在摘要构建里触发生成，避免把整份历史灌进限流队列）。
                 ?: Cloud115CoverCache.coverCachedOnly(context, url)
         }
@@ -9639,7 +9376,7 @@ private suspend fun dashboardLocal(
         val n = query.limits[key] ?: return@associate key to SourceCardSummary(emptyList())
         if (conn.baseUrl.isBlank()) return@associate key to SourceCardSummary(emptyList())
         val client = KomgaApiClient(conn)
-        val recentHistory = komgaHistory[conn.readerScope()]?.recents(n) { it.chapterUrl.substringAfterLast('/') }.orEmpty()
+        val recentHistory = komgaHistory[client.readerScope]?.recents(n) { it.chapterUrl.substringAfterLast('/') }.orEmpty()
         komgaRows[key] = recentHistory
         positions[key] = recentHistory.mapNotNull { row ->
             val id = row.chapterUrl.substringAfterLast('/')
@@ -9660,7 +9397,7 @@ private suspend fun dashboardLocal(
         }
         key to SourceCardSummary(fallback)
     }
-    val files = (webdav + smb + cloud115 + (SOURCE_ID_LOCAL to local))
+    val files = fileHistory
         .filterKeys { it in query.limits }
         .mapValues { (key, group) -> build(group, query.limits.getValue(key)) }
     DashboardLocal(files + komgaCards, komgaRows, positions)
@@ -9710,6 +9447,9 @@ private suspend fun dashboardRemote(
             return@forEach
         }
         val (series, chapter) = resolved
+        val progress = if (chapter.url == client.bookUrl(book.id)) {
+            journal.recentSnapshot(chapter.url, request, book.readProgress?.page)
+        } else null
         serverRecents += DashboardRecent(
             mangaId = chapter.mangaId,
             chapterId = chapter.id,
@@ -9720,7 +9460,9 @@ private suspend fun dashboardRemote(
             chapterUrl = chapter.url,
             coverModel = dashboardBookCover(client, chapter.mangaId, book.id),
             bookSummary = book,
-            openingPosition = if (chapter.url == client.bookUrl(book.id)) journal.read(chapter.url).localPosition else null,
+            openingPosition = progress?.opening,
+            upload = progress?.upload,
+            checking = progress?.checking,
         )
     }
     firstFailure?.let { cause ->
@@ -9875,8 +9617,8 @@ private fun rememberRemoteRecents(
             row.copy(title = title, totalPages = pages)
         } ?: row
     }
-    val liveSummaries = remote?.takeIf { it.revision == refreshTick }?.books.orEmpty()
-        .mapNotNull(DashboardRecent::bookSummary).associateBy(BookDto::id)
+    val liveRows = remote?.takeIf { it.revision == refreshTick }?.books.orEmpty()
+        .associateBy { it.chapterUrl.substringAfterLast('/') }
     val reconciled = reconcileRecents(
         remote?.books?.takeIf { it.isNotEmpty() }, rows, positions, query.limit,
         remote?.requestedAt?.takeIf { remote.revision != refreshTick },
@@ -9884,12 +9626,14 @@ private fun rememberRemoteRecents(
     ) { row, page -> row.copy(page = page - 1) }
     val items = reconciled.rows.map { row ->
         val id = row.chapterUrl.substringAfterLast('/')
-        val summary = liveSummaries[id]
+        val live = liveRows[id]
+        val summary = live?.bookSummary
         val localRow = rows.firstOrNull { it.chapterUrl.substringAfterLast('/') == id }
         val original = if (localRow != null && localRow.chapterUrl != row.chapterUrl) {
             row.copy(chapterUrl = localRow.chapterUrl, chapterId = localRow.chapterId, mangaId = localRow.mangaId)
         } else row
-        original.copy(bookSummary = summary).atOpeningPosition(positions[id]?.position ?: row.openingPosition, summary?.readProgress?.page)
+        original.copy(bookSummary = summary, upload = live?.upload, checking = live?.checking)
+            .atOpeningPosition(positions[id]?.position ?: row.openingPosition, summary?.readProgress?.page)
     }
     return if (failure != null) DashboardRows(items, failure) { retryTick++ } else DashboardRows(items)
 }
@@ -9976,10 +9720,6 @@ private fun SourceDashboardPane(
         }
     }
     val layout = dashboardLayout(sections.associate { it.source.id to it.rows.items.orEmpty() })
-    val progressUrls = sections.flatMap { section ->
-        val client = section.client ?: return@flatMap emptyList()
-        section.rows.items.orEmpty().map { client.bookUrl(it.chapterUrl.substringAfterLast('/')) }
-    }.toSet()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val downloadKeys = sections.mapNotNull { section ->
         section.client?.let { client ->
@@ -10006,18 +9746,23 @@ private fun SourceDashboardPane(
             }
         }
     }
-    val syncStatuses by androidx.compose.runtime.key(progressJournal, progressUrls) {
-        remember { progressJournal.observeSyncStatus(progressUrls) }.collectAsState(initial = emptyMap())
-    }
-
     @Composable
     fun RecentRow(section: DashboardSection, item: DashboardRecent, featured: Boolean) {
         val statusUrl = section.client?.bookUrl(item.chapterUrl.substringAfterLast('/'))
+        val entry = if (statusUrl == item.chapterUrl) {
+            androidx.compose.runtime.key(progressJournal, statusUrl) {
+                produceState<BookProgress?>(null, lifecycle) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        progressJournal.observeBook(item.chapterUrl).collect { value = it }
+                    }
+                }.value
+            }
+        } else null
         DashboardRecentRow(
             context = context,
             item = item,
             featured = featured,
-            syncStatus = statusUrl?.takeIf { it == item.chapterUrl }?.let(syncStatuses::get),
+            entry = entry,
             offlineLabel = when {
                 section.client != null -> offline[section.client.readerScope to item.chapterUrl.substringAfterLast('/')]
                 section.source.kind == SourceKind.Local -> R.string.dashboard_local_file
@@ -10256,7 +10001,7 @@ private fun DashboardRecentRow(
     context: Context,
     item: DashboardRecent,
     featured: Boolean,
-    syncStatus: KomgaProgressSyncStatus?,
+    entry: BookProgress?,
     offlineLabel: Int?,
     onClick: () -> Unit,
     onReadFromStart: () -> Unit,
@@ -10401,13 +10146,15 @@ private fun DashboardRecentRow(
                     style = label,
                     fontWeight = FontWeight.Medium,
                 )
-                if (item.serverPage != null) {
+                val serverPage = item.visibleServerPage(entry)
+                if (serverPage != null) {
                     Text(
-                        text = composeStringResource(R.string.dashboard_server_page, item.serverPage),
+                        text = composeStringResource(R.string.dashboard_server_page, serverPage),
                         modifier = baseline,
                         style = label,
                     )
                 }
+                val syncStatus = entry?.syncStatus
                 if (syncStatus != null) {
                     Text(
                         text = composeStringResource(
@@ -10540,12 +10287,13 @@ private fun HistoryTabLocal(
             // SY --> Komiho: 封面改走 LocalCoverFetcher（与 Komga 共用缓存池）。
             // 旧的 resolveCoverUri 只认目录，归档/EPUB 一直没封面；现在归档可拆包取首图。
             // WebDAV 章节（无本地文件）→ 读打开时「顺便」生成的封面缓存（无则占位图标，不触发生成）。
-            val coverModel: Any? = remember(file, stat.modified, queryTick) {
+            val smbOwner = SmbConnectionStore.matchIn(smbConns, rep.chapterUrl)
+            val coverModel: Any? = remember(file, stat.modified, queryTick, smbOwner) {
                 file?.let { LocalCoverData(it, stat.modified) }
                     ?: rep.thumbnailUrl?.takeIf { it.isNotBlank() }
                     // SY: WebDAV/SMB 章节（无本地文件）→ 读打开时「顺便」生成的封面缓存（无则占位图标）。
                     ?: WebDavCoverCache.coverCachedOnly(context, rep.chapterUrl)
-                    ?: SmbCoverCache.existingCoverFile(context, rep.chapterUrl)
+                    ?: SmbCoverCache.existingCoverFile(context, rep.chapterUrl, smbOwner)
                     // Komiho: 115 章节同口径（只读缓存，不触发生成）。
                     ?: Cloud115CoverCache.coverCachedOnly(context, rep.chapterUrl)
             }
@@ -10702,7 +10450,7 @@ private fun BookmarksTabLocal(
                         value = withContext(Dispatchers.IO) { resolveLocalFile(first.chapterUrl) }
                     }
                     // 三态：null=判定中（先按可用来画，避免进 tab 时整列表闪一下灰），
-                    // false=文件已删。resumeTick/refreshTick 进 key，删完文件再回来要复查。
+                    // false=文件缺失或不可访问。resumeTick/refreshTick 进 key，删完文件再回来要复查。
                     val fileAvailable by produceState<Boolean?>(
                         initialValue = null,
                         key1 = first.chapterUrl,
@@ -10721,12 +10469,13 @@ private fun BookmarksTabLocal(
                     // SY --> Komiho: 同上，封面走 LocalCoverFetcher（归档也能拆包取首图）；
                     // WebDAV 章节 → 打开时「顺便」生成的封面缓存（resumeTick 在 remember key 里，
                     // 阅读器回来 ON_RESUME 复查时刚生成的封面即可上屏）。
-                    val coverModel: Any? = remember(file, stat.modified, resumeTick) {
+                    val smbOwner = SmbConnectionStore.matchIn(smbConns, first.chapterUrl)
+                    val coverModel: Any? = remember(file, stat.modified, resumeTick, smbOwner) {
                         file?.let { LocalCoverData(it, stat.modified) }
                             ?: first.thumbnailUrl?.takeIf { it.isNotBlank() }
                             // SY: WebDAV/SMB 章节 → 打开时「顺便」生成的封面缓存。
                             ?: WebDavCoverCache.coverCachedOnly(context, first.chapterUrl)
-                            ?: SmbCoverCache.existingCoverFile(context, first.chapterUrl)
+                            ?: SmbCoverCache.existingCoverFile(context, first.chapterUrl, smbOwner)
                             // Komiho: 115 章节同口径。
                             ?: Cloud115CoverCache.coverCachedOnly(context, first.chapterUrl)
                     }
@@ -10739,12 +10488,17 @@ private fun BookmarksTabLocal(
                         ?: composeStringResource(R.string.unknown_file)
                     val isExpanded = expanded.contains(chapterId)
                     val firstPage = bms.minOf { it.page }
+                    val subtitle = pluralStringResource(
+                        R.plurals.bookmarks_count_subtitle, bms.size, first.mangaTitle, bms.size,
+                    )
 
                     LocalFileRow(
                         context = context,
                         title = volumeTitle,
-                        subtitle = composeStringResource(R.string.bookmarks_count_subtitle, first.mangaTitle, bms.size) +
-                            (if (missing) " · 文件已删除" else ""),
+                        // Keep the reason visible even when a long title is ellipsized.
+                        subtitle = if (missing) {
+                            composeStringResource(R.string.local_file_unavailable) + " · " + subtitle
+                        } else subtitle,
                         sourceBadge = chapterSourceLabel(first.chapterUrl, webDavConns, smbConns, cloud115Conns),
                         enabled = !missing,
                         fileSize = stat.size,
@@ -10950,6 +10704,7 @@ private fun Cloud115BrowsePaneMini(
 
     val currentCid = trail.lastOrNull()?.first ?: conn.rootCid
     val currentLabel = trail.lastOrNull()?.second ?: conn.displayName()
+    var status by remember(conn.id, currentCid, reloadTick) { mutableStateOf<Cloud115Page.Status?>(null) }
 
     // 历史/书签「打开文件位置」：cid 在当前栈里就回退到它，否则直接定位。
     LaunchedEffect(navRequest) {
@@ -10965,9 +10720,10 @@ private fun Cloud115BrowsePaneMini(
         loading = true
         error = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { Cloud115Api.listBlocking(conn.id, currentCid) }
+            runCatching { Cloud115Api.listDirectory(conn.id, currentCid) }
         }
         result.onSuccess { page ->
+            status = page.status
             entries = page.entries.sortedWith(
                 compareByDescending<Cloud115Entry> { it.isDir }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
@@ -11009,7 +10765,8 @@ private fun Cloud115BrowsePaneMini(
                 modifier = Modifier.padding(16.dp),
             )
         }
-        if (entries.isEmpty() && !loading && error == null) {
+        Cloud115Notice(status) { reloadTick++ }
+        if (entries.isEmpty() && !loading && error == null && status == Cloud115Page.Status.Complete) {
             Box(
                 Modifier.fillMaxWidth().padding(32.dp),
                 contentAlignment = Alignment.Center,
@@ -11021,11 +10778,11 @@ private fun Cloud115BrowsePaneMini(
             }
         }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(entries, key = { it.fid.ifBlank { it.pickCode + it.name } }) { entry ->
+            items(entries, key = { it.browseKey }) { entry ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
+                        .clickable(enabled = !entry.missingTarget) {
                             when {
                                 entry.isDir -> trail = trail + (entry.fid to entry.name)
                                 entry.isArchive -> onOpenFile(entry, currentLabel)
@@ -11067,7 +10824,9 @@ private fun Cloud115BrowsePaneMini(
                             )
                         }
                     }
-                    if (entry.isArchive) {
+                    if (entry.missingTarget) {
+                        Text(composeStringResource(R.string.cloud115_unavailable), style = MaterialTheme.typography.labelSmall)
+                    } else if (entry.isArchive) {
                         Icon(
                             Icons.Filled.ChevronRight,
                             contentDescription = null,
@@ -11077,6 +10836,15 @@ private fun Cloud115BrowsePaneMini(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Cloud115Notice(status: Cloud115Page.Status?, retry: () -> Unit) {
+    when (status) {
+        Cloud115Page.Status.Incomplete -> FileSearchNotice(composeStringResource(R.string.cloud115_partial), retry)
+        Cloud115Page.Status.LimitReached -> FileSearchNotice(composeStringResource(R.string.cloud115_limit), null)
+        else -> Unit
     }
 }
 
@@ -11113,13 +10881,8 @@ private fun Cloud115BrowsePane(
     var showCover by remember { mutableStateOf(prefs.smbBrowseShowCover.get()) }
     var showOptions by remember { mutableStateOf(false) }
 
-    var searchQuery by remember { mutableStateOf("") }
-    var searchActive by remember { mutableStateOf(false) }
-    val searchResults = remember { mutableStateListOf<Cloud115Entry>() }
-    var searchScanning by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
+    val search = remember { FileBrowserSearch() }
     var searchTick by remember { mutableIntStateOf(0) }
-    val searchFocus = remember { FocusRequester() }
 
     // 名字也进 key：连接改名后重新进来，面包屑首项要跟着变（只依赖 id 会一直是旧名）。
     val rootLabel = remember(conn.id, conn.name) { conn.displayName() }
@@ -11179,16 +10942,20 @@ private fun Cloud115BrowsePane(
         )
     }
 
-    var entries by remember { mutableStateOf<List<Cloud115Entry>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableIntStateOf(0) }
+    val progressLifecycle = LocalLifecycleOwner.current.lifecycle
+    var directory by remember(conn.id, dirCid, retryTick) { mutableStateOf<Cloud115Page?>(null) }
+    val entries = directory?.entries.orEmpty()
+    var loading by remember(conn.id, dirCid, retryTick) { mutableStateOf(true) }
+    var errorText by remember(conn.id, dirCid, retryTick) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(dirCid, retryTick) {
-        loading = true
-        errorText = null
+    LaunchedEffect(conn.id, dirCid, retryTick) {
         try {
-            entries = withContext(Dispatchers.IO) { Cloud115Api.listBlocking(conn.id, dirCid).entries }
+            directory = withContext(Dispatchers.IO) {
+                Cloud115Api.listDirectory(conn.id, dirCid) {
+                    progressLifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -11211,13 +10978,12 @@ private fun Cloud115BrowsePane(
     }
 
     // 归档阅读进度（62/166）：size/mtime 来自列表，零额外请求。
-    val progressLifecycle = LocalLifecycleOwner.current.lifecycle
     val fileProgress by produceState<Map<String, tachiyomi.domain.chapter.model.ChapterProgress>>(
         initialValue = emptyMap(),
         key1 = entries,
         key2 = dirCid,
     ) {
-        val queries = entries.filter { !it.isDir && it.isArchive }.map {
+        val queries = entries.filter { it.isArchive && !it.missingTarget }.map {
             FileProgressQuery(
                 name = it.name,
                 size = it.size,
@@ -11255,25 +11021,25 @@ private fun Cloud115BrowsePane(
 
     // 搜索走官方接口 `/open/ufile/search`（在**当前目录下递归**搜，cid = 当前目录）。
     // 不做本地扫描：115 的搜索接口就是为这个场景做的，扫目录既慢又容易撞 770004。
-    LaunchedEffect(searchActive, searchQuery, searchTick, dirCid) {
-        if (searchActive && searchQuery.isNotBlank()) {
-            delay(400) // 输入防抖
-            if (!(searchActive && searchQuery.isNotBlank())) return@LaunchedEffect
-            searchScanning = true
-            searchError = null
-            searchResults.clear()
-            val result = withContext(Dispatchers.IO) {
-                runCatching { Cloud115Api.searchBlocking(conn.id, searchQuery, dirCid) }
-            }
-            result.onSuccess { list -> searchResults.addAll(list) }
-                .onFailure { e ->
-                    searchError = e.message ?: dirBrowseFailed
-                    logcat(LogPriority.WARN) { "[Cloud115搜索] 失败: ${e.message}" }
+    val term = search.query.takeIf { search.filtering }
+    var searchPage by remember(conn.id, dirCid, term, searchTick) { mutableStateOf<Cloud115Page?>(null) }
+    val searchResults = searchPage?.entries.orEmpty()
+    var searchScanning by remember(conn.id, dirCid, term, searchTick) { mutableStateOf(term != null) }
+    var searchError by remember(conn.id, dirCid, term, searchTick) { mutableStateOf<String?>(null) }
+    LaunchedEffect(conn.id, dirCid, term, searchTick) {
+        if (term == null) return@LaunchedEffect
+        delay(400)
+        try {
+            searchPage = withContext(Dispatchers.IO) {
+                Cloud115Api.search(conn.id, term, dirCid) {
+                    progressLifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
                 }
-            searchScanning = false
-        } else {
-            searchResults.clear()
-            searchError = null
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            searchError = failure.message ?: dirBrowseFailed
+        } finally {
             searchScanning = false
         }
     }
@@ -11298,20 +11064,17 @@ private fun Cloud115BrowsePane(
             e.isArchive -> onOpenFile(e, "")
             else -> android.widget.Toast.makeText(context, unsupportedTip, android.widget.Toast.LENGTH_SHORT).show()
         }
-        searchActive = false
-        searchQuery = ""
+        if (e.isDir) search.close()
     }
 
     val visible = remember(entries, sort) {
         entries.sortedWith(cloud115EntryComparator(sort))
     }
     // 有关键词 = 搜索模式（结果来自接口，已含子目录）；否则显示当前目录。
-    val isSearching = searchActive && searchQuery.isNotBlank()
-    // 搜索结果同样按 Tune 里的排序规则展示（接口返回顺序不保证）。
-    // 注意**不能**包 remember：searchResults 是 SnapshotStateList，add 只改内容不改引用，
-    // 以它为 key 的 remember 永远不失效，列表会停在第一次（通常还是空）的快照上。
+    val isSearching = term != null
+    val status = (if (isSearching) searchPage else directory)?.status
     val displayList = if (isSearching) {
-        searchResults.sortedWith(cloud115EntryComparator(sort))
+        remember(searchResults, sort) { searchResults.sortedWith(cloud115EntryComparator(sort)) }
     } else {
         visible
     }
@@ -11319,48 +11082,12 @@ private fun Cloud115BrowsePane(
         onSearchItemOpen
     } else { e ->
         onItemOpen(e)
-        if (searchActive) {
-            searchActive = false
-            searchQuery = ""
-        }
+        if (search.active && e.isDir) search.close()
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (searchActive) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowBack,
-                        contentDescription = composeStringResource(R.string.cd_close_search),
-                    )
-                }
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.weight(1f).focusRequester(searchFocus),
-                    placeholder = { Text(composeStringResource(R.string.search_current_dir_hint)) },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp))
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchActive = false; searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = composeStringResource(R.string.cd_close_search),
-                                )
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                )
-            }
-            // 接口搜索本身就在当前目录下递归，不需要「搜索下级目录」开关。
-            LaunchedEffect(searchActive) { if (searchActive) searchFocus.requestFocus() }
+        if (search.active) {
+            FileSearchField(search, alwaysRecursive = true)
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
@@ -11390,7 +11117,7 @@ private fun Cloud115BrowsePane(
                         }
                     }
                 }
-                IconButton(onClick = { searchActive = true }) {
+                IconButton(onClick = { search.active = true }) {
                     Icon(Icons.Filled.Search, contentDescription = composeStringResource(R.string.cd_search))
                 }
                 IconButton(onClick = { showOptions = true }) {
@@ -11399,6 +11126,9 @@ private fun Cloud115BrowsePane(
             }
         }
 
+        Cloud115Notice(status) {
+            if (isSearching) searchTick++ else retryTick++
+        }
         if (isSearching && searchScanning) {
             if (EinkMotion.isAnimationOff) {
                 LinearProgressIndicator(progress = { 0.25f }, modifier = Modifier.fillMaxWidth())
@@ -11422,7 +11152,7 @@ private fun Cloud115BrowsePane(
                     )
                 }
             }
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            !isSearching && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CombinedCircularProgressIndicator(progress = { 0f }, reducedMotion = EinkMotion.isAnimationOff)
                     Spacer(Modifier.height(12.dp))
@@ -11434,12 +11164,12 @@ private fun Cloud115BrowsePane(
                 }
             }
             // 搜索失败与目录加载失败分开提示：搜索失败不该显示「目录加载失败」。
-            errorText != null || (isSearching && searchError != null) -> Column(
+            (if (isSearching) searchError else errorText) != null -> Column(
                 Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    composeStringResource(R.string.load_failed, (searchError ?: errorText).orEmpty()),
+                    composeStringResource(R.string.load_failed, (if (isSearching) searchError else errorText).orEmpty()),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -11451,6 +11181,7 @@ private fun Cloud115BrowsePane(
                     Text(composeStringResource(R.string.retry))
                 }
             }
+            displayList.isEmpty() && status == Cloud115Page.Status.Incomplete -> Unit
             displayList.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = if (isSearching) {
@@ -11462,8 +11193,11 @@ private fun Cloud115BrowsePane(
                 )
             }
             displayMode == LibraryDisplayMode.List -> {
-                LazyColumn(state = browseListState, modifier = Modifier.fillMaxSize()) {
-                    items(displayList, key = { it.fid.ifBlank { it.pickCode + it.name } }) { e ->
+                LazyColumn(
+                    state = if (search.filtering) search.listState() else browseListState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(displayList, key = { it.browseKey }) { e ->
                         Cloud115FileRow(
                             conn = conn,
                             entry = e,
@@ -11471,7 +11205,7 @@ private fun Cloud115BrowsePane(
                             // 这样封面缓存键和章节键严格对齐。
                             parentCid = e.parentCid.ifBlank { dirCid },
                             showCover = showCover,
-                            progressText = listProgressLabel(fileProgress[e.name], readLabel),
+                            progressText = listProgressLabel(if (isSearching) null else fileProgress[e.name], readLabel),
                             onOpen = { onOpenItem(e) },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -11489,21 +11223,21 @@ private fun Cloud115BrowsePane(
                     GridCells.Adaptive(minSize = adaptiveMin)
                 }
                 LazyVerticalGrid(
-                    state = browseGridState,
+                    state = if (search.filtering) search.gridState() else browseGridState,
                     columns = cells,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(hSpace),
                     verticalArrangement = Arrangement.spacedBy(vSpace),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(displayList, key = { it.fid.ifBlank { it.pickCode + it.name } }) { e ->
+                    items(displayList, key = { it.browseKey }) { e ->
                         Cloud115GridItem(
                             conn = conn,
                             entry = e,
                             parentCid = e.parentCid.ifBlank { dirCid },
                             showCover = showCover,
                             titleInside = isCompact,
-                            progressText = gridProgressLabel(fileProgress[e.name], readLabel),
+                            progressText = gridProgressLabel(if (isSearching) null else fileProgress[e.name], readLabel),
                             onClick = { onOpenItem(e) },
                         )
                     }
@@ -11547,7 +11281,12 @@ private fun Cloud115FileRow(
     progressText: String? = null,
     onOpen: () -> Unit,
 ) {
-    FileListRow(name = entry.name, clickable = true, progressText = progressText, onOpen = onOpen) {
+    FileListRow(
+        name = entry.name,
+        clickable = !entry.missingTarget,
+        progressText = if (entry.missingTarget) composeStringResource(R.string.cloud115_unavailable) else progressText,
+        onOpen = onOpen,
+    ) {
         Cloud115CoverThumb(
             conn = conn,
             entry = entry,
@@ -11569,14 +11308,14 @@ private fun Cloud115GridItem(
     titleInside: Boolean = false,
     onClick: () -> Unit,
 ) {
-    if (!showCover) {
+    if (!showCover || entry.missingTarget) {
         FileGridCell(
             name = entry.name,
             icon = fileKindIcon(entry.isDir, entry.isArchive),
             iconTint = fileKindTint(entry.isDir, entry.isArchive),
             iconSize = 56.dp,
-            clickable = true,
-            progressText = progressText,
+            clickable = !entry.missingTarget,
+            progressText = if (entry.missingTarget) composeStringResource(R.string.cloud115_unavailable) else progressText,
             onClick = onClick,
         )
         return

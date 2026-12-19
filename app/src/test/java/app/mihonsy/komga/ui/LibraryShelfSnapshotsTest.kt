@@ -34,6 +34,27 @@ class LibraryShelfSnapshotsTest {
     }
 
     @Test
+    fun repeatedOversizedRefreshCannotMakeAnOlderDiskCopyCurrent() = runTest {
+        val disk = TabSnapshotDisk(folder)
+        val cache = TabDataCache<String, List<SeriesDto>>(this, 2)
+        val client = mockk<KomgaApiClient>()
+        val query = LibraryShelfQuery("alice", "A", null, null, "name,asc", "name,asc", ReadFilter.All)
+        val old = listOf(SeriesDto("1", "Saved"))
+        val huge = listOf(SeriesDto("2", "X".repeat(4 * 1024 * 1024)))
+        coEvery { client.getSeries(libraryId = "A", page = 0, size = 200, sort = "name,asc") } returnsMany
+            listOf(old, huge, huge, old).map { PageableDto(it, totalElements = 1, totalPages = 1) }
+        assertEquals(old, query.load(cache, disk, client, 0))
+        val large = query.load(cache, disk, client, 1)
+        assertEquals("2", large.single().id)
+        assertSame(large, query.load(cache, disk, client, 2))
+        val cold = TabDataCache<String, List<SeriesDto>>(this, 2)
+        assertEquals(old, query.restore(cold, disk, 0))
+        assertNull(cold.current(query.key(), 0))
+        assertEquals(old, query.load(cold, disk, client, 0))
+        coVerify(exactly = 4) { client.getSeries(libraryId = "A", page = 0, size = 200, sort = "name,asc") }
+    }
+
+    @Test
     fun coldShelfRestoresOnlyCompletedPagesForTheSameQueryAndAccount() = runTest {
         val disk = TabSnapshotDisk(folder)
         val cache = TabDataCache<String, List<SeriesDto>>(this, 2)
@@ -138,6 +159,20 @@ class LibraryShelfSnapshotsTest {
         assertSame(snapshot, query.load(shelf, disk, client, 1))
         coVerify(exactly = 2) { client.getLibraries() }
         coVerify(exactly = 2) { client.getSeries(libraryId = "B", page = 0, size = 200, sort = "name,asc") }
+
+        folder.listFiles()!!.forEach { assertTrue(it.setLastModified(10_000L)) }
+        val nextDirectory = TabDataCache<String, List<LibraryDto>>(this, 1)
+        val nextShelf = TabDataCache<String, List<SeriesDto>>(this, 2)
+        assertEquals(libraries, restoreLibraryDirectory(nextDirectory, disk, "alice", 0))
+        val retained = query.restore(nextShelf, disk, 0)
+        assertEquals(series, retained)
+        assertNull(nextDirectory.current("alice", 0))
+        assertNull(nextShelf.current(query.key(), 0))
+        assertEquals(libraries, loadLibraryDirectory(nextDirectory, disk, client, 0))
+        assertSame(retained, query.load(nextShelf, disk, client, 0))
+        assertTrue(folder.listFiles()!!.all { isShelfSnapshotFresh(it.lastModified()) })
+        coVerify(exactly = 3) { client.getLibraries() }
+        coVerify(exactly = 3) { client.getSeries(libraryId = "B", page = 0, size = 200, sort = "name,asc") }
     }
 
     @Test

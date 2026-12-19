@@ -31,6 +31,7 @@ import coil3.BitmapImage
 import coil3.dispose
 import coil3.imageLoader
 import coil3.request.CachePolicy
+import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
@@ -85,6 +86,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     // enhancement applies everywhere.
 
     private var pageView: View? = null
+    private val decode = ReaderImageRequest()
 
     private var config: Config? = null
 
@@ -111,6 +113,20 @@ open class ReaderPageImageView @JvmOverloads constructor(
      */
     val imageSHeight: Int
         get() = (pageView as? SubsamplingScaleImageView)?.sHeight ?: 0
+
+    internal val imageSWidth: Int
+        get() = (pageView as? SubsamplingScaleImageView)?.sWidth ?: 0
+
+    internal val imageMinScale: Float
+        get() = (pageView as? SubsamplingScaleImageView)?.minScale ?: 0f
+
+    /** Read the source-space center only while a zoomed image owns the gesture. */
+    internal fun zoomedCenter(): ZoomedCenter? {
+        val image = pageView as? SubsamplingScaleImageView ?: return null
+        if (!image.isReady || image.scale <= image.minScale) return null
+        val center = image.center ?: return null
+        return ZoomedCenter(center.x, center.y, image.scale)
+    }
 
     // Komiho: 双击缩放的运行期状态。
     // `Config` 是图片加载那一刻的快照，改设置后不重新加载就不会变 —— 而点击翻页的
@@ -293,6 +309,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
         setNonAnimatedImage(ImageSource.provider(provider).region(Rect(region)), config)
     }
 
+    /** Unlike a cached drawable, this original-size page belongs only to this holder. */
+    protected fun setOriginalScan(bitmap: Bitmap, config: Config): Boolean {
+        if (discarded) return false
+        this.config = config
+        enhanceStatusView?.visibility = View.GONE
+        showStartedAt = android.os.SystemClock.uptimeMillis()
+        showKind = "original"
+        prepareNonAnimatedImageView()
+        setNonAnimatedImage(bitmap, config)
+        return true
+    }
+
     fun setImage(drawable: Drawable, config: Config) {
         this.config = config
         // MihonSY: hide any leftover enhancement status from the previous image.
@@ -329,6 +357,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private var ownsTiles = false
+    private var ownsOriginalScan = false
     private var discarded = false
 
     internal val tiledPortrait: Boolean
@@ -340,11 +369,17 @@ open class ReaderPageImageView @JvmOverloads constructor(
     // A discarded pager item is never reused. Silence its late ready/error callbacks,
     // including when another holder already displays the same physical page.
     internal fun releaseFinishedTiles() {
+        if (discarded) return
         discarded = true
+        decode.cancel()
+        (pageView as? AppCompatImageView)?.dispose()
         val image = pageView as? SubsamplingScaleImageView ?: return
         image.setOnImageEventListener(null)
         if (!ownsTiles) return
-        if (image.isImageLoaded) {
+        if (ownsOriginalScan) {
+            // No tile decoder lock or shared cache entry, including while zoomed.
+            image.recycle()
+        } else if (image.isImageLoaded) {
             if (image.scale <= image.minScale) image.recycle()
         } else {
             // Avoid blocking the UI on an in-flight decoder lock. A detached View
@@ -362,8 +397,12 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun recycle() = pageView?.let {
+        decode.cancel()
         when (it) {
-            is SubsamplingScaleImageView -> it.recycle()
+            is SubsamplingScaleImageView -> {
+                it.setOnImageEventListener(null)
+                it.recycle()
+            }
             is AppCompatImageView -> it.dispose()
         }
         it.isVisible = false
@@ -522,7 +561,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private fun prepareNonAnimatedImageView() {
+        decode.cancel()
         if (pageView is SubsamplingScaleImageView) return
+        (pageView as? AppCompatImageView)?.dispose()
         removeView(pageView)
 
         pageView = if (isWebtoon) {
@@ -591,7 +632,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
         )
 
         ownsTiles = false
+        ownsOriginalScan = data is Bitmap
         when (data) {
+            is Bitmap -> {
+                ownsTiles = true
+                setImage(ImageSource.bitmap(data))
+                isVisible = true
+            }
             is ImageSource -> {
                 ownsTiles = true
                 setHardwareConfig(false)
@@ -628,14 +675,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 // 滤镜静默失效。13+ 由显示层 shader 做，不需要为它改解码路径。
                 val gammaNeedsDecode = ToneCurveLut.appliesAtDecode() &&
                     preferences.gammaValueOrNull() != null
-                val enhancementOn = (
-                    preferences.enhancementMode.get() != 0 ||
-                        einkGrayOn ||
-                        config.cropBordersAggressive ||
-                        gammaNeedsDecode
-                    ) &&
-                    isStandardImageStream(data)
-                if (!enhancementOn) {
+                val processing = readerImageProcessing(
+                    data,
+                    preferences.enhancementMode.get(),
+                    preferences.denoiseLevel.get(),
+                    this@ReaderPageImageView.skipEnhance,
+                    needsFilters = einkGrayOn || config.cropBordersAggressive || gammaNeedsDecode,
+                )
+                if (processing == ReaderImageProcessing.DIRECT) {
                     val einkActive = Injekt.get<UiPreferences>().isEinkModeActive
                     ownsTiles = einkActive
                     setHardwareConfig(!einkActive && ImageUtil.canUseHardwareBitmap(data))
@@ -683,17 +730,20 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 }
 
                 val startTime = android.os.SystemClock.uptimeMillis()
+                val enhance = processing == ReaderImageProcessing.ENHANCE
                 eu.kanade.tachiyomi.diagnostic.DiagLog.d(
                     "KomihoPageShow",
-                    "page=$pageIndex engine=coil type=$detectedType enhanced=${preferences.enhancementMode.get() != 0 && !this@ReaderPageImageView.skipEnhance}",
+                    "page=$pageIndex engine=coil type=$detectedType enhanced=$enhance",
                 )
-                ImageRequest.Builder(context)
+                // This target is a callback, so Coil cannot tie it to the recycled view.
+                val token = decode.token
+                val request = ImageRequest.Builder(context)
                     .data(data)
                     .memoryCachePolicy(CachePolicy.DISABLED)
                     .diskCachePolicy(CachePolicy.DISABLED)
                     // Komiho: enhanced 只表达「真增强」。E-Ink 灰阶化开启时也要走这条链，
                     // 但不能因此把解码目标抬到 2048 再回缩 —— 那是白跑一趟高分辨率解码。
-                    .enhanced(preferences.enhancementMode.get() != 0 && !this@ReaderPageImageView.skipEnhance)
+                    .enhanced(enhance)
                     .customDecoder(true)
                     // Komiho: webtoon 原始尺寸模式（1:1 显示）不下调 AI 面积回缩 ——
                     // 没有缩小就没有摩尔纹，回缩只会丢细节。
@@ -701,7 +751,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     // Komiho 诊断：带上页号（prewarm 保持默认 false → 日志里显示 holder#N）。
                     .pageIndex(this@ReaderPageImageView.pageIndex)
                     .target(
-                        onSuccess = { result ->
+                        onSuccess = success@{ result ->
+                            if (!decode.complete(token)) return@success
                             val image = result as BitmapImage
                             setImage(ImageSource.bitmap(image.bitmap))
                             isVisible = true
@@ -751,7 +802,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
                         },
                     )
                     .listener(
-                        onError = { _, _ ->
+                        onError = failure@{ _, _ ->
+                            if (!decode.complete(token)) return@failure
                             onImageLoadError(null)
                             // Komiho (2026-10-13): 失败也要回执——否则 holder 的补算在飞标记
                             // 永远不释放，之后真需要补算时会被自己挡住。
@@ -769,7 +821,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     .cropBordersAggressive(config.cropBordersAggressive)
                     .crossfade(false)
                     .build()
-                    .let(context.imageLoader::enqueue)
+                decode.track(token, context.imageLoader.enqueue(request))
             }
             else -> {
                 throw IllegalArgumentException("Not implemented for class ${data::class.simpleName}")
@@ -778,7 +830,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private fun prepareAnimatedImageView() {
+        decode.cancel()
         if (pageView is AppCompatImageView) return
+        (pageView as? SubsamplingScaleImageView)?.setOnImageEventListener(null)
         removeView(pageView)
 
         pageView = if (isWebtoon) {
@@ -905,6 +959,50 @@ private const val MAX_ZOOM_SCALE = 5F
  */
 private const val SPREAD_MIN_RATIO = 1.4F
 private const val SPREAD_MAX_RATIO = 1.55F
+
+/** Main-thread ownership of the callback target. A holder can be reused for
+ * another book at the same page index before a previous decode finishes. */
+internal class ReaderImageRequest {
+    private var pending: Disposable? = null
+    var token = 0L
+        private set
+
+    fun cancel() {
+        token++
+        val old = pending
+        pending = null
+        old?.dispose()
+    }
+
+    fun track(owner: Long, handle: Disposable) {
+        // Enqueue may complete synchronously before it returns the handle.
+        if (token == owner) pending = handle else handle.dispose()
+    }
+
+    fun complete(owner: Long): Boolean {
+        if (token != owner) return false
+        token++
+        pending = null
+        return true
+    }
+}
+
+internal enum class ReaderImageProcessing { DIRECT, FILTERS_ONLY, ENHANCE }
+
+/** Denoising uses the same decoder hook as upscaling, even with upscaling off.
+ * Grayscale, gamma and cropping alone must not turn on the more expensive pass. */
+internal fun readerImageProcessing(
+    source: BufferedSource,
+    mode: Int,
+    denoiseLevel: Int,
+    skipEnhance: Boolean,
+    needsFilters: Boolean,
+): ReaderImageProcessing {
+    val enhance = !skipEnhance && (mode != 0 || denoiseLevel != 0)
+    if (!enhance && mode == 0 && !needsFilters) return ReaderImageProcessing.DIRECT
+    if (!isStandardImageStream(source)) return ReaderImageProcessing.DIRECT
+    return if (enhance) ReaderImageProcessing.ENHANCE else ReaderImageProcessing.FILTERS_ONLY
+}
 
 /**
  * MihonSY: true when the stream begins with a known image magic number

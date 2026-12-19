@@ -12,7 +12,7 @@ from qa_komga import png
 @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
 class ChartTest(unittest.TestCase):
     def test_split_scan_half_is_independent_of_page_and_edition(self):
-        with patch.object(qa_komga, "scans", {"25-1": "wide"}), patch.object(qa_komga, "SCAN_SCALE", 3):
+        with patch.object(qa_komga, "scans", {"25-1": qa_komga.Scan("wide", 3)}):
             spread = qa_komga.scan_jpeg("25-1", 8, 2)
         for x, half, other in ((0, "left", "right"), (576, "right", "left")):
             frame = subprocess.check_output(

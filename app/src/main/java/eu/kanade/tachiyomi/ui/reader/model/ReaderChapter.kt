@@ -34,7 +34,7 @@ data class ReaderChapter(val chapter: Chapter) {
         references--
         if (references == 0) {
             if (pageLoader != null) {
-                logcat { "Recycling chapter ${chapter.name}" }
+                logcat { "Recycling chapter" }
             }
             pageLoader?.recycle()
             pageLoader = null

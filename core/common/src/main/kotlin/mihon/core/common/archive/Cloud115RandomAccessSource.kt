@@ -312,7 +312,7 @@ class Cloud115RandomAccessSource(
         val file = fallbackFile(dir, ext)
         if (file.exists() && file.length() > 0L) {
             file.setLastModified(System.currentTimeMillis())
-            logcat(LogPriority.DEBUG) { "[Cloud115] 命中整本缓存，跳过下载: ${file.name}" }
+            logcat(LogPriority.DEBUG) { "[Cloud115] 命中整本缓存，跳过下载" }
             return file
         }
         enforceCacheBudget(dir, keepName = file.name)
@@ -330,7 +330,7 @@ class Cloud115RandomAccessSource(
             currentCall = null
         }
         enforceCacheBudget(dir, keepName = file.name)
-        logcat(LogPriority.DEBUG) { "[Cloud115] 整本缓存完成: ${file.name} (${file.length()} B)" }
+        logcat(LogPriority.DEBUG) { "[Cloud115] 整本缓存完成 (${file.length()} B)" }
         return file
     }
 
@@ -347,7 +347,7 @@ class Cloud115RandomAccessSource(
                 val len = victim.length()
                 if (victim.delete()) {
                     sum -= len
-                    logcat(LogPriority.DEBUG) { "[Cloud115] 磁盘缓存超限，淘汰: ${victim.name} ($len B)" }
+                    logcat(LogPriority.DEBUG) { "[Cloud115] 磁盘缓存超限，淘汰 ($len B)" }
                 }
             }
     }
@@ -419,7 +419,7 @@ class Cloud115RandomAccessSource(
             chunks.clear()
             cachedBytes = 0
         }
-        logcat(LogPriority.DEBUG) { "[Cloud115] 直链失效，重新取链（$pickCode）" }
+        logcat(LogPriority.DEBUG) { "[Cloud115] 直链失效，重新取链" }
     }
 
     private fun newRequestBuilder(): Request.Builder {

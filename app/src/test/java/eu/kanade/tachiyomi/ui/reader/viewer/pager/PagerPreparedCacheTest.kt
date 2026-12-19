@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.pager
 
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -7,9 +8,28 @@ import okio.Buffer
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class PagerPreparedCacheTest {
+    @Test
+    fun liveTilesSurviveLruEvictionButNotNewSettingsOrReplacementImages() {
+        val cache = PagerPreparedCache(enhancementKey = { "same" })
+        val scans = List(5) { ReaderPage(it).apply { status = Page.State.Ready } }
+        val page = scans[1]
+        val rendered = cache.key(page, null)
+        scans.forEach { cache.put(cache.key(it, null), preparedPage("same")) }
+        assertNull(cache.get(rendered))
+        assertTrue(cache.matchesDisplayedScan(page, rendered, "same"))
+        assertFalse(cache.matchesDisplayedScan(page, rendered, "crop"))
+        assertFalse(cache.matchesDisplayedScan(page, cache.key(page, scans[2]), "same"))
+        page.status = Page.State.Queue
+        assertFalse(cache.matchesDisplayedScan(page, rendered, "same"))
+        page.resetForReplacement()
+        page.status = Page.State.Ready
+        assertFalse(cache.matchesDisplayedScan(page, rendered, "same"))
+    }
+
     @Test
     fun replacingEitherPageSeparatesCachedAndInFlightImagesAtTheSameUrl() = runTest {
         val cache = PagerPreparedCache(enhancementKey = { "same" })
