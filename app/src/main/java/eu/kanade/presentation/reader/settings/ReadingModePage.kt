@@ -89,37 +89,8 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
             item {
                 Column {
                     ScopeSelector(scope, names.book.orEmpty(), names.series.orEmpty()) { scope = it }
-                    ReaderOptionRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
-                        ReadingMode.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReadingMode.DEFAULT }.forEach { mode ->
-                            ReaderOption(
-                                selected = mode == readingMode,
-                                onClick = { screenModel.setModeAt(scope, mode) },
-                                label = {
-                                    Text(if (mode == ReadingMode.DEFAULT) {
-                                        inheritanceLabel(scope, readingModeLabel(inheritedMode).takeIf { mode == readingMode })
-                                    } else {
-                                        readingModeLabel(mode)
-                                    })
-                                },
-                            )
-                        }
-                    }
-
-                    ReaderOptionRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
-                        ReaderOrientation.entries.filter { scope != ReaderSettingScope.GLOBAL || it != ReaderOrientation.DEFAULT }.forEach { option ->
-                            ReaderOption(
-                                selected = option == orientation,
-                                onClick = { screenModel.setOrientationAt(scope, option) },
-                                label = {
-                                    Text(if (option == ReaderOrientation.DEFAULT) {
-                                        inheritanceLabel(scope, stringResource(inheritedOrientation.stringRes).takeIf { option == orientation })
-                                    } else {
-                                        stringResource(option.stringRes)
-                                    })
-                                },
-                            )
-                        }
-                    }
+                    ReadingModeOptions(scope, readingMode, inheritedMode) { screenModel.setModeAt(scope, it) }
+                    RotationOptions(scope, orientation, inheritedOrientation) { screenModel.setOrientationAt(scope, it) }
                 }
             }
             stickyHeader {
@@ -155,6 +126,65 @@ internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel)
                     }
                 }
             }
+        }
+    }
+}
+
+// Both the full settings sheet and the optional toolbar shortcuts use the
+// same wrapping, single-selection controls. The shortcuts stage changes until
+// Apply and keep the one-tap inheritance action when there is an override.
+@Composable
+internal fun ReadingModeOptions(
+    scope: ReaderSettingScope,
+    selected: ReadingMode,
+    inherited: ReadingMode,
+    showDefault: Boolean = true,
+    onSelect: (ReadingMode) -> Unit,
+) {
+    ReaderOptionRow(MR.strings.pref_category_reading_mode, Modifier.selectableGroup()) {
+        for (mode in ReadingMode.entries) {
+            if (mode == ReadingMode.DEFAULT && (!showDefault || scope == ReaderSettingScope.GLOBAL)) continue
+            ReaderOption(
+                selected = mode == selected,
+                onClick = { onSelect(mode) },
+                label = {
+                    Text(
+                        if (mode == ReadingMode.DEFAULT) {
+                            inheritanceLabel(scope, readingModeLabel(inherited).takeIf { mode == selected })
+                        } else {
+                            readingModeLabel(mode)
+                        },
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun RotationOptions(
+    scope: ReaderSettingScope,
+    selected: ReaderOrientation,
+    inherited: ReaderOrientation,
+    showDefault: Boolean = true,
+    onSelect: (ReaderOrientation) -> Unit,
+) {
+    ReaderOptionRow(MR.strings.rotation_type, Modifier.selectableGroup()) {
+        for (option in ReaderOrientation.entries) {
+            if (option == ReaderOrientation.DEFAULT && (!showDefault || scope == ReaderSettingScope.GLOBAL)) continue
+            ReaderOption(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                label = {
+                    Text(
+                        if (option == ReaderOrientation.DEFAULT) {
+                            inheritanceLabel(scope, stringResource(inherited.stringRes).takeIf { option == selected })
+                        } else {
+                            stringResource(option.stringRes)
+                        },
+                    )
+                },
+            )
         }
     }
 }

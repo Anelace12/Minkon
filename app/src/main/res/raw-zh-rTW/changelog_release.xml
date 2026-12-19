@@ -11,6 +11,7 @@
         <changelogtext>檔案搜尋可清空關鍵字或按返回鍵離開。部分目錄無法讀取時，已找到的檔案仍可開啟。</changelogtext>
         <changelogtext>電子紙閱讀大型單頁掃描圖時，記憶體充足的裝置可預先準備更多相鄰頁面。修正條漫換版、重試和單獨使用降噪的問題。</changelogtext>
         <changelogtext>修正反覆開啟並退出漫畫後，舊閱讀畫面和圖片仍佔用記憶體的問題。</changelogtext>
+        <changelogtext>修正橫向顯示時閱讀模式和旋轉快捷面板的按鈕消失的問題，並顯示目前繼承的設定。</changelogtext>
         <changelogtext>減少短暫切回書架時的重複請求，暫停背景閱讀預先載入，取消診斷記錄在閒置時的定時喚醒。</changelogtext>
         <changelogtext>本機補傳成功後移除舊伺服器頁碼。跳到伺服器進度或連續翻到載入失敗的頁面時，盡量保留最後顯示的畫面。</changelogtext>
         <changelogtext>WebDAV 和 SMB 依帳號區分歷史和快取。舊快取需重新取得。WebDAV、SMB 和 115 更換帳號時另存新來源。</changelogtext>

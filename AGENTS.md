@@ -20,6 +20,8 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 
 在同一进程内连续开关拆页卷 6 次，再做 3 轮快翻和回翻。退出后在书架记录 Activity 数、View 数、Native Heap 和 PSS，检查是否逐轮累积。阅读设置只在显示时收集阅读器已有的状态。永久销毁分页控件时取消独立任务并解除图像引用，不能直接回收其他页面仍可能使用的拆页缓存位图。
 
+在「设置 → 阅读 → 阅读器底部按钮」启用阅读模式和旋转。用 640 × 320 dp 横屏、英文 1.3 倍字体打开两个面板，检查「应用」在滚动前后均可见。核对本册与系列的实际继承值，在本册设置横屏，返回后点「跟随系列」确认恢复。快捷面板复用 [ReadingModePage](app/src/main/java/eu/kanade/presentation/reader/settings/ReadingModePage.kt) 的可换行选项，操作区单独测量。
+
 ## 接手与交付
 
 接续 0.7.0 时，先看[发行记录](docs/releases/v0.7.0.md)、[快翻与数据验收](docs/ui-qa/v0.7.0/README.md)和[当前交接](docs/air3pro-optimization-plan.md)。切换对话时，先核对交接里的提交、APK 哈希和剩余工作，再按需阅读截图、长日志或历史阶段。

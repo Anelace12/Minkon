@@ -12,6 +12,7 @@
         <changelogtext>Clear a file search or press Back to close it. Files already found stay available if some folders cannot be read.</changelogtext>
         <changelogtext>E Ink readers with enough memory can prepare more nearby pages for large scans. Fixed webtoon retries, revised pages and standalone denoising.</changelogtext>
         <changelogtext>Fixed an issue that kept old reader screens and images in memory after closing a book.</changelogtext>
+        <changelogtext>Keep the Apply and reset buttons visible in landscape. The reading mode and rotation shortcuts now show inherited settings.</changelogtext>
         <changelogtext>Reduced duplicate requests on short returns to the shelf. Reader prefetch pauses in the background and idle diagnostic logging no longer wakes on a timer.</changelogtext>
         <changelogtext>Clear old page differences after an upload is confirmed. Keep the last page visible where possible while loading a server position or retrying consecutive failed pages.</changelogtext>
         <changelogtext>Separate WebDAV and SMB history and caches by account. Older shared caches need to be fetched again. Changing accounts in WebDAV, SMB or 115 saves a separate source.</changelogtext>

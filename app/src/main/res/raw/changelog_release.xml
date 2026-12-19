@@ -6,6 +6,7 @@
         <changelogtext>文件搜索可清空关键词或按返回键退出。部分目录无法读取时，已找到的文件仍可打开。</changelogtext>
         <changelogtext>墨水屏阅读大幅单页扫描件时，内存充足的设备可提前准备更多邻页。修复条漫换版、重试和单独使用降噪的问题。</changelogtext>
         <changelogtext>修复反复打开并退出漫画后，旧阅读页面和图片仍占用内存的问题。</changelogtext>
+        <changelogtext>修复横屏时阅读模式和旋转快捷面板的按钮不可见的问题，并显示当前继承的设置。</changelogtext>
         <changelogtext>减少短暂切回书架时的重复请求，暂停后台阅读预取，取消诊断日志在空闲时的定时唤醒。</changelogtext>
         <changelogtext>本机补传成功后撤下旧服务器页码。跳到服务器进度或连续翻到加载失败的页面时，尽量保留最后显示的画面。</changelogtext>
         <changelogtext>WebDAV 和 SMB 按账号区分历史和缓存。旧缓存需重新获取。WebDAV、SMB 和 115 更换账号时另存新来源。</changelogtext>

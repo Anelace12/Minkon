@@ -1,8 +1,6 @@
 package eu.kanade.presentation.reader
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -11,23 +9,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.reader.components.ModeSelectionDialog
+import eu.kanade.presentation.reader.settings.RotationOptions
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
-import tachiyomi.i18n.MR
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import tachiyomi.i18n.sy.SYMR
-import tachiyomi.presentation.core.components.SettingsIconGrid
-import tachiyomi.presentation.core.components.material.IconToggleButton
 import tachiyomi.presentation.core.util.collectAsState
-import tachiyomi.presentation.core.i18n.stringResource
-
-private val ReaderOrientationsWithoutDefault = ReaderOrientation.entries - ReaderOrientation.DEFAULT
 
 @Composable
 fun OrientationSelectDialog(
@@ -42,11 +34,16 @@ fun OrientationSelectDialog(
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
-    val orientation = remember(scope, revision, chapter, manga) { screenModel.orientationAt(scope) }
+    val global by screenModel.preferences.defaultOrientationType.collectAsState()
+    val orientation = remember(scope, revision, chapter, manga, global) { screenModel.orientationAt(scope) }
+    val inherited = remember(scope, revision, chapter, manga, global) {
+        screenModel.inheritedOrientationAt(scope)
+    }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
         DialogContent(
             orientation = orientation,
+            inherited = inherited,
             scope = scope,
             chapterName = names.book.orEmpty(),
             seriesName = names.series.orEmpty(),
@@ -63,6 +60,7 @@ fun OrientationSelectDialog(
 @Composable
 private fun DialogContent(
     orientation: ReaderOrientation,
+    inherited: ReaderOrientation,
     scope: ReaderSettingScope = ReaderSettingScope.BOOK,
     chapterName: String = "",
     seriesName: String = "",
@@ -85,18 +83,8 @@ private fun DialogContent(
         onApply = { onChangeOrientation(selected) },
     ) {
         ScopeSelector(scope, chapterName, seriesName, onScopeChange)
-        SettingsIconGrid(MR.strings.rotation_type) {
-            items(ReaderOrientationsWithoutDefault) { mode ->
-                IconToggleButton(
-                    checked = mode == selected,
-                    onCheckedChange = {
-                        selected = mode
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    imageVector = mode.icon,
-                    title = stringResource(mode.stringRes),
-                )
-            }
+        RotationOptions(scope, selected, inherited, showDefault = orientation == ReaderOrientation.DEFAULT) {
+            selected = it
         }
     }
 }
@@ -108,11 +96,13 @@ private fun DialogContentPreview() {
         Surface {
             Column {
                 DialogContent(
+                    inherited = ReaderOrientation.FREE,
                     orientation = ReaderOrientation.DEFAULT,
                     onChangeOrientation = {},
                 )
 
                 DialogContent(
+                    inherited = ReaderOrientation.FREE,
                     orientation = ReaderOrientation.FREE,
                     onChangeOrientation = {},
                 )

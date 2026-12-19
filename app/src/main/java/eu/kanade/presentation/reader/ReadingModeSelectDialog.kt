@@ -1,17 +1,14 @@
 package eu.kanade.presentation.reader
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.selection.selectableGroup
-import eu.kanade.presentation.reader.settings.ReaderOption
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Text
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,24 +17,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.unit.dp
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.reader.components.ModeSelectionDialog
+import eu.kanade.presentation.reader.settings.ReaderOption
+import eu.kanade.presentation.reader.settings.ReadingModeOptions
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingScope
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsScreenModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
-import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
-import tachiyomi.presentation.core.components.SettingsIconGrid
-import tachiyomi.presentation.core.components.material.IconToggleButton
-import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.presentation.core.i18n.stringResource
-
-private val ReadingModesWithoutDefault = ReadingMode.entries - ReadingMode.DEFAULT
+import tachiyomi.presentation.core.util.collectAsState
 
 @Composable
 fun ReadingModeSelectDialog(
@@ -52,11 +45,17 @@ fun ReadingModeSelectDialog(
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
-    val readingMode = remember(scope, revision, chapter, manga) { screenModel.modeAt(scope) }
+    val global by screenModel.preferences.defaultReadingMode.collectAsState()
+    val autoWebtoon by screenModel.preferences.useAutoWebtoon.collectAsState()
+    val readingMode = remember(scope, revision, chapter, manga, global) { screenModel.modeAt(scope) }
+    val inherited = remember(scope, revision, chapter, manga, global, autoWebtoon, reader.viewer) {
+        screenModel.inheritedModeAt(scope)
+    }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
         DialogContent(
             readingMode = readingMode,
+            inherited = inherited,
             scope = scope,
             chapterName = names.book.orEmpty(),
             seriesName = names.series.orEmpty(),
@@ -73,6 +72,7 @@ fun ReadingModeSelectDialog(
 @Composable
 private fun DialogContent(
     readingMode: ReadingMode,
+    inherited: ReadingMode,
     scope: ReaderSettingScope = ReaderSettingScope.BOOK,
     chapterName: String = "",
     seriesName: String = "",
@@ -91,18 +91,8 @@ private fun DialogContent(
         onApply = { onChangeReadingMode(selected) },
     ) {
         ScopeSelector(scope, chapterName, seriesName, onScopeChange)
-        SettingsIconGrid(MR.strings.pref_category_reading_mode) {
-            items(ReadingModesWithoutDefault) { mode ->
-                IconToggleButton(
-                    checked = mode == selected,
-                    onCheckedChange = {
-                        selected = mode
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    imageVector = ImageVector.vectorResource(mode.iconRes),
-                    title = stringResource(mode.stringRes),
-                )
-            }
+        ReadingModeOptions(scope, selected, inherited, showDefault = readingMode == ReadingMode.DEFAULT) {
+            selected = it
         }
     }
 }
@@ -143,11 +133,13 @@ private fun DialogContentPreview() {
         Surface {
             Column {
                 DialogContent(
+                    inherited = ReadingMode.RIGHT_TO_LEFT,
                     readingMode = ReadingMode.DEFAULT,
                     onChangeReadingMode = {},
                 )
 
                 DialogContent(
+                    inherited = ReadingMode.RIGHT_TO_LEFT,
                     readingMode = ReadingMode.LEFT_TO_RIGHT,
                     onChangeReadingMode = {},
                 )
