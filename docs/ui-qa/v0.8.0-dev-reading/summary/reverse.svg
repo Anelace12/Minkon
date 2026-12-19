@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 879" width="1120" height="879" role="img" aria-labelledby="title desc">
+<title id="title">Air 3 Pro 反向前两张的显示耗时（毫秒）</title><desc id="desc">同组按键中立即回翻与间隔至少 4 秒后回翻分开统计。横条为中位数，圆点为 P95。仅纳入按键与回调一一对应的组。</desc>
+<style>
+text{font-family:system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;fill:#1e2830}
+.paper{fill:#fff}.grid{stroke:#d6dce0}.muted{fill:#485664}
+.old{color:#697785}.new{color:#07665b}
+@media(prefers-color-scheme:dark){
+text{fill:#f5f5f5}.paper{fill:#171c1e}.grid{stroke:#414c51}.muted{fill:#c3ccd2}
+.old{color:#b7c4d2}.new{color:#5ce1bf}
+}
+</style>
+<rect width="100%" height="100%" class="paper"/>
+<text x="28.0" y="43.0" font-size="26" font-weight="650" text-anchor="start">Air 3 Pro 反向前两张的显示耗时（毫秒）</text>
+<text x="28.0" y="77.0" font-size="16" font-weight="400" text-anchor="start" class="muted">同组按键中立即回翻与间隔至少 4 秒后回翻分开统计。横条为中位数，圆点为 P95。仅纳入按键与回调一一对应的组。</text>
+<text x="28.0" y="118.0" font-size="16" font-weight="400" text-anchor="start" class="muted">样本</text>
+<text x="107.0" y="118.0" font-size="16" font-weight="400" text-anchor="start" class="muted">回翻</text>
+<text x="205.0" y="118.0" font-size="16" font-weight="400" text-anchor="start" class="muted">构建</text>
+<text x="924.0" y="118.0" font-size="16" font-weight="400" text-anchor="end" class="muted">中位</text>
+<text x="1001.0" y="118.0" font-size="16" font-weight="400" text-anchor="end" class="muted">P95</text>
+<text x="1094.0" y="118.0" font-size="16" font-weight="400" text-anchor="end" class="muted">组数</text>
+<text x="312.0" y="118.0" font-size="16" font-weight="400" text-anchor="middle" class="muted">0</text>
+<text x="447.2" y="118.0" font-size="16" font-weight="400" text-anchor="middle" class="muted">30</text>
+<text x="582.5" y="118.0" font-size="16" font-weight="400" text-anchor="middle" class="muted">60</text>
+<text x="717.8" y="118.0" font-size="16" font-weight="400" text-anchor="middle" class="muted">90</text>
+<text x="853.0" y="118.0" font-size="16" font-weight="400" text-anchor="middle" class="muted">120</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M28.0 137.0L1094.0 137.0"/>
+<text x="28.0" y="174.0" font-size="22" font-weight="650" text-anchor="start">A</text>
+<text x="107.0" y="174.0" font-size="16" font-weight="400" text-anchor="start">立即 1</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 140.0L312.0 193.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 140.0L447.2 193.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 140.0L582.5 193.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 140.0L717.8 193.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 140.0L853.0 193.0"/>
+<text x="205.0" y="160.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 155.0L460.8 155.0"/>
+<circle class="old" fill="currentColor" cx="496.8" cy="155.0" r="5" opacity="1"/>
+<text x="924.0" y="160.0" font-size="15" font-weight="400" text-anchor="end">33</text>
+<text x="1001.0" y="160.0" font-size="15" font-weight="400" text-anchor="end">41</text>
+<text x="1094.0" y="160.0" font-size="15" font-weight="400" text-anchor="end">102</text>
+<text x="107.0" y="233.0" font-size="16" font-weight="400" text-anchor="start">立即 2</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 199.0L312.0 252.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 199.0L447.2 252.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 199.0L582.5 252.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 199.0L717.8 252.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 199.0L853.0 252.0"/>
+<text x="205.0" y="219.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 214.0L492.3 214.0"/>
+<circle class="old" fill="currentColor" cx="623.1" cy="214.0" r="5" opacity="1"/>
+<text x="924.0" y="219.0" font-size="15" font-weight="400" text-anchor="end">40</text>
+<text x="1001.0" y="219.0" font-size="15" font-weight="400" text-anchor="end">69</text>
+<text x="1094.0" y="219.0" font-size="15" font-weight="400" text-anchor="end">102</text>
+<text x="107.0" y="292.0" font-size="16" font-weight="400" text-anchor="start">停顿 1</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 258.0L312.0 311.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 258.0L447.2 311.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 258.0L582.5 311.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 258.0L717.8 311.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 258.0L853.0 311.0"/>
+<text x="205.0" y="278.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 273.0L735.8 273.0"/>
+<circle class="old" fill="currentColor" cx="812.4" cy="273.0" r="5" opacity="1"/>
+<text x="924.0" y="278.0" font-size="15" font-weight="400" text-anchor="end">94</text>
+<text x="1001.0" y="278.0" font-size="15" font-weight="400" text-anchor="end">111</text>
+<text x="1094.0" y="278.0" font-size="15" font-weight="400" text-anchor="end">35</text>
+<text x="107.0" y="351.0" font-size="16" font-weight="400" text-anchor="start">停顿 2</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 317.0L312.0 370.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 317.0L447.2 370.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 317.0L582.5 370.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 317.0L717.8 370.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 317.0L853.0 370.0"/>
+<text x="205.0" y="337.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 332.0L483.3 332.0"/>
+<circle class="old" fill="currentColor" cx="582.5" cy="332.0" r="5" opacity="1"/>
+<text x="924.0" y="337.0" font-size="15" font-weight="400" text-anchor="end">38</text>
+<text x="1001.0" y="337.0" font-size="15" font-weight="400" text-anchor="end">60</text>
+<text x="1094.0" y="337.0" font-size="15" font-weight="400" text-anchor="end">35</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M28.0 378.0L1094.0 378.0"/>
+<text x="28.0" y="415.0" font-size="22" font-weight="650" text-anchor="start">B</text>
+<text x="107.0" y="415.0" font-size="16" font-weight="400" text-anchor="start">立即 1</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 381.0L312.0 434.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 381.0L447.2 434.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 381.0L582.5 434.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 381.0L717.8 434.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 381.0L853.0 434.0"/>
+<text x="205.0" y="401.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 396.0L442.7 396.0"/>
+<circle class="old" fill="currentColor" cx="474.3" cy="396.0" r="5" opacity="1"/>
+<text x="924.0" y="401.0" font-size="15" font-weight="400" text-anchor="end">29</text>
+<text x="1001.0" y="401.0" font-size="15" font-weight="400" text-anchor="end">36</text>
+<text x="1094.0" y="401.0" font-size="15" font-weight="400" text-anchor="end">102</text>
+<text x="107.0" y="474.0" font-size="16" font-weight="400" text-anchor="start">立即 2</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 440.0L312.0 493.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 440.0L447.2 493.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 440.0L582.5 493.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 440.0L717.8 493.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 440.0L853.0 493.0"/>
+<text x="205.0" y="460.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 455.0L492.3 455.0"/>
+<circle class="old" fill="currentColor" cx="560.0" cy="455.0" r="5" opacity="1"/>
+<text x="924.0" y="460.0" font-size="15" font-weight="400" text-anchor="end">40</text>
+<text x="1001.0" y="460.0" font-size="15" font-weight="400" text-anchor="end">55</text>
+<text x="1094.0" y="460.0" font-size="15" font-weight="400" text-anchor="end">102</text>
+<text x="107.0" y="533.0" font-size="16" font-weight="400" text-anchor="start">停顿 1</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 499.0L312.0 552.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 499.0L447.2 552.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 499.0L582.5 552.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 499.0L717.8 552.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 499.0L853.0 552.0"/>
+<text x="205.0" y="519.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 514.0L560.0 514.0"/>
+<circle class="old" fill="currentColor" cx="650.1" cy="514.0" r="5" opacity="1"/>
+<text x="924.0" y="519.0" font-size="15" font-weight="400" text-anchor="end">55</text>
+<text x="1001.0" y="519.0" font-size="15" font-weight="400" text-anchor="end">75</text>
+<text x="1094.0" y="519.0" font-size="15" font-weight="400" text-anchor="end">35</text>
+<text x="107.0" y="592.0" font-size="16" font-weight="400" text-anchor="start">停顿 2</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 558.0L312.0 611.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 558.0L447.2 611.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 558.0L582.5 611.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 558.0L717.8 611.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 558.0L853.0 611.0"/>
+<text x="205.0" y="578.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 573.0L487.8 573.0"/>
+<circle class="old" fill="currentColor" cx="587.0" cy="573.0" r="5" opacity="1"/>
+<text x="924.0" y="578.0" font-size="15" font-weight="400" text-anchor="end">39</text>
+<text x="1001.0" y="578.0" font-size="15" font-weight="400" text-anchor="end">61</text>
+<text x="1094.0" y="578.0" font-size="15" font-weight="400" text-anchor="end">35</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M28.0 619.0L1094.0 619.0"/>
+<text x="28.0" y="656.0" font-size="22" font-weight="650" text-anchor="start">C</text>
+<text x="107.0" y="656.0" font-size="16" font-weight="400" text-anchor="start">立即 1</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 622.0L312.0 675.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 622.0L447.2 675.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 622.0L582.5 675.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 622.0L717.8 675.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 622.0L853.0 675.0"/>
+<text x="205.0" y="642.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 637.0L438.2 637.0"/>
+<circle class="old" fill="currentColor" cx="469.8" cy="637.0" r="5" opacity="1"/>
+<text x="924.0" y="642.0" font-size="15" font-weight="400" text-anchor="end">28</text>
+<text x="1001.0" y="642.0" font-size="15" font-weight="400" text-anchor="end">35</text>
+<text x="1094.0" y="642.0" font-size="15" font-weight="400" text-anchor="end">104</text>
+<text x="107.0" y="715.0" font-size="16" font-weight="400" text-anchor="start">立即 2</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 681.0L312.0 734.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 681.0L447.2 734.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 681.0L582.5 734.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 681.0L717.8 734.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 681.0L853.0 734.0"/>
+<text x="205.0" y="701.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 696.0L433.7 696.0"/>
+<circle class="old" fill="currentColor" cx="487.8" cy="696.0" r="5" opacity="1"/>
+<text x="924.0" y="701.0" font-size="15" font-weight="400" text-anchor="end">27</text>
+<text x="1001.0" y="701.0" font-size="15" font-weight="400" text-anchor="end">39</text>
+<text x="1094.0" y="701.0" font-size="15" font-weight="400" text-anchor="end">104</text>
+<text x="107.0" y="774.0" font-size="16" font-weight="400" text-anchor="start">停顿 1</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 740.0L312.0 793.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 740.0L447.2 793.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 740.0L582.5 793.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 740.0L717.8 793.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 740.0L853.0 793.0"/>
+<text x="205.0" y="760.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 755.0L537.4 755.0"/>
+<circle class="old" fill="currentColor" cx="627.6" cy="755.0" r="5" opacity="1"/>
+<text x="924.0" y="760.0" font-size="15" font-weight="400" text-anchor="end">50</text>
+<text x="1001.0" y="760.0" font-size="15" font-weight="400" text-anchor="end">70</text>
+<text x="1094.0" y="760.0" font-size="15" font-weight="400" text-anchor="end">36</text>
+<text x="107.0" y="833.0" font-size="16" font-weight="400" text-anchor="start">停顿 2</text>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M312.0 799.0L312.0 852.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M447.2 799.0L447.2 852.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M582.5 799.0L582.5 852.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M717.8 799.0L717.8 852.0"/>
+<path class="grid" stroke="currentColor" stroke-width="1" fill="none" d="M853.0 799.0L853.0 852.0"/>
+<text x="205.0" y="819.0" font-size="15" font-weight="400" text-anchor="start">114</text>
+<path class="old" stroke="currentColor" stroke-width="11" fill="none" d="M312.0 814.0L429.2 814.0"/>
+<circle class="old" fill="currentColor" cx="514.9" cy="814.0" r="5" opacity="1"/>
+<text x="924.0" y="819.0" font-size="15" font-weight="400" text-anchor="end">26</text>
+<text x="1001.0" y="819.0" font-size="15" font-weight="400" text-anchor="end">45</text>
+<text x="1094.0" y="819.0" font-size="15" font-weight="400" text-anchor="end">36</text>
+<text x="28.0" y="868.0" font-size="16" font-weight="400" text-anchor="start" class="muted">耗时按应用选页到帧提交计，包含已就绪页面。实体墨水屏的刷新时间需单独测量。</text>
+</svg>

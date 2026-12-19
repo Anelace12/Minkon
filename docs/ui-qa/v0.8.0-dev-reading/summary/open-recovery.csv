@@ -1,0 +1,9 @@
+build,api,scenario,book,observations,server,hud,requests,list_503,image_503,image_ok,webview_visible,writes
+127,26,failure,3-2,4,8,8,17,3,4,1,1,0
+127,26,cancel,5-1,2,8,8,17,0,0,2,0,0
+128,26,failure,18-2,4,8,8,17,3,4,1,0,0
+128,26,cancel,16-1,2,8,8,17,0,0,2,0,0
+128,26,strip,5-2,3,8,8,14,0,4,1,0,0
+129,26,failure,4-1,4,8,8,17,3,4,1,0,0
+129,26,cancel,5-4,2,8,8,19,0,0,2,0,0
+129,26,strip,5-3,3,8,8,14,0,4,1,0,0
