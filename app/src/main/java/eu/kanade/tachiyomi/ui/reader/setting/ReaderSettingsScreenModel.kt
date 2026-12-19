@@ -1,18 +1,14 @@
 package eu.kanade.tachiyomi.ui.reader.setting
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import eu.kanade.presentation.util.ioCoroutineScope
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
+// ReaderActivity creates this with remember, outside Voyager's ScreenModelStore.
+// Let the settings composables collect the existing state only while they are present.
 class ReaderSettingsScreenModel(
-    readerState: StateFlow<ReaderViewModel.State>,
+    val readerState: StateFlow<ReaderViewModel.State>,
     val modeAt: (ReaderSettingScope) -> ReadingMode,
     val orientationAt: (ReaderSettingScope) -> ReaderOrientation,
     val inheritedModeAt: (ReaderSettingScope) -> ReadingMode,
@@ -20,20 +16,4 @@ class ReaderSettingsScreenModel(
     val setModeAt: (ReaderSettingScope, ReadingMode) -> Unit,
     val setOrientationAt: (ReaderSettingScope, ReaderOrientation) -> Unit,
     val preferences: ReaderPreferences = Injekt.get(),
-) : ScreenModel {
-
-    val chapterFlow = readerState.map { it.currentChapter }.distinctUntilChanged()
-        .stateIn(ioCoroutineScope, SharingStarted.Lazily, readerState.value.currentChapter)
-    val scopeRevision = readerState.map { it.scopeRevision }.distinctUntilChanged()
-        .stateIn(ioCoroutineScope, SharingStarted.Lazily, readerState.value.scopeRevision)
-
-    val viewerFlow = readerState
-        .map { it.viewer }
-        .distinctUntilChanged()
-        .stateIn(ioCoroutineScope, SharingStarted.Lazily, readerState.value.viewer)
-
-    val mangaFlow = readerState
-        .map { it.manga }
-        .distinctUntilChanged()
-        .stateIn(ioCoroutineScope, SharingStarted.Lazily, null)
-}
+)

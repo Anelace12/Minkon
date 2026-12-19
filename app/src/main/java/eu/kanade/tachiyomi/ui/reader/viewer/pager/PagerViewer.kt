@@ -714,7 +714,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         pager.removeCallbacks(prewarmWhenQuiet)
         scope.cancel()
         // Removing the whole pager need not call PagerAdapter.destroyItem.
-        pager.children.filterIsInstance<PagerPageHolder>().forEach { it.releaseFinishedTiles() }
+        pager.children.filterIsInstance<PagerPageHolder>().forEach { it.release() }
         preparedCache.clear()
         clearWidePageCache()
     }

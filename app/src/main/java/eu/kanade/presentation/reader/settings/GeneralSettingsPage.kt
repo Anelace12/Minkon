@@ -153,7 +153,7 @@ internal fun ColumnScope.AdvancedReaderSettings(screenModel: ReaderSettingsScree
 
 @Composable
 internal fun ColumnScope.PanelSettings(screenModel: ReaderSettingsScreenModel) {
-    val viewer by screenModel.viewerFlow.collectAsState()
+    val viewer = screenModel.readerState.collectAsState().value.viewer
     ReaderEinkSettings(inReader = true, showRipple = viewer is L2RPagerViewer || viewer is R2LPagerViewer)
     FlashSettings(screenModel)
 }

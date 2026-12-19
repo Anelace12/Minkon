@@ -358,7 +358,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private var ownsTiles = false
-    private var ownsOriginalScan = false
+    private var hasWholeBitmap = false
     private var discarded = false
 
     internal val tiledPortrait: Boolean
@@ -376,11 +376,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
         (pageView as? AppCompatImageView)?.dispose()
         val image = pageView as? SubsamplingScaleImageView ?: return
         image.setOnImageEventListener(null)
-        if (!ownsTiles) return
-        if (ownsOriginalScan) {
-            // No tile decoder lock or shared cache entry, including while zoomed.
+        if (hasWholeBitmap) {
+            // SSIV drops the reference for cachedBitmap and recycles only a private
+            // bitmap. Never recycle a split image behind the cache's other readers.
             image.recycle()
-        } else if (image.isImageLoaded) {
+            return
+        }
+        if (!ownsTiles) return
+        if (image.isImageLoaded) {
             if (image.scale <= image.minScale) image.recycle()
         } else {
             // Avoid blocking the UI on an in-flight decoder lock. A detached View
@@ -633,7 +636,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         )
 
         ownsTiles = false
-        ownsOriginalScan = data is Bitmap
+        hasWholeBitmap = data is Bitmap || data is BitmapDrawable
         when (data) {
             is Bitmap -> {
                 ownsTiles = true

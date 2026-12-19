@@ -45,9 +45,10 @@ fun ReadingModeSelectDialog(
     screenModel: ReaderSettingsScreenModel,
     onChange: (StringResource) -> Unit,
 ) {
-    val revision by screenModel.scopeRevision.collectAsState()
-    val chapter by screenModel.chapterFlow.collectAsState()
-    val manga by screenModel.mangaFlow.collectAsState()
+    val reader by screenModel.readerState.collectAsState()
+    val revision = reader.scopeRevision
+    val chapter = reader.currentChapter
+    val manga = reader.manga
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }

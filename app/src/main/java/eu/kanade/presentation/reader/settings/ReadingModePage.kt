@@ -49,13 +49,14 @@ import androidx.compose.ui.res.stringResource as androidStringResource
 
 @Composable
 internal fun ColumnScope.ReadingModePage(screenModel: ReaderSettingsScreenModel) {
-    val manga by screenModel.mangaFlow.collectAsState()
-    val chapter by screenModel.chapterFlow.collectAsState()
-    val revision by screenModel.scopeRevision.collectAsState()
+    val reader by screenModel.readerState.collectAsState()
+    val manga = reader.manga
+    val chapter = reader.currentChapter
+    val revision = reader.scopeRevision
     var scope by rememberSaveable { mutableStateOf(ReaderSettingScope.BOOK) }
     val metadata by screenModel.preferences.readerTitleUseMetadata.collectAsState()
     val names = rememberReaderTitles(manga, chapter?.chapter?.name, chapter?.chapter?.url, chapter?.chapter?.memo, metadata)
-    val viewer by screenModel.viewerFlow.collectAsState()
+    val viewer = reader.viewer
     val defaultMode by screenModel.preferences.defaultReadingMode.collectAsState()
     val defaultOrientation by screenModel.preferences.defaultOrientationType.collectAsState()
     val autoWebtoon by screenModel.preferences.useAutoWebtoon.collectAsState()

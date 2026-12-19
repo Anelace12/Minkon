@@ -29,6 +29,7 @@ import uy.kohesive.injekt.api.get
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -278,6 +279,14 @@ class PagerPageHolder(
         extraLoadJob = null
         // Komiho (2026-10-13): 离屏即取消待执行的补算——补算只为「停下来的那一页」服务。
         removeCallbacks(pendingReEnhance)
+    }
+
+    /** Permanent discard, including a holder prepared but never attached to the window. */
+    internal fun release() {
+        scope.cancel()
+        removeCallbacks(pendingReEnhance)
+        appliedSource = null
+        releaseFinishedTiles()
     }
 
     private fun initProgressIndicator() {
