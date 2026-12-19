@@ -228,15 +228,43 @@ internal fun ReaderHudEditor(
             val sheetHeight = maxHeight
             val compact = sheetHeight < 400.dp
             val previewOnly = compact && previewOpen
+            val fontScale = LocalDensity.current.fontScale
+            // At 1.3x allow 32dp for the icon, 72dp for Done and 104dp per English tab.
+            // Sharing the row frees a 48dp touch target below the two position rows.
+            val roomForTabs = maxWidth >= 416.dp && fontScale <= 1.3f
+            val inlineTabs = compact && deviceMono && roomForTabs
+            val iconTitle = inlineTabs || (compact && !deviceMono && !roomForTabs)
+            val selectedTab = if (previewOnly) 2 else if (appearance) 1 else 0
+            @Composable
+            fun editorTabs(modifier: Modifier = Modifier) {
+                val tabs = if (compact) {
+                    listOf(R.string.reader_hud_items_short, R.string.reader_hud_style_short, R.string.reader_hud_preview_short)
+                } else {
+                    listOf(R.string.reader_hud_items_tab, R.string.reader_hud_style_tab)
+                }
+                PrimaryTabRow(selectedTabIndex = selectedTab, modifier = modifier) {
+                    for ((index, label) in tabs.withIndex()) {
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = {
+                                previewOpen = index == 2
+                                if (index != 2) appearance = index == 1
+                            },
+                            text = { Text(stringResource(label)) },
+                        )
+                    }
+                }
+            }
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = null)
+                    val title = stringResource(R.string.reader_hud_title)
+                    Icon(painterResource(R.drawable.ic_reader_header_footer), contentDescription = title.takeIf { iconTitle })
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.reader_hud_title),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    when {
+                        inlineTabs -> editorTabs(Modifier.weight(1f))
+                        iconTitle -> Spacer(Modifier.weight(1f))
+                        else -> Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    }
                     if (compact && !deviceMono) {
                         // Keep the edited profile visible when the preview is a separate tab.
                         HudMenu(stringResource(if (mode) R.string.reader_hud_eink else R.string.reader_hud_standard)) { close ->
@@ -251,6 +279,7 @@ internal fun ReaderHudEditor(
                     }
                     TextButton(onClick = closeEditor) { Text(stringResource(R.string.reader_hud_done)) }
                 }
+                if (!inlineTabs) editorTabs()
                 key(mode, mono) {
                     // Bind actions to the controls actually drawn. Hiding the page can select
                     // the clock before the next frame, while its old Hide button is still live.
@@ -283,24 +312,6 @@ internal fun ReaderHudEditor(
                         if (destination != null) selectPosition(destination, edit.field)
                         else selectedField = edit.after.initialHudField(slot)
                     }
-                    val selectedTab = if (previewOnly) 2 else if (appearance) 1 else 0
-                    val tabs = if (compact) {
-                        listOf(R.string.reader_hud_items_short, R.string.reader_hud_style_short, R.string.reader_hud_preview_short)
-                    } else {
-                        listOf(R.string.reader_hud_items_tab, R.string.reader_hud_style_tab)
-                    }
-                    PrimaryTabRow(selectedTabIndex = selectedTab) {
-                        for ((index, label) in tabs.withIndex()) {
-                            Tab(
-                                selected = selectedTab == index,
-                                onClick = {
-                                    previewOpen = index == 2
-                                    if (index != 2) appearance = index == 1
-                                },
-                                text = { Text(stringResource(label)) },
-                            )
-                        }
-                    }
                     val contentScroll = rememberScrollState()
                     val styleScroll = rememberScrollState()
                     val previewScroll = rememberScrollState()
@@ -308,7 +319,7 @@ internal fun ReaderHudEditor(
                     // available space to the scrollable form, with only the tabs and Done pinned.
                     val previewLayout = fitHudBands(layout)
                     val bandHeight = hudBandHeight(previewLayout, 0) + hudBandHeight(previewLayout, 1)
-                    val pinPreview = sheetHeight >= 400.dp + bandHeight && LocalDensity.current.fontScale <= 1.5f
+                    val pinPreview = sheetHeight >= 400.dp + bandHeight && fontScale <= 1.5f
                     @Composable
                     fun preview() {
                         if (!compact && !deviceMono) {

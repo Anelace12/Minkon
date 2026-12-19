@@ -10,7 +10,7 @@
         <changelogtext>修正連續回翻遇到圖片載入緩慢時略過後半頁的問題。大型 PNG 可依可用記憶體降低解碼解析度，大幅放大時細節可能減少。</changelogtext>
         <changelogtext>長距離往回翻時，Komga 會預先下載已從快取移除的頁面。頁面磁碟快取的預設上限從 75 MB 調整為 150 MB，手動選擇的容量維持不變。</changelogtext>
         <changelogtext>「最近」優先顯示本機已有的書目與進度。Komga 封面依帳號分開快取，升級後部分封面可能需要連線重新載入。</changelogtext>
-        <changelogtext>從閱讀器頂端工具列或「閱讀設定 → 顯示」開啟「頁首與頁尾」，可移動頁碼並全螢幕預覽目前書目。移動、隱藏或清空一個位置後，旋轉螢幕仍可復原。橫向螢幕高度不足時可單獨開啟預覽。</changelogtext>
+        <changelogtext>從閱讀器頂端工具列或「閱讀設定 → 顯示」開啟「頁首與頁尾」，可移動頁碼並全螢幕預覽目前書目。移動、隱藏或清空一個位置後，旋轉螢幕仍可復原。較矮的橫向螢幕有獨立預覽頁。放大視窗後，頁碼會重新依照所選字級排版。</changelogtext>
         <changelogtext>「首頁」的「全部」可繼續載入 200 項以後的內容，失敗時保留已載入的清單。搜尋標籤和作者時可直接重試。</changelogtext>
         <changelogtext>在 Android 8 至 12L 上，「最近」的閱讀時間和上次自動備份時間會跟隨應用程式語言。</changelogtext>
         <changelogtext>新增 Komga 和 WebDAV 來源時可貼上完整網址。手動還原備份前可核對內容，密碼輸錯後可重新輸入。</changelogtext>

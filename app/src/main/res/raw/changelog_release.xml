@@ -5,7 +5,7 @@
         <changelogtext>修复连续回翻遇到慢图时跳过后半张的问题。大幅 PNG 可按内存余量缩小解码，深度放大时细节可能减少。</changelogtext>
         <changelogtext>远距离回翻时，Komga 会提前补取已被清理的页面。页面磁盘缓存默认上限从 75 MB 调到 150 MB，已手动选择的容量保持不变。</changelogtext>
         <changelogtext>「最近」优先显示本机已有的书目和进度。Komga 封面按账号分开缓存，升级后部分封面可能需要联网重新载入。</changelogtext>
-        <changelogtext>从阅读器顶栏或「阅读设置 → 显示」打开「页眉与页脚」，可移动页码并全屏预览当前书目。移动、隐藏或清空一个位置后，旋转屏幕仍可撤销。横屏较矮时可单独打开预览。</changelogtext>
+        <changelogtext>从阅读器顶栏或「阅读设置 → 显示」打开「页眉与页脚」，可移动页码并全屏预览当前书目。移动、隐藏或清空一个位置后，旋转屏幕仍可撤销。较矮的横屏有独立预览页。放大窗口后，页码会重新按所选字号排版。</changelogtext>
         <changelogtext>「主页」的「全部」可继续加载 200 项以后的内容，失败时保留已加载的列表。搜索标签和作者时可直接重试。</changelogtext>
         <changelogtext>Android 8 至 12L 上，「最近」的阅读时间和上次自动备份时间跟随应用语言。</changelogtext>
         <changelogtext>添加 Komga 和 WebDAV 来源时可粘贴完整网址。手动恢复备份前可核对内容，密码输错后可重新输入。</changelogtext>

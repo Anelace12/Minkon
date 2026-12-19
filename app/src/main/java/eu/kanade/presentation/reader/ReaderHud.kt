@@ -273,8 +273,8 @@ internal fun HudBand(
         }
         val items = remember(columns) { columns.flatten() }
         val pageAtMinimum = remember(items) { items.indexOfFirst { it.field == HudField.PAGE && it.size == 8 } }
-        val pageMeasurer = if (pageAtMinimum < 0 && items.any { it.field == HudField.PAGE }) {
-            rememberTextMeasurer(cacheSize = 1)
+        val pageMeasurer = if (items.any { it.field == HudField.PAGE && it.size > 8 }) {
+            rememberTextMeasurer(cacheSize = 3)
         } else null
         val textStyle = LocalTextStyle.current
         Layout(
@@ -289,7 +289,18 @@ internal fun HudBand(
             val width = constraints.maxWidth
             val height = constraints.maxHeight
             val gap = 4.dp.roundToPx()
-            val wanted = IntArray(children.size) { children[it].maxIntrinsicWidth(height) }
+            fun pageWidth(size: Int) = requireNotNull(pageMeasurer).measure(
+                values(HudField.PAGE),
+                style = textStyle.copy(fontSize = size.sp, letterSpacing = 0.sp, lineHeight = (size + 3).sp),
+                maxLines = 1,
+            ).size.width
+            // Auto-sized text can report its last fitted size as intrinsic after a resize.
+            // Start each allocation at the configured size, including after rotation.
+            val wanted = IntArray(children.size) { i ->
+                val item = items[i]
+                if (item.field == HudField.PAGE && item.size > 8) pageWidth(item.size)
+                else children[i].maxIntrinsicWidth(height)
+            }
             val starts = intArrayOf(0, columns[0].size, columns[0].size + columns[1].size)
             val preferred = IntArray(3) { col -> hudItemsWidth(wanted, gap, starts[col], columns[col].size) }
             val counter = IntArray(3) { col ->
@@ -310,11 +321,7 @@ internal fun HudBand(
                 pageMeasurer != null && columns.indices.any { col ->
                     val room = widths[col]
                     preferred[col] > room && counter[col] > room - room / 3
-                } -> pageMeasurer.measure(
-                    values(HudField.PAGE),
-                    style = textStyle.copy(fontSize = 8.sp, letterSpacing = 0.sp, lineHeight = 11.sp),
-                    maxLines = 1,
-                ).size.width
+                } -> pageWidth(8)
                 else -> 0
             }
             if (minimum > 0 && columns.indices.any { minOf(counter[it], minimum) > widths[it] }) {

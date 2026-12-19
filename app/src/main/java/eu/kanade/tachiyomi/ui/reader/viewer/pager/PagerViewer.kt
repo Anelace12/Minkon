@@ -432,6 +432,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
     private var scanWindowTrimmed = false
     private var resumeExpandedScan = false
+    private var scanWindowCheckPending = false
     private val scanBudget = ScanNeighbourBudget()
     private val splitBudget = SplitNeighbourBudget()
 
@@ -539,7 +540,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
     private fun updateScanWindow(holder: PagerPageHolder) {
         // Ignore a pre-draw callback posted just before a trim or a short stop.
-        if (scanWindowTrimmed || prefetchPaused) return
+        if (scanWindowTrimmed || prefetchPaused || !holder.displayReady) return
+        scanWindowCheckPending = false
         val page = holder.page
         val eligible = holder.tiledPortrait && page.chapter.pageLoader is KomgaPageLoader &&
             page.hasScanNeighbours(holder.imageSWidth, holder.imageSHeight, config.dualPageSplitActive) &&
@@ -594,7 +596,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         pagerFrame.doOnPreDraw {
-            if (!isCurrentItem(holder.item) || !holder.displayReady) return@doOnPreDraw
+            if (!holder.isAttachedToWindow || !isCurrentItem(holder.item) || !holder.displayReady) return@doOnPreDraw
             if (!isIdle && previousHalf() != null) return@doOnPreDraw
             pendingPrevious = null
             // Never retain the chapter, bitmap or view just for direction tracking.
@@ -609,12 +611,13 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
                 // The first image has priority. Speculation starts outside the draw callback.
                 pagerFrame.post { updateSplitWindow(holder) }
             }
-            if ((opened || pendingTiming === holder.page || resumeExpandedScan) &&
-                (holder.tiledPortrait || pager.offscreenPageLimit > 1)
-            ) {
+            if (opened || pendingTiming === holder.page || scanWindowCheckPending) {
+                scanWindowCheckPending = false
                 // Changing the limit populates the pager. Never do that inside pre-draw.
-                pagerFrame.post {
-                    if (holder.isAttachedToWindow && isCurrentItem(holder.item)) updateScanWindow(holder)
+                if (holder.tiledPortrait || pager.offscreenPageLimit > 1) {
+                    pagerFrame.post {
+                        if (holder.isAttachedToWindow && isCurrentItem(holder.item)) updateScanWindow(holder)
+                    }
                 }
             }
             if (opened) {
@@ -1208,6 +1211,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             // A turn may still be decoding. The first ready page will recheck
             // the budget before resuming work on either extra holder.
             resumeExpandedScan = pager.offscreenPageLimit == 2
+            scanWindowCheckPending = true
             val holder = (currentPage as? ReaderPage)?.let(::getPageHolder)
             if (holder?.displayReady == true && isCurrentItem(holder.item) && !activity.isOpeningKomgaReader) {
                 updateScanWindow(holder)
@@ -1588,6 +1592,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
             lastImageFingerprint = current
             clearWidePageCache()
             setScanWindow(config.offscreenPageLimit)
+            // Rebinding the same page produces neither an open nor a page turn.
+            // Reconsider its new decoder as soon as it has drawn the first image.
+            scanWindowCheckPending = true
             adapter.refresh()
             val currentItem = pager.currentItem
             pager.adapter = adapter

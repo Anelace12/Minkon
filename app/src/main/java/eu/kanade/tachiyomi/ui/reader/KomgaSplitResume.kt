@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader
 
 import android.content.Context
+import androidx.core.content.edit
 import app.mihonsy.komga.data.download.KomgaDownloadEntry
 import app.mihonsy.komga.data.sync.BookProgress
 import eu.kanade.tachiyomi.ui.reader.loader.ArchivePageLoader
@@ -42,7 +43,7 @@ internal class KomgaSplitResume(private val save: (Long, String?) -> Unit) {
         fun write(context: Context, chapter: Long, value: String?) {
             val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             val key = chapter.toString()
-            if (prefs.getString(key, null) != value) prefs.edit().putString(key, value).apply()
+            if (prefs.getString(key, null) != value) prefs.edit { putString(key, value) }
         }
 
         fun canResume(entry: BookProgress?, fromStart: Boolean): Boolean {

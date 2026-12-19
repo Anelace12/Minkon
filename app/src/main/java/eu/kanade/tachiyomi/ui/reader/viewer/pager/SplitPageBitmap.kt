@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.coil.PngHalf
 import kotlinx.coroutines.CancellationException
@@ -114,7 +115,7 @@ private fun Bitmap.onWhitePaper(): Bitmap {
         // Region codecs on some Android versions ignore inMutable. Composite
         // only this sampled half and release the private decoder output.
         try {
-            val paper = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val paper = createBitmap(width, height, Bitmap.Config.ARGB_8888)
             try {
                 paper.density = density
                 paper.eraseColor(Color.WHITE)
