@@ -1,13 +1,18 @@
 package eu.kanade.tachiyomi.ui.reader.viewer
 
+import androidx.annotation.StringRes
 import androidx.core.view.isVisible
 import app.mihonsy.komga.data.KomgaPageListException
+import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.ui.webview.webViewUrl
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
 
 internal fun ReaderPage.webViewImageUrl(sourceId: Long?): String? {
     val loader = chapter.pageLoader
@@ -16,7 +21,7 @@ internal fun ReaderPage.webViewImageUrl(sourceId: Long?): String? {
     return webViewUrl(sourceId, imageUrl)
 }
 
-internal fun ReaderErrorBinding.bindImageWebView(page: ReaderPage?, sourceId: Long?) {
+private fun ReaderErrorBinding.bindImageWebView(page: ReaderPage?, sourceId: Long?) {
     val url = page?.webViewImageUrl(sourceId)
     actionOpenInWebView.apply {
         isVisible = url != null
@@ -37,15 +42,33 @@ internal fun ReaderErrorBinding.clearErrorActions() {
     actionOpenInWebView.setOnClickListener(null)
 }
 
-/** An image URL from the previous edition cannot repair the server page list. */
-internal fun ReaderErrorBinding.showPageListError(error: Throwable?, page: ReaderPage?): Boolean {
-    if (error !is KomgaPageListException) return false
-    actionOpenInWebView.isVisible = false
-    actionOpenInWebView.setOnClickListener(null)
-    errorMessage.text = if (page == null) {
-        root.context.getString(R.string.komga_inconsistent_pages)
-    } else {
-        root.context.getString(R.string.komga_reader_page_list_changed, page.number)
+@StringRes
+internal fun komgaPageErrorMessage(error: Throwable?, hasPage: Boolean, connected: Boolean): Int? = when (error) {
+    is KomgaPageListException ->
+        if (hasPage) R.string.komga_reader_page_list_changed else R.string.komga_inconsistent_pages
+    is KomgaTransportException -> when {
+        !hasPage -> R.string.load_failed_short
+        connected -> R.string.komga_reader_failed_page
+        else -> R.string.komga_reader_waiting_page
     }
-    return true
+    else -> null
+}
+
+/** Both viewers must clear stale actions and keep API error details out of the reading surface. */
+internal fun ReaderErrorBinding.bindPageError(
+    error: Throwable?,
+    page: ReaderPage?,
+    sourceId: Long?,
+    connected: Boolean,
+) {
+    val context = root.context
+    val message = komgaPageErrorMessage(error, page != null, connected)
+    if (message != null) {
+        bindImageWebView(null, null)
+        errorMessage.text = if (page == null) context.getString(message) else context.getString(message, page.number)
+    } else {
+        bindImageWebView(page, sourceId)
+        errorMessage.text = with(context) { error?.formattedMessage }
+            ?: context.stringResource(MR.strings.decode_image_error)
+    }
 }

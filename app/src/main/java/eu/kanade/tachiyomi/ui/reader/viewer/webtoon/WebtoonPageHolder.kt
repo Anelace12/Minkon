@@ -16,7 +16,6 @@ import androidx.core.view.updateLayoutParams
 import androidx.core.view.updateMargins
 import androidx.lifecycle.Lifecycle
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
-import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
@@ -24,9 +23,8 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
-import eu.kanade.tachiyomi.ui.reader.viewer.bindImageWebView
+import eu.kanade.tachiyomi.ui.reader.viewer.bindPageError
 import eu.kanade.tachiyomi.ui.reader.viewer.clearErrorActions
-import eu.kanade.tachiyomi.ui.reader.viewer.showPageListError
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -36,13 +34,11 @@ import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
-import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -569,14 +565,8 @@ class WebtoonPageHolder(
                 else -> page?.let { it.chapter.pageLoader?.retryPage(it) }
             }
         }
-        if (binding.showPageListError(error, page)) {
-            return binding
-        }
-
-        binding.bindImageWebView(page, viewer.activity.viewModel.manga?.source)
-        binding.errorMessage.text = with(context) { error?.formattedMessage }
-            ?: context.stringResource(MR.strings.decode_image_error)
-
+        val viewModel = viewer.activity.viewModel
+        binding.bindPageError(error, page, viewModel.manga?.source, viewModel.isKomgaNetworkConnected)
         return binding
     }
 

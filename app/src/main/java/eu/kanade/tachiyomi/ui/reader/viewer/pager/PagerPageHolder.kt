@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.view.LayoutInflater
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
-import eu.kanade.presentation.util.formattedMessage
 import mihon.core.common.archive.ArchivePasswordException
 import eu.kanade.tachiyomi.util.pdf.PdfPasswordException
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
@@ -15,15 +14,13 @@ import eu.kanade.tachiyomi.ui.reader.KomgaSplitResume
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.loadTarget
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaTransportException
 import eu.kanade.tachiyomi.ui.reader.loader.KomgaPageLoader
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
-import eu.kanade.tachiyomi.ui.reader.viewer.bindImageWebView
+import eu.kanade.tachiyomi.ui.reader.viewer.bindPageError
 import eu.kanade.tachiyomi.ui.reader.viewer.clearErrorActions
-import eu.kanade.tachiyomi.ui.reader.viewer.showPageListError
 import eu.kanade.tachiyomi.util.EnhanceBurst
 import eu.kanade.tachiyomi.util.EnhanceTimings
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
@@ -44,13 +41,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
-import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.i18n.MR
 import kotlin.math.max
 
 /** Komiho 诊断 TAG：预处理 / 预载路径（沿用既有名字，抓取脚本不用改）。 */
@@ -1038,23 +1033,8 @@ class PagerPageHolder(
         }
 
         val binding = requireNotNull(errorLayout)
-        if (binding.showPageListError(error, failure.page)) {
-            updateErrorVisibility()
-            return binding
-        }
-
-        binding.bindImageWebView(failure.page, viewer.activity.viewModel.manga?.source)
-        binding.errorMessage.text = if (error is KomgaTransportException) {
-            val resource = if (viewer.activity.viewModel.isKomgaNetworkConnected) {
-                R.string.komga_reader_failed_page
-            } else {
-                R.string.komga_reader_waiting_page
-            }
-            context.getString(resource, failure.page.number)
-        } else {
-            with(context) { error?.formattedMessage } ?: context.stringResource(MR.strings.decode_image_error)
-        }
-
+        val viewModel = viewer.activity.viewModel
+        binding.bindPageError(error, failure.page, viewModel.manga?.source, viewModel.isKomgaNetworkConnected)
         updateErrorVisibility()
         return binding
     }
