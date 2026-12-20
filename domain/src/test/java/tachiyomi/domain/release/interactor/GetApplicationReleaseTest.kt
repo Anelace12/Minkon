@@ -31,7 +31,7 @@ class GetApplicationReleaseTest {
     }
 
     @Test
-    fun `When has update expect new update`() = runTest {
+    fun `Newer numeric tag is an update regardless of commit count`() = runTest {
         every { preference.get() } returns 0
         every { preference.set(any()) }.answers { }
 
@@ -59,12 +59,12 @@ class GetApplicationReleaseTest {
     }
 
     @Test
-    fun `When has update expect new update`() = runTest {
+    fun `A higher minor version with a lower patch is an update`() = runTest {
         every { preference.get() } returns 0
         every { preference.set(any()) }.answers { }
 
         val release = Release(
-            "v2.0.0",
+            "v0.8.0",
             "info",
             "http://example.com/release_link",
             listOf("http://example.com/assets"),
@@ -76,7 +76,7 @@ class GetApplicationReleaseTest {
             GetApplicationRelease.Arguments(
                 isPreview = false,
                 commitCount = 0,
-                versionName = "v1.0.0",
+                versionName = "0.7.2",
                 repository = "test",
             ),
         )

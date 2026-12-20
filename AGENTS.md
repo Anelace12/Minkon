@@ -88,7 +88,7 @@ Minkon 的出发点之一是解决 Mihon 预加载偏保守、读者连续快翻
 使用 JDK 17、Gradle Wrapper 和 Android SDK。按 [CI](.github/workflows/build.yml) 安装 platform-tools、Android 36、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1，设置 `JAVA_HOME`、`ANDROID_HOME` 和 adb 路径。本机如已准备工具链，可选用 `source dist/prepare050/tools/env.sh`。
 
 ```sh
-./gradlew :core:common:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a
+./gradlew :core:common:testDebugUnitTest :domain:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :settings-entry:assembleDebug -PkomihoAbi=arm64-v8a
 ```
 
 - 单测在 [app/src/test](app/src/test/)，用 `--tests '*KomgaRecoveryTest'` 等过滤相关测试。查看 `app/build/reports/tests/testDebugUnitTest/`。从各模块 `build/outputs/apk/debug/output-metadata.json` 确认安装包、版本及 ABI。
