@@ -1,12 +1,16 @@
 # Minkon 当前交接
 
 <!-- project-versions:start -->
-当前构建版本为 Minkon `0.8.0-dev`（`versionCode 28`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.8.0-dev 版本说明](../release-notes/v0.8.0-dev.md)
+当前构建版本为 Minkon `0.8.0`（`versionCode 28`）和系统设置入口 `1.2`（`versionCode 3`）。 [v0.8.0 版本说明](../release-notes/v0.8.0.md)
 <!-- project-versions:end -->
 
 目标是让读者从上次实际看到的页面继续阅读，并在休眠、断网和版本升级后保留数据。[构建与实测手册](../AGENTS.md) · [1.0 路线图](roadmap.md)
 
 历史版本为 `v0.5.2`（`0978eab`，versionCode 24）。[产品审查与复现步骤](releases/v0.5.2-review.md) · [27 张基线截图](ui-qa/v0.5.2-review/README.md)。旧版记录仅供对照。
+
+## 0.8.0 正式版验收 · 2026-12-20
+
+本次授权覆盖 0.8.0 真机正式包原位升级和项目发布。开发版 129 验证阅读行为，正式包另做签名、兼容升级、首次安装与冷启动检查。[本轮验收](ui-qa/v0.8.0/README.md) · [三语日志与双语说明](../release-notes/v0.8.0.md)。下方为之前各阶段记录。
 
 ## 0.8.0 拆页、冷启动与页眉页脚复验 · 2026-12-19
 

@@ -1,24 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <changelog bulletedList="true">
-    <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
-        <changelogtext>墨水屏拆分宽图后，内存充足时会提前准备前后两侧的半张图，并保留刚读过的画面供回翻。Komga 续读时，若能核对原图和方向，会回到上次看到的那一半。</changelogtext>
-        <changelogtext>Komga 图片加载失败时，分页和条漫都能在原处重试。已移除错误提示中的「在 WebView 中打开」按钮。</changelogtext>
-        <changelogtext>修复连续回翻遇到慢图时跳过后半张的问题。大幅 PNG 可按内存余量缩小解码，深度放大时细节可能减少。</changelogtext>
-        <changelogtext>远距离回翻时，Komga 会提前补取已被清理的页面。页面磁盘缓存默认上限从 75 MB 调到 150 MB，已手动选择的容量保持不变。</changelogtext>
-        <changelogtext>「最近」优先显示本机已有的书目和进度。Komga 封面按账号分开缓存，升级后部分封面可能需要联网重新载入。</changelogtext>
-        <changelogtext>从阅读器顶栏或「阅读设置 → 显示」打开「页眉与页脚」，可移动页码并全屏预览当前书目和页码。预览沿用阅读时的时钟和电量。移动、隐藏或清空一个位置后，旋转屏幕仍可撤销。较矮的横屏有独立预览页。放大窗口后，页码会重新按所选字号排版。</changelogtext>
-        <changelogtext>「主页」的「全部」可继续加载 200 项以后的内容，失败时保留已加载的列表。搜索标签和作者时可直接重试。</changelogtext>
-        <changelogtext>Android 8 至 12L 上，「最近」的阅读时间和上次自动备份时间跟随应用语言。</changelogtext>
-        <changelogtext>添加 Komga 和 WebDAV 来源时可粘贴完整网址。手动恢复备份前可核对内容，密码输错后可重新输入。</changelogtext>
-        <changelogtext>文件搜索可清空关键词或按返回键退出。部分目录无法读取时，已找到的文件仍可打开。</changelogtext>
-        <changelogtext>墨水屏阅读大幅单页扫描件时，内存充足的设备可提前准备更多邻页。修复条漫换版、重试和单独使用降噪的问题。</changelogtext>
-        <changelogtext>连续快翻 Komga 单页时，遇到取图慢的情况会临时并行加载更多图片。墨水屏上的未选中邻页无需显示加载进度。</changelogtext>
-        <changelogtext>修复反复打开并退出漫画后，旧阅读页面和图片仍占用内存的问题。</changelogtext>
-        <changelogtext>修复横屏时阅读模式和旋转快捷面板的按钮不可见的问题，并显示当前继承的设置。</changelogtext>
-        <changelogtext>减少短暂切回书架时的重复请求，暂停后台阅读预取，取消诊断日志在空闲时的定时唤醒。</changelogtext>
-        <changelogtext>本机补传成功后撤下旧服务器页码。跳到服务器进度或连续翻到加载失败的页面时，尽量保留最后显示的画面。修复墨水屏上等待重试时页边变黑的问题。</changelogtext>
-        <changelogtext>WebDAV 和 SMB 按账号区分历史和缓存。旧缓存需重新获取。WebDAV、SMB 和 115 更换账号时另存新来源。</changelogtext>
-        <changelogtext>短屏多选时保留文件名。同步已在本机合并但推送失败时，会分别说明结果。</changelogtext>
+    <changelogversion versionName="0.8.0" changeDate="December 20,2026">
+        <changelogtext>在本机续读 Komga 宽图时，若能核对图片和阅读方向，会回到上次看到的那一半。跨设备仍同步整页页码。</changelogtext>
+        <changelogtext>修复连续回翻、切回上一卷和旋转屏幕时跳过半张图的问题。墨水屏设备内存充足时，会提前准备两个方向的半张图。</changelogtext>
+        <changelogtext>从阅读器顶栏打开「页眉与页脚」，可把页码移到六个位置之一，点预览图全屏核对。移动、隐藏或清空后，旋转屏幕仍可撤销上一步。</changelogtext>
+        <changelogtext>书名过长时优先留出页码空间。放大窗口后，页码会恢复到所选字号。短横屏可单独打开预览页。</changelogtext>
+        <changelogtext>连续快翻 Komga 单页遇到慢图时，可临时同时加载更多图片。大幅 PNG 超出内存预算时会降低解码分辨率，深度放大时细节可能减少。</changelogtext>
+        <changelogtext>长距离回翻时，Komga 会提前补取已被清理的图片。页面磁盘缓存默认上限从 75 MB 调到 150 MB，手动设置的上限保持不变。</changelogtext>
+        <changelogtext>Komga 图片加载失败时，分页和条漫都能在原处重试。分页等待期间尽量保留上一张画面、页边颜色和页码。</changelogtext>
+        <changelogtext>「最近」先显示本机书目和进度。「主页」的「全部」可继续浏览第 200 项之后的内容，加载失败时会保留已有结果。</changelogtext>
+        <changelogtext>Komga 封面和 SMB、WebDAV 文件按账号分开缓存。升级后部分内容需联网重新加载。SMB、WebDAV 和 115 更换账号时另存新来源。</changelogtext>
+        <changelogtext>添加 Komga 和 WebDAV 时可粘贴完整网址。部分目录无法读取时，文件搜索仍可打开已找到的结果。</changelogtext>
+        <changelogtext>恢复备份前可核对范围和数量，密码错误可重试。同步时若本机合并成功但上传失败，会分别说明。</changelogtext>
+        <changelogtext>阅读模式和旋转快捷面板显示当前继承值，横屏下可滚动选项并保留「应用」按钮。Android 8 至 12L 上，最近阅读和自动备份时间跟随应用语言。</changelogtext>
+        <changelogtext>修复反复开卷后旧画面仍占内存的问题。切到后台会暂停阅读预取，短暂返回书架时减少重复请求。</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.7.2" changeDate="December 13,2026">
         <changelogtext>墨水屏拆分宽幅 PNG 或 JPEG 时，内存允许可直接解码当前半张原图。</changelogtext>

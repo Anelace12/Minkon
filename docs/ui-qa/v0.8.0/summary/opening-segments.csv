@@ -1,0 +1,16 @@
+build,book,test,start,end,n,first_ms,later_median_ms,later_p95_ms,later_max_ms,all_median_ms,all_p95_ms,all_max_ms
+114,A,repeat,click,launch,20,61,51,58,58,51,58,61
+114,A,repeat,launch,page_list,20,691,404,464,464,405,464,691
+114,A,repeat,page_list,source,20,273,5,5,5,5,5,273
+114,A,repeat,source,image,20,149,398,458,458,397,443,458
+114,A,repeat,image,frame,20,90,32,106,106,43,103,106
+114,B,repeat,click,launch,20,46,35,39,39,35,39,46
+114,B,repeat,launch,page_list,20,674,394,464,464,396.5,464,674
+114,B,repeat,page_list,source,20,720,6,7,7,6,7,720
+114,B,repeat,source,image,20,284,493,576,576,492.5,565,576
+114,B,repeat,image,frame,20,45,16,53,53,16,51,53
+114,C,repeat,click,launch,20,46,33,53,53,33.5,46,53
+114,C,repeat,launch,page_list,20,674,425,531,531,425,531,674
+114,C,repeat,page_list,source,20,258,0,1,1,0,1,258
+114,C,repeat,source,image,20,130,239,287,287,239,275,287
+114,C,repeat,image,frame,20,116,16,68,68,31,68,116

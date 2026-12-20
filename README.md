@@ -1,7 +1,7 @@
 <p align="center"><img src=".github/readme-images/app-icon.png" width="96" height="96" alt="Minkon 的猫与书图标"></p>
 <h1 align="center">Minkon</h1>
 <p align="center">为墨水屏设计的 Android 漫画阅读器，也适用于手机和平板。</p>
-<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.7.2/Minkon-0.7.2.apk"><strong>下载阅读器 0.7.2</strong></a> · <a href="release-notes/v0.7.2.md">0.7.2 更新说明</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/Anelace12/Minkon/releases/download/v0.8.0/Minkon-0.8.0.apk"><strong>下载阅读器 0.8.0</strong></a> · <a href="release-notes/v0.8.0.md">0.8.0 更新说明</a> · <a href="README.en.md">English</a></p>
 
 Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以整屏翻书架，从「最近」直接续读，也可以打开本地文件和 NAS 上的漫画。漫画由你提供，使用本地目录无需搭建服务器。
 
@@ -13,14 +13,16 @@ Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以�
 
 ## 安装与升级
 
-日常阅读只需安装第一个 APK。查看 [v0.7.2 发行页](https://github.com/Anelace12/Minkon/releases/tag/v0.7.2)或下载 [SHA-256 校验文件](https://github.com/Anelace12/Minkon/releases/download/v0.7.2/SHA256SUMS.txt)。
+日常阅读只需安装第一个 APK。查看 [v0.8.0 发行页](https://github.com/Anelace12/Minkon/releases/tag/v0.8.0)或下载 [SHA-256 校验文件](https://github.com/Anelace12/Minkon/releases/download/v0.8.0/SHA256SUMS.txt)。
 
 | 附件 | 用途 |
 | --- | --- |
-| [Minkon-0.7.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.7.2/Minkon-0.7.2.apk) | 阅读器。Android 8.0 及以上，ARM64 和 ARMv7 共用一个安装包。 |
-| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.7.2/Minkon-Settings-1.2.apk) | 可选的[掌阅系统设置入口](settings-entry/README.md)，可打开设备信息、开发者选项和系统设置，查看 USB 调试状态。 |
+| [Minkon-0.8.0.apk](https://github.com/Anelace12/Minkon/releases/download/v0.8.0/Minkon-0.8.0.apk) | 阅读器。Android 8.0 及以上，ARM64 和 ARMv7 共用一个安装包。 |
+| [Minkon-Settings-1.2.apk](https://github.com/Anelace12/Minkon/releases/download/v0.8.0/Minkon-Settings-1.2.apk) | 可选的[掌阅系统设置入口](settings-entry/README.md)，可打开设备信息、开发者选项和系统设置，查看 USB 调试状态。 |
 
-从 0.7.1 正式版升级时，先备份重要数据，再直接打开新版阅读器 APK 覆盖安装。若系统提示签名不兼容，请保留原安装，核对下载来源。正式版和 Debug 版各自保存数据。
+从 0.7.2 正式版升级时，先备份重要数据，再直接打开新版阅读器 APK 覆盖安装。若系统提示签名不兼容，请保留原安装，核对下载来源。正式版和 Debug 版各自保存数据。
+
+升级后，部分 Komga 封面和 SMB、WebDAV 文件需要按账号重新缓存。若要离线阅读，请先联网打开所需文件或下载整卷。
 
 ## 第一次打开
 
@@ -29,9 +31,9 @@ Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以�
 | 漫画在哪里 | 怎么打开 |
 | --- | --- |
 | 本地文件夹 | 点「直接阅读本地漫画」，选择已有漫画目录并授权，点「完成」。只读这个目录时无需授予所有文件访问权限。 |
-| Komga | 选择 HTTP 或 HTTPS，分别填写主机、端口和服务路径。例如 `https://books.example.org:8443/komga` 对应 `books.example.org`、`8443`、`/komga`。用账号密码或 API Key 测试连接并保存。 |
+| Komga | 选择 HTTP 或 HTTPS，可粘贴完整地址，如 `https://books.example.org:8443/komga`，也可分别填写主机、端口和服务路径。用账号密码或 API Key 测试连接并保存。 |
 | SMB 共享 | 填写 NAS 主机和账号，路径填写 `共享名/子目录`。留空可先浏览共享列表。使用 SMB 2 或 3。 |
-| WebDAV | 填写主机、服务路径和账号，例如路径 `/dav/comics`。请保留路径中的字母大小写。 |
+| WebDAV | 可粘贴完整地址，也可分别填写主机和服务路径，再填写账号。请保留路径中的字母大小写。 |
 
 默认端口可以留空。HTTP、HTTPS 和 SMB 分别使用 80、443 和 445。转屏时保留正在填写的表单，重新遮盖密码和密钥。未保存的输入只在内存中保留。
 
@@ -40,7 +42,7 @@ Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以�
 - **接着读**　「最近」置顶可见来源中上次没读完的一册。长系列可在底栏看到目标卷和页码，点「定位」找到对应封面。在「来源管理 → 启动」选择「继续阅读」可在冷启动时直接开卷。
 - **只改这一册**　点屏幕中央打开工具栏，进入「设置 → 阅读」。在本册、本系列和全局之间切换，分别设定阅读模式和屏幕方向。下方会按当前生效模式展开「分页设置」或「条漫设置」，再点一次可收起。这两组设置对所有书生效。支持左右分页、双页和条漫。
 - **调灰阶与刷新**　在阅读器「设置 → 墨水屏」里，黑白屏默认 16 级，也可选 4 级、8 级或不量化。量化时可选五种曲线。彩墨屏关闭灰阶后保留原色。兼容的掌阅 SmartOS 固件可分别使用横向分页水波纹和硬件全刷。水波纹速度有三档，硬件全刷不可用时改用软件闪屏。
-- **安排页眉页脚**　点阅读工具栏的「页眉与页脚」，或在阅读设置的「显示」页进入。选一个位置即可预览，支持留边或叠加。选「Wi-Fi 和电量」可在一格内查看连接状态和带框电量。墨水屏默认随翻页等操作更新。点进度条当前页码可直接跳页。
+- **安排页眉页脚**　点阅读工具栏的「页眉与页脚」，或在阅读设置的「显示」页进入。选中页码，点「移至」选择页眉或页脚的左、中、右位置。点预览图可全屏核对，轻点画面返回编辑。支持留边或叠加。选「Wi-Fi 和电量」可在一格内查看连接状态和带框电量。墨水屏默认随翻页等操作更新。点进度条当前页码可直接跳页。
 - **比较缩放效果**　在「设置 → 阅读」用内置样图，或在阅读器「设置 → 图像」用当前页比较 Lanczos3 与 Catmull–Rom。点「采用」后才更改设置。公开包使用 CPU 缩放。
 
 ## 常见问题
@@ -65,7 +67,7 @@ Minkon 源于在掌阅 Air 3 Pro 上读个人 Komga 书库的需要。你可以�
 
 ## 开发与致谢
 
-[0.5.2 真机体验复盘](docs/releases/v0.5.2-review.md) · [0.6–0.7 开发记录](release-notes/v0.7.0-dev.md) · [1.0 路线图](docs/roadmap.md)
+[0.5.2 真机体验复盘](docs/releases/v0.5.2-review.md) · [0.6–0.7 开发记录](release-notes/v0.7.0-dev.md) · [0.8 开发记录](release-notes/v0.8.0-dev.md) · [1.0 路线图](docs/roadmap.md)
 
 Minkon 基于 Komiho，继承了 Komga 接入、进度同步、整卷下载和本地与网络文件阅读。感谢 Komiho、MihonSY、TachiyomiSY 和 Mihon 的贡献者。Koharia 为书架与加载体验提供参考，Shihon 和 iReader KOReader 插件为掌阅适配提供参考。
 

@@ -1,0 +1,7 @@
+build,test,book,decodes,binds,cached_binds,ahead,decode_median_ms,decode_p95_ms,decode_max_ms,bitmap_results,bitmap_total_mib,ahead_binds,max_history_mib,gc_delta,gc_ms_delta,blocking_gc_delta,blocking_ms_delta
+129,long,A,1181,2044,1861,998,78,130,207,1181,27733.75,1649,187.87,238,18784,126,11861
+129,long,B,0,0,0,0,,,,0,0,0,0,137,15752,116,14491
+129,long,C,341,2044,2044,341,32,53,75,341,1911.86,2025,67.24,127,12288,126,12242
+129,depth,A,623,672,533,484,81,122,193,623,14630.08,492,187.87,86,5514,14,1263
+129,depth,B,0,0,0,0,,,,0,0,0,0,35,2793,14,1691
+129,depth,C,502,672,672,502,24,41,59,502,2795,672,67.24,30,2284,14,1245

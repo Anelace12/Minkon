@@ -6,25 +6,20 @@
   Keep all three locales in sync when adding a release.
 -->
 <changelog bulletedList="true">
-    <changelogversion versionName="0.8.0-dev" changeDate="December 19,2026">
-        <changelogtext>On E Ink devices with enough free memory, split pages are prepared in both directions and recently read halves stay available for quick turns back. Komga can resume on the same half when the image and reading direction still match.</changelogtext>
-        <changelogtext>Retry failed Komga pages directly in paged and continuous reading modes. The error message no longer offers “Open in WebView”.</changelogtext>
-        <changelogtext>Fixed a skipped half when turning back quickly through slow images. Large PNG pages can use a lower resolution to fit available memory, which may reduce detail at high zoom.</changelogtext>
-        <changelogtext>When you turn back several pages, Komga can fetch missing images ahead of time. The default disk cache for pages increases from 75 MB to 150 MB. Any size you chose stays in effect.</changelogtext>
-        <changelogtext>Recent can show saved books and reading progress sooner. Komga covers are cached separately for each account. Some covers may need to be fetched again after the update.</changelogtext>
-        <changelogtext>Open Header &amp; footer from the reader toolbar or the View tab to move page numbers and preview the current book at full screen. The preview uses the clock and battery readings from the reader. You can still undo a move, hide or clear after rotating the screen. Short landscape screens have a Preview tab. Page numbers return to your chosen size as space allows.</changelogtext>
-        <changelogtext>Home sections can load more than 200 entries. Keep your place if loading fails, and retry tag or author lookups directly.</changelogtext>
-        <changelogtext>On Android 8 through 12L, recent reading times and the last automatic backup time follow the app language.</changelogtext>
-        <changelogtext>Paste a full Komga or WebDAV address. Review a backup before restoring it and retry a wrong password without picking the file again.</changelogtext>
-        <changelogtext>Clear a file search or press Back to close it. Files already found stay available if some folders cannot be read.</changelogtext>
-        <changelogtext>E Ink readers with enough memory can prepare more nearby pages for large scans. Fixed webtoon retries, revised pages and standalone denoising.</changelogtext>
-        <changelogtext>When Komga is slow and you turn single pages quickly, Minkon can fetch more pages at once. On E Ink, it skips loading indicators for offscreen neighbors.</changelogtext>
-        <changelogtext>Fixed an issue that kept old reader screens and images in memory after closing a book.</changelogtext>
-        <changelogtext>Keep the Apply and reset buttons visible in landscape. The reading mode and rotation shortcuts now show inherited settings.</changelogtext>
-        <changelogtext>Reduced duplicate requests on short returns to the shelf. Reader prefetch pauses in the background and idle diagnostic logging no longer wakes on a timer.</changelogtext>
-        <changelogtext>Clear old page differences after an upload is confirmed. Keep the last page visible where possible while loading a server position or retrying consecutive failed pages. Fix page margins turning black on E Ink while waiting to retry.</changelogtext>
-        <changelogtext>Separate WebDAV and SMB history and caches by account. Older shared caches need to be fetched again. Changing accounts in WebDAV, SMB or 115 saves a separate source.</changelogtext>
-        <changelogtext>Keep file names visible when selecting files on short screens. Show both outcomes if a local merge succeeds but the upload fails.</changelogtext>
+    <changelogversion versionName="0.8.0" changeDate="December 20,2026">
+        <changelogtext>Resume a split Komga page on the same half when Minkon can verify the image and reading direction. Only the page number syncs across devices.</changelogtext>
+        <changelogtext>Fixed skipped halves when turning back quickly, returning to the previous volume or rotating the screen. E Ink devices with enough memory prepare halves in both directions.</changelogtext>
+        <changelogtext>Open Header &amp; footer from the reader toolbar. Move the page number to any of six positions and tap the preview to check it full screen. You can undo a move, hide or clear even after rotating the screen.</changelogtext>
+        <changelogtext>Page numbers take priority over long titles and return to your chosen size when space allows. Short landscape screens have a separate Preview tab.</changelogtext>
+        <changelogtext>Minkon can fetch more images at once during rapid single-page turns on a slow Komga connection. Large PNGs may lose detail at high zoom if they exceed the memory budget.</changelogtext>
+        <changelogtext>When you turn back several pages, Minkon can fetch missing Komga images ahead of time. The default disk cache for pages increases from 75 MB to 150 MB. Any limit you chose stays in effect.</changelogtext>
+        <changelogtext>Retry failed Komga images in place in paged and continuous modes. When possible, the paged reader keeps the last image, margins and page number visible while you wait.</changelogtext>
+        <changelogtext>Recent shows saved books and progress first. Browse past 200 entries in Home sections and keep earlier results if loading fails.</changelogtext>
+        <changelogtext>Minkon now caches Komga covers and remote files separately for each account. Some content needs an online refresh. Changing accounts on SMB, WebDAV or 115 saves a separate source.</changelogtext>
+        <changelogtext>Paste a full Komga or WebDAV URL when adding a source. File search keeps results available if some folders cannot be read.</changelogtext>
+        <changelogtext>Review backup contents before restoring and retry a mistyped password. Sync reports both outcomes when a local merge succeeds but the upload fails.</changelogtext>
+        <changelogtext>The reading mode and rotation shortcuts show inherited settings and keep Apply visible in landscape. On Android 8 through 12L, recent reading and backup times follow the app language.</changelogtext>
+        <changelogtext>Fixed old reader screens staying in memory after closing books. Prefetch pauses in the background, and brief returns to the shelf make fewer duplicate requests.</changelogtext>
     </changelogversion>
     <changelogversion versionName="0.7.2" changeDate="December 13,2026">
         <changelogtext>In E Ink mode, Minkon can decode the displayed half of a wide PNG or JPEG at full resolution when memory allows.</changelogtext>
